@@ -508,19 +508,24 @@ public class ItemESP extends Module {
         try {
             GL11.glTranslatef(label.labelX, label.labelY, 0);
             GL11.glScalef(label.textScale, label.textScale, 1);
+            float foregroundOffset = style == 2 ? -0.5F : style == 3 ? 0.5F : 0;
+            boolean drawEdge = edge >>> 24 != 0;
+            // Vanilla measures the advance, including a trailing pixel, and draws above the line box's center.
+            float shift = drawEdge ? (style == 1 ? -0.25F : 0) : -foregroundOffset;
+            float insetX = 0.5F + shift;
+            float insetY = (names ? 0.5F : 1.0F) + shift;
             // Draw every edge before its row's foreground. TNT's embedded colors only affect the foreground.
-            for (int pass = edge >>> 24 == 0 ? 1 : 0; pass < 2; pass++) {
-                float x = 0;
-                float y = 0;
+            for (int pass = drawEdge ? 0 : 1; pass < 2; pass++) {
+                float x = insetX;
+                float y = insetY;
                 for (Part part : label.parts) {
                     if (names) {
-                        x = (label.width / label.textScale - part.width) / 2;
+                        x = insetX + (label.width / label.textScale - part.width) / 2;
                     }
                     if (pass == 0) {
                         drawEdge(font, part.text, x, y, style, edge);
                     } else {
-                        float offset = style == 2 ? -0.5F : style == 3 ? 0.5F : 0;
-                        font.draw(part.text, x + offset, y + offset, part.color, false);
+                        font.draw(part.text, x + foregroundOffset, y + foregroundOffset, part.color, false);
                     }
                     if (names) {
                         y += font.fontHeight;
