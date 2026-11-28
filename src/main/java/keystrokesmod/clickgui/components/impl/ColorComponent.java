@@ -3,15 +3,13 @@ package keystrokesmod.clickgui.components.impl;
 import java.awt.Color;
 import keystrokesmod.Feral;
 import keystrokesmod.clickgui.ClickGui;
-import keystrokesmod.clickgui.ColorPickerState;
-import keystrokesmod.clickgui.GuiText;
-import keystrokesmod.clickgui.PickerGradient;
 import keystrokesmod.clickgui.components.Component;
 import keystrokesmod.module.impl.client.Gui;
 import keystrokesmod.module.setting.impl.ColorSetting;
 import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Timer;
 import keystrokesmod.utility.font.FeralFontRenderer;
+import keystrokesmod.utility.shader.ShaderUtils.PickerGradient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.Window;
 import org.lwjgl.opengl.GL11;
@@ -25,7 +23,7 @@ public class ColorComponent extends Component {
     public float xOffset;
     public boolean expanded;
     private int dragMode;
-    private final ColorPickerState picker = new ColorPickerState();
+    private final ColorSetting.PickerState picker = new ColorSetting.PickerState();
     private Timer smoothTimer;
     private float animationProgress;
     private float animationStartProgress;
@@ -91,7 +89,7 @@ public class ColorComponent extends Component {
         GL11.glScaled(0.5, 0.5, 0.5);
         float textOffset = 17f;
         renderer.drawString(
-                GuiText.fit(renderer, this.colorSetting.getName(), (cw - 16f) * 2f - this.xOffset - textOffset),
+                renderer.fit(this.colorSetting.getName(), (cw - 16f) * 2f - this.xOffset - textOffset),
                 (cx + 4.0F) * 2.0F + this.xOffset + textOffset,
                 (cy + this.o + 6f) * 2f - renderer.getFontHeight() / 2f,
                 -1,

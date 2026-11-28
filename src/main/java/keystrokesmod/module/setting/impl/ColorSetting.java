@@ -103,6 +103,50 @@ public class ColorSetting extends Setting {
         this.blue = rgb & 0xFF;
     }
 
+    /** Retains a picker's hue and saturation when its RGB value is gray or black. */
+    public static class PickerState {
+        private float hue, saturation, brightness;
+        private int rgb = -1;
+
+        public void sync(ColorSetting setting) {
+            if (rgb != setting.getRGB()) {
+                rgb = setting.getRGB();
+                float[] hsb = Color.RGBtoHSB(setting.getRed(), setting.getGreen(), setting.getBlue(), null);
+                hue = hsb[0] * 360f;
+                saturation = hsb[1];
+                brightness = hsb[2];
+            }
+        }
+
+        public float hue() {
+            return hue;
+        }
+
+        public float saturation() {
+            return saturation;
+        }
+
+        public float brightness() {
+            return brightness;
+        }
+
+        public void setSaturationValue(ColorSetting setting, float saturation, float brightness) {
+            this.saturation = saturation;
+            this.brightness = brightness;
+            commit(setting);
+        }
+
+        public void setHue(ColorSetting setting, float hue) {
+            this.hue = hue;
+            commit(setting);
+        }
+
+        private void commit(ColorSetting setting) {
+            setting.setFromHSB(hue, saturation, brightness);
+            rgb = setting.getRGB();
+        }
+    }
+
     public void setHue(float hueDegrees) {
         float[] hsb = Color.RGBtoHSB(this.red, this.green, this.blue, null);
         this.setFromHSB(hueDegrees, hsb[1], hsb[2]);

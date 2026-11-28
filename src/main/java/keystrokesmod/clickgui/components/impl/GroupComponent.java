@@ -1,6 +1,5 @@
 package keystrokesmod.clickgui.components.impl;
 
-import keystrokesmod.clickgui.GuiText;
 import keystrokesmod.clickgui.components.Component;
 import keystrokesmod.module.impl.client.Gui;
 import keystrokesmod.module.setting.impl.GroupSetting;
@@ -75,8 +74,7 @@ public class GroupComponent extends Component {
         GL11.glPopMatrix();
         this.drawString(
                 renderer,
-                GuiText.fit(
-                        renderer,
+                renderer.fit(
                         "]  " + this.setting.getName(),
                         (this.component.categoryComponent.getWidth() - 9f) * 2f - firstBracketWidth - arrowWidth),
                 strX + firstBracketWidth + arrowWidth,

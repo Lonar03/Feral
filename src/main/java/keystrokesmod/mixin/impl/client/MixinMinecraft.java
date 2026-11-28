@@ -109,6 +109,7 @@ public class MixinMinecraft {
     @Inject(method = "doAttack", at = @At("HEAD"), cancellable = true)
     public void injectClickMouse(CallbackInfo ci) {
         Minecraft mc = (Minecraft) (Object) this;
+        if (ModuleManager.bedDefense != null) ModuleManager.bedDefense.refreshManualPick();
         HitResult mop = mc.crosshairTarget;
         PreAttackEvent preAttack = new PreAttackEvent(mop);
         ForgeEvents.MinecraftForge.EVENT_BUS.post(preAttack);
@@ -135,6 +136,7 @@ public class MixinMinecraft {
 
     @Inject(method = "doUse", at = @At("HEAD"), cancellable = true)
     public void injectRightClickMouse(CallbackInfo ci) {
+        if (ModuleManager.bedDefense != null) ModuleManager.bedDefense.refreshManualPick();
         RightClickMouseEvent event = new RightClickMouseEvent();
         ForgeEvents.MinecraftForge.EVENT_BUS.post(event);
         if (event.isCanceled()) {
@@ -162,6 +164,8 @@ public class MixinMinecraft {
     private void feral$gateBlockAttack(boolean attack, CallbackInfo ci) {
         if (ModuleManager.bedAura != null && ModuleManager.bedAura.handleAutomaticMining()) {
             ci.cancel();
+        } else if (attack && ModuleManager.bedDefense != null) {
+            ModuleManager.bedDefense.refreshManualPick();
         }
     }
 

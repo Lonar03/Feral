@@ -14,6 +14,7 @@ import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import keystrokesmod.module.ModuleManager;
@@ -33,6 +34,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
     private static final float QUALITY_MULTIPLIER = 2.0F;
     private static final String ALPHABET = "ABCDEFGHOKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     private static final String COLOR_CODES = "0123456789abcdefklmnor";
+    private static final IntBuffer NEW_TEXTURE = BufferUtils.createIntBuffer(1);
     private final Font renderFont;
     private final boolean antiAlias;
     private final FontRenderContext fontRenderContext;
@@ -174,13 +176,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
         GL11.glPushMatrix();
 
         try {
-            GlStateManager.enableAlphaTest();
-            GlStateManager.enableBlend();
-            GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-            GlStateManager.enableTexture();
-            GL11.glTexEnvi(8960, 8704, 8448);
-            GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GlStateManager.scalef(this.drawScale, this.drawScale, 1.0F);
+            this.setupGlyphDraw();
 
             for (int i = 0; i < text.length(); i++) {
                 char character = text.charAt(i);
@@ -209,10 +205,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
                 }
             }
         } finally {
-            GlStateManager.bindTexture(0);
-            GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GL11.glPopMatrix();
-            GlStateManager.matrixMode(5888);
+            finishGlyphDraw();
         }
 
         return Math.round((drawX - startX) * this.drawScale);
@@ -227,13 +220,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
         GL11.glPushMatrix();
 
         try {
-            GlStateManager.enableAlphaTest();
-            GlStateManager.enableBlend();
-            GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-            GlStateManager.enableTexture();
-            GL11.glTexEnvi(8960, 8704, 8448);
-            GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GlStateManager.scalef(this.drawScale, this.drawScale, 1.0F);
+            this.setupGlyphDraw();
 
             for (int i = 0; i < text.length(); i++) {
                 char character = text.charAt(i);
@@ -272,13 +259,27 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
                 }
             }
         } finally {
-            GlStateManager.bindTexture(0);
-            GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GL11.glPopMatrix();
-            GlStateManager.matrixMode(5888);
+            finishGlyphDraw();
         }
 
         return Math.round((drawX - startX) * this.drawScale);
+    }
+
+    private void setupGlyphDraw() {
+        GlStateManager.enableAlphaTest();
+        GlStateManager.enableBlend();
+        GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.enableTexture();
+        GL11.glTexEnvi(8960, 8704, 8448);
+        GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        GlStateManager.scalef(this.drawScale, this.drawScale, 1.0F);
+    }
+
+    private static void finishGlyphDraw() {
+        GlStateManager.bindTexture(0);
+        GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        GL11.glPopMatrix();
+        GlStateManager.matrixMode(5888);
     }
 
     private void renderGlyph(GlyphFontRenderer.GlyphData glyph, float x, float y, int color) {
@@ -384,7 +385,10 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
     }
 
     private int uploadTexture(BufferedImage image) {
-        int textureId = GL11.glGenTextures();
+        // The convenience overload can return a stale scratch-buffer ID when GL cannot allocate this frame.
+        NEW_TEXTURE.put(0, 0);
+        GL11.glGenTextures(NEW_TEXTURE);
+        int textureId = NEW_TEXTURE.get(0);
         if (textureId == 0) {
             return 0;
         }

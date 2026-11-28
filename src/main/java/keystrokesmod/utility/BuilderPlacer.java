@@ -8,7 +8,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Random;
+import java.util.function.BooleanSupplier;
+import keystrokesmod.event.PreUpdateEvent;
 import keystrokesmod.helper.RotationHelper;
+import keystrokesmod.platform.ornithe.ForgeEvents.EventPriority;
+import keystrokesmod.platform.ornithe.ForgeEvents.FMLNetworkEvent.ClientDisconnectionFromServerEvent;
+import keystrokesmod.platform.ornithe.ForgeEvents.MinecraftForge;
+import keystrokesmod.platform.ornithe.ForgeEvents.SubscribeEvent;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.FallingBlock;
@@ -26,6 +32,7 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.HitResult;
+import net.minecraft.world.World;
 
 public final class BuilderPlacer {
     private static final Minecraft mc = Minecraft.getInstance();
@@ -34,14 +41,12 @@ public final class BuilderPlacer {
     public static final class Placement {
         public final BlockPos pos;
         public final Direction facing;
-        public final Vec3d facePos;
         public final float yaw;
         public final float pitch;
 
-        Placement(BlockPos pos, Direction facing, Vec3d facePos, float yaw, float pitch) {
+        Placement(BlockPos pos, Direction facing, float yaw, float pitch) {
             this.pos = pos;
             this.facing = facing;
-            this.facePos = facePos;
             this.yaw = yaw;
             this.pitch = pitch;
         }
@@ -53,23 +58,24 @@ public final class BuilderPlacer {
     }
 
     private int waitTicks;
+    private final boolean continuousBuild;
     private int originalSlot = -1;
     private boolean rotating;
     private double speed = 60.0;
+    private double smoothingScale = 1;
+    private World returnWorld;
     public boolean swing = true;
     /** placement found this tick (null = target not reachable/visible) */
     public Placement current;
-    /** last block this placer clicked, for rendering */
-    public BlockPos lastPlaced;
 
-    /**
-     * Called once per tick (PreUpdate) with the block to place, or null when idle.
-     *
-     * @param waitToPlace Adjust's "Wait to place" (0-3): ticks between placements and a slower turn
-     * @return true if a block was clicked this tick
-     */
-    public boolean tick(BlockPos target, int waitToPlace, SlotPicker slots, float accuracy) {
-        return this.tick(target, waitToPlace, slots, accuracy, null);
+    private BlockPos lastPlaced;
+
+    public BuilderPlacer() {
+        this(false);
+    }
+
+    public BuilderPlacer(boolean continuousBuild) {
+        this.continuousBuild = continuousBuild;
     }
 
     /**
@@ -77,68 +83,49 @@ public final class BuilderPlacer {
      *                (addition: then the movement fix keeps the exact movement direction instead of drifting sideways)
      */
     public boolean tick(BlockPos target, int waitToPlace, SlotPicker slots, float accuracy, Float gridYaw) {
+        return this.tick(target, waitToPlace, slots, accuracy, gridYaw, null);
+    }
 
-        int previousWait = this.waitTicks;
-        if (this.waitTicks > 0) {
-            this.waitTicks--;
-        }
-        if (target == null) {
-            this.idle();
-            return false;
-        }
-        int slot = slots.pick();
+    /** Update the placement once per PreUpdate; returns true only after a successful use. */
+    public boolean tick(
+            BlockPos target, int waitToPlace, SlotPicker slots, float accuracy, Float gridYaw, BooleanSupplier clear) {
+        boolean cooling = this.waitTicks > 0;
+        int slot = target == null ? -1 : slots.pick();
         if (slot < 0) {
-            this.idle();
+            this.pause(target);
             return false;
         }
-        float[] server = new float[] {RotationUtils.serverRotations[0], RotationUtils.serverRotations[1]};
+        float[] server = RotationUtils.serverRotations;
         Placement hit = findPlacement(target, server, accuracy, gridYaw);
         this.current = hit;
         if (hit == null) {
-            this.idle();
+            this.pause(target);
             return false;
         }
-        double base;
-        switch (waitToPlace) {
-            case 1:
-                base = 30.0;
-                break;
-            case 2:
-                base = 25.0;
-                break;
-            case 3:
-                base = 20.0;
-                break;
-            default:
-                base = 60.0;
-        }
-        this.speed = base + 0.01 + RANDOM.nextFloat() * 0.04;
-        float[] next = step(server, new float[] {hit.yaw, hit.pitch}, this.speed);
+        if (cooling) this.waitTicks--;
+        this.speed = (waitToPlace >= 1 && waitToPlace <= 3 ? 35.0 - 5.0 * waitToPlace : 60.0)
+                + 0.01
+                + RANDOM.nextFloat() * 0.04;
+        float[] next = step(server, hit.yaw, hit.pitch, this.turnSpeed(target));
         this.send(next);
-        if (previousWait >= 1 && waitToPlace >= 1) {
-            return false;
-        }
+        if (cooling && waitToPlace >= 1) return false;
         HitResult traced = rayTrace(mc.player.getEyePosition(1.0F), next[0], next[1]);
         if (traced == null
                 || traced.type != HitResult.Type.BLOCK
                 || !hit.pos.equals(traced.getPos())
-                || hit.facing != traced.face) {
-            return false;
-        }
-        if (!mc.world.isUnobstructed(blockBox(hit.pos.offset(hit.facing)), null)) {
-            return false;
-        }
+                || hit.facing != traced.face) return false;
+        Box targetBox = blockBox(target);
+        if (!mc.world.isUnobstructed(targetBox, null)) return false;
+        if (clear != null && (mc.getCamera() != mc.player || mc.player.vehicle != null)) return false;
         LocalClientPlayerEntity player = mc.player;
-        // Adjust: interactTicks. Clicking a bed/chest only places while sneaking, and the server has to know that
-        // before the click, so sneak one tick first.
+        // Let the ordinary movement tick apply sneak before clicking a usable support.
         if (BlockUtils.isInteractable(mc.world.getBlockState(hit.pos).getBlock())) {
             this.holdSneak();
-            if (!player.isSneaking()) {
-                return false;
-            }
+            if (!player.isSneaking()) return false;
         } else {
             this.releaseSneak();
         }
+        if (clear != null && !clear.getAsBoolean()) return false;
         if (player.inventory.selectedSlot != slot) {
             if (this.originalSlot == -1) {
                 this.originalSlot = player.inventory.selectedSlot;
@@ -149,21 +136,35 @@ public final class BuilderPlacer {
         if (held == null || !(held.getItem() instanceof BlockItem)) {
             return false;
         }
+        // Movement prediction is advisory. The native click must never use a stale player box.
+        if (clear != null && player.getShape().intersects(targetBox)) return false;
         boolean placed =
                 mc.interactionManager.useBlock(player, mc.world, held, traced.getPos(), traced.face, traced.facePos);
         if (placed) {
             if (this.swing) {
                 player.swingArm();
-            } else {
+            } else if (!this.continuousBuild) {
                 mc.getNetworkHandler().sendPacket(new ArmSwingC2SPacket());
             }
-            this.lastPlaced = hit.pos.offset(hit.facing);
+            this.lastPlaced = target;
         }
         this.waitTicks = waitToPlace;
         return placed;
     }
 
     private boolean pressedSneak;
+
+    public void setSmoothingPercent(double percent) {
+        this.smoothingScale = Math.max(.05, Math.min(1, 1 - percent / 100));
+    }
+
+    private double turnSpeed(BlockPos target) {
+        if (!this.continuousBuild || this.lastPlaced == null) return this.speed;
+        int gap = Math.abs(target.getX() - this.lastPlaced.getX())
+                + Math.abs(target.getY() - this.lastPlaced.getY())
+                + Math.abs(target.getZ() - this.lastPlaced.getZ());
+        return gap <= 1 ? this.speed : this.speed * this.smoothingScale;
+    }
 
     private void holdSneak() {
         KeyBinding.set(mc.options.sneakKey.getKeyCode(), true);
@@ -177,39 +178,123 @@ public final class BuilderPlacer {
         }
     }
 
-    /** No target: give the slot back and turn back to the camera with the last speed. */
-    public void idle() {
+    /** Follow the queue head without clicking when it cannot yet be placed. */
+    public void pause(BlockPos target) {
+        if (this.waitTicks > 0) this.waitTicks--;
+        if (!this.continuousBuild) {
+            this.idle();
+            return;
+        }
         this.current = null;
         this.releaseSneak();
-        if (this.originalSlot != -1 && mc.player != null) {
-            mc.player.inventory.selectedSlot = this.originalSlot;
-            this.originalSlot = -1;
+        if (target != null) {
+            float[] from = RotationUtils.serverRotations;
+            float[] to = RotationUtils.getRotations(target);
+            this.send(step(from, to[0], to[1], this.turnSpeed(target)));
+        } else if (this.rotating) {
+            this.send(RotationUtils.serverRotations);
         }
+    }
+
+    /** No target: give the slot back and turn back to the camera with the last speed. */
+    public void idle() {
+        this.yieldToManualInput();
         if (!this.rotating || mc.player == null) {
             return;
         }
-        float[] server = new float[] {RotationUtils.serverRotations[0], RotationUtils.serverRotations[1]};
-        float[] camera = new float[] {mc.player.yaw, mc.player.pitch};
-        if (Math.abs(MathHelper.wrapDegrees(server[0] - camera[0])) < 1.0F && Math.abs(server[1] - camera[1]) < 1.0F) {
+        float[] server = RotationUtils.serverRotations;
+        float yaw = mc.player.yaw, pitch = mc.player.pitch;
+        if (Math.abs(MathHelper.wrapDegrees(server[0] - yaw)) < 1.0F && Math.abs(server[1] - pitch) < 1.0F) {
             this.rotating = false;
             return;
         }
-        this.send(step(server, camera, this.speed));
+        float[] next = step(server, yaw, pitch, this.speed * this.smoothingScale);
+        if (next[0] == server[0] && next[1] == server[1]) {
+            this.rotating = false;
+        } else {
+            this.send(next);
+        }
     }
 
     public void reset() {
+        this.endReturn();
         this.releaseSneak();
+        this.restoreSlot();
+        this.rotating = false;
+        this.waitTicks = 0;
+        if (this.continuousBuild) this.lastPlaced = null;
+        RotationHelper.get().forceMovementFix = false;
+    }
+
+    private void restoreSlot() {
         if (this.originalSlot != -1 && mc.player != null) {
             mc.player.inventory.selectedSlot = this.originalSlot;
         }
         this.originalSlot = -1;
-        this.rotating = false;
-        this.waitTicks = 0;
-        RotationHelper.get().forceMovementFix = false;
     }
 
     public boolean isRotating() {
         return this.rotating;
+    }
+
+    /** Continue only the camera return after the builder has been stopped or unregistered. */
+    public void returnToView() {
+        this.waitTicks = 0;
+        this.lastPlaced = null;
+        this.idle();
+        if (this.rotating && this.returnWorld == null) {
+            this.returnWorld = mc.world;
+            MinecraftForge.EVENT_BUS.register(this);
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public void onReturnTick(PreUpdateEvent event) {
+        if (this.returnWorld == null || Utils.isLocalPlayerSubUpdate()) return;
+        if (this.returnWorld != mc.world
+                || mc.player == null
+                || RotationHelper.get().isActive()) {
+            this.rotating = false;
+        } else {
+            this.idle();
+        }
+        if (!this.rotating) this.endReturn();
+    }
+
+    @SubscribeEvent
+    public void onReturnDisconnect(ClientDisconnectionFromServerEvent event) {
+        this.rotating = false;
+        this.endReturn();
+    }
+
+    private void endReturn() {
+        if (this.returnWorld != null) {
+            this.returnWorld = null;
+            MinecraftForge.EVENT_BUS.unregister(this);
+        }
+    }
+
+    public void refreshManualPick() {
+        this.yieldToManualInput();
+        if (!this.rotating || mc.getCamera() != mc.player || mc.player.vehicle != null) return;
+        RotationHelper helper = RotationHelper.get();
+        boolean swap = !helper.isActive();
+        if (swap) {
+            // Manual input can run before PreUpdate; reuse the last client movement angles sent.
+            float[] sent = RotationUtils.serverRotations;
+            helper.beginSwap(mc.player, sent[0], sent[1], true);
+        }
+        try {
+            mc.gameRenderer.pick(1);
+        } finally {
+            if (swap) helper.endSwap(mc.player);
+        }
+    }
+
+    public void yieldToManualInput() {
+        this.current = null;
+        this.releaseSneak();
+        this.restoreSlot();
     }
 
     private void send(float[] rotation) {
@@ -220,12 +305,11 @@ public final class BuilderPlacer {
     }
 
     // Adjust: LinearRotationModel + sensitivity GCD
-    private static float[] step(float[] from, float[] to, double speed) {
-        float dx = MathHelper.wrapDegrees(to[0] - from[0]);
-        float dy = to[1] - from[1];
+    private static float[] step(float[] from, float toYaw, float toPitch, double speed) {
+        float dx = MathHelper.wrapDegrees(toYaw - from[0]);
+        float dy = toPitch - from[1];
         double length = Math.sqrt(dx * dx + dy * dy);
-        float yaw = to[0];
-        float pitch = to[1];
+        float yaw, pitch = toPitch;
         if (length > speed) {
             yaw = (float) (from[0] + dx / length * speed);
             pitch = (float) (from[1] + dy / length * speed);
@@ -250,25 +334,20 @@ public final class BuilderPlacer {
         if (!mc.world.getBlockState(target).getBlock().canBeReplaced(mc.world, target)) {
             return null;
         }
+        double reach = mc.interactionManager.getReach();
+        if (BlockUtils.dist2PointAABB(mc.player.getCommandSourcePos(), target) >= reach * reach) return null;
         for (Entity entity : mc.world.getEntities(null, blockBox(target))) {
             if (!entity.removed && entity.blocksBuilding) {
                 return null;
             }
         }
-        Vec3d origin = mc.player.getCommandSourcePos();
-        Box box = blockBox(target);
-        Vec3d closest = new Vec3d(
-                MathHelper.clamp(origin.x, box.minX, box.maxX),
-                MathHelper.clamp(origin.y, box.minY, box.maxY),
-                MathHelper.clamp(origin.z, box.minZ, box.maxZ));
-        double reach = mc.interactionManager.getReach();
-        if (origin.squaredDistanceTo(closest) >= reach * reach) {
-            return null;
-        }
         Vec3d eyes = mc.player.getEyePosition(1.0F);
         HitResult initial = rayTrace(eyes, rotation[0], rotation[1]);
-        if (isPlacementHit(initial, target, false) && (gridYaw == null || gridOffset(rotation[0], gridYaw) < 2.0F)) {
-            return new Placement(initial.getPos(), initial.face, initial.facePos, rotation[0], rotation[1]);
+        if (isPlacementHit(initial, target)
+                && !BlockUtils.isInteractable(
+                        mc.world.getBlockState(initial.getPos()).getBlock())
+                && (gridYaw == null || gridOffset(rotation[0], gridYaw) < 2.0F)) {
+            return new Placement(initial.getPos(), initial.face, rotation[0], rotation[1]);
         }
         List<float[]> candidates = new ArrayList<>(); // yaw, pitch, score
         for (Direction facing : Direction.values()) {
@@ -278,72 +357,49 @@ public final class BuilderPlacer {
             if (nbox == null) {
                 continue;
             }
-            sample(eyes, nbox, 0.95, 0.95, accuracy, rotation, gridYaw, candidates);
+            sample(eyes, nbox, accuracy, rotation, gridYaw, candidates);
         }
         candidates.sort(Comparator.comparingDouble(c -> c[2]));
         for (float[] candidate : candidates) {
             HitResult hit = rayTrace(eyes, candidate[0], candidate[1]);
-            if (isPlacementHit(hit, target, true)) {
-                return new Placement(hit.getPos(), hit.face, hit.facePos, candidate[0], candidate[1]);
+            if (isPlacementHit(hit, target)) {
+                return new Placement(hit.getPos(), hit.face, candidate[0], candidate[1]);
             }
         }
         return null;
     }
 
-    private static boolean isPlacementHit(HitResult hit, BlockPos target, boolean allowInteractable) {
+    static boolean isPlacementHit(HitResult hit, BlockPos target) {
         return hit != null
                 && hit.type == HitResult.Type.BLOCK
-                && hit.getPos().offset(hit.face).equals(target)
-                && (allowInteractable
-                        || !BlockUtils.isInteractable(
-                                mc.world.getBlockState(hit.getPos()).getBlock()));
+                && hit.getPos().offset(hit.face).equals(target);
     }
 
     private static void sample(
-            Vec3d eyes,
-            Box box,
-            double horizontalFactor,
-            double verticalFactor,
-            float accuracy,
-            float[] rotation,
-            Float gridYaw,
-            List<float[]> out) {
+            Vec3d eyes, Box box, float accuracy, float[] rotation, Float gridYaw, List<float[]> out) {
         double cx = (box.minX + box.maxX) / 2.0;
         double cy = (box.minY + box.maxY) / 2.0;
         double cz = (box.minZ + box.maxZ) / 2.0;
-        double inset = 0.05 + (RANDOM.nextDouble() - 0.5) * 0.02;
-        double xRadius = (box.maxX - box.minX) * (horizontalFactor - inset) / 2.0;
-        double yRadius = (box.maxY - box.minY) * (verticalFactor - inset) / 2.0;
-        double zRadius = (box.maxZ - box.minZ) * (horizontalFactor - inset) / 2.0;
+        double scale = 0.95 - (0.05 + (RANDOM.nextDouble() - 0.5) * 0.02);
+        double xRadius = (box.maxX - box.minX) * scale / 2.0;
+        double yRadius = (box.maxY - box.minY) * scale / 2.0;
+        double zRadius = (box.maxZ - box.minZ) * scale / 2.0;
         double xStep = xRadius * 2.0 / accuracy;
         double yStep = yRadius * 2.0 / accuracy;
         double zStep = zRadius * 2.0 / accuracy;
         for (double x = -xRadius; x <= xRadius + 1.0E-6; x += xStep) {
+            double px = cx + x, dx = px - eyes.x, xWeight = sampleWeight(px, box.minX, box.maxX);
             for (double y = -yRadius; y <= yRadius + 1.0E-6; y += yStep) {
+                double py = cy + y, dy = py - eyes.y, yWeight = sampleWeight(py, box.minY, box.maxY);
                 for (double z = -zRadius; z <= zRadius + 1.0E-6; z += zStep) {
-                    double px = cx + x;
-                    double py = cy + y;
-                    double pz = cz + z;
-                    double dx = px - eyes.x;
-                    double dy = py - eyes.y;
-                    double dz = pz - eyes.z;
+                    double pz = cz + z, dz = pz - eyes.z;
                     double horizontal = Math.sqrt(dx * dx + dz * dz);
                     float yaw = (float) (Math.atan2(dz, dx) * 180.0 / Math.PI - 90.0);
                     float pitch = (float) -(Math.atan2(dy, horizontal) * 180.0 / Math.PI);
                     float dyaw = MathHelper.wrapDegrees(rotation[0] - yaw);
                     double dpitch = rotation[1] - pitch;
-                    double score = dyaw * dyaw + dpitch * dpitch;
-                    // prefer points away from the box edges a little (Adjust)
-                    for (double rel : new double[] {
-                        (px - box.minX) / (box.maxX - box.minX),
-                        (py - box.minY) / (box.maxY - box.minY),
-                        (pz - box.minZ) / (box.maxZ - box.minZ)
-                    }) {
-                        double value = Math.abs(rel);
-                        if (value != 0.0 && value != 1.0) {
-                            score *= 1.0 + (1.0 - Math.abs(0.5 - value) * 2.0) * 0.05;
-                        }
-                    }
+                    double score =
+                            (dyaw * dyaw + dpitch * dpitch) * xWeight * yWeight * sampleWeight(pz, box.minZ, box.maxZ);
                     if (gridYaw != null) {
                         float off = gridOffset(yaw, gridYaw);
                         score += off * off * 40.0;
@@ -352,6 +408,11 @@ public final class BuilderPlacer {
                 }
             }
         }
+    }
+
+    private static double sampleWeight(double point, double min, double max) {
+        double value = Math.abs((point - min) / (max - min));
+        return value == 0.0 || value == 1.0 ? 1.0 : 1.0 + (1.0 - Math.abs(0.5 - value) * 2.0) * 0.05;
     }
 
     /** angular distance of yaw to the nearest multiple of 45 degrees away from base */
@@ -363,11 +424,8 @@ public final class BuilderPlacer {
 
     public static HitResult rayTrace(Vec3d eyes, float yaw, float pitch) {
         double reach = mc.interactionManager.getReach();
-        float f = MathHelper.cos(-yaw * 0.017453292F - (float) Math.PI);
-        float f1 = MathHelper.sin(-yaw * 0.017453292F - (float) Math.PI);
-        float f2 = -MathHelper.cos(-pitch * 0.017453292F);
-        float f3 = MathHelper.sin(-pitch * 0.017453292F);
-        Vec3d end = eyes.add(f1 * f2 * reach, f3 * reach, f * f2 * reach);
+        Vec3d look = RotationUtils.getVectorForRotation(pitch, yaw);
+        Vec3d end = eyes.add(look.x * reach, look.y * reach, look.z * reach);
         return mc.world.rayTrace(eyes, end, false, false, true);
     }
 
@@ -405,25 +463,6 @@ public final class BuilderPlacer {
             float hardness = ((BlockItem) stack.getItem()).getBlock().getMiningTime(mc.world, BlockPos.ORIGIN);
             if (hardness > highest) {
                 highest = hardness;
-                best = i;
-            }
-        }
-        return best;
-    }
-
-    /** Adjust: softBlockScore, wool counts as the softest */
-    public static int softestSlot() {
-        int best = -1;
-        float lowest = Float.MAX_VALUE;
-        for (int i = 0; i < 9; i++) {
-            ItemStack stack = mc.player.inventory.getItem(i);
-            if (!isFullBlock(stack)) {
-                continue;
-            }
-            Block block = ((BlockItem) stack.getItem()).getBlock();
-            float score = block == Blocks.WOOL ? -1.0F : block.getMiningTime(mc.world, BlockPos.ORIGIN);
-            if (score < lowest) {
-                lowest = score;
                 best = i;
             }
         }

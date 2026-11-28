@@ -4,7 +4,6 @@ import java.awt.Color;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import keystrokesmod.Feral;
-import keystrokesmod.clickgui.GuiText;
 import keystrokesmod.clickgui.components.Component;
 import keystrokesmod.module.Module;
 import keystrokesmod.module.ModuleManager;
@@ -110,13 +109,13 @@ public class SliderComponent extends Component {
             String value = (this.sliderSetting.isString ? "§e" : "§b") + valueText + suffix;
             String label = this.sliderSetting.getName() + ": ";
             if (renderer.getStringWidth(label + value) > labelWidth) {
-                value = GuiText.fit(renderer, value, labelWidth * 0.6f);
-                label = GuiText.fit(renderer, label, labelWidth - renderer.getStringWidth(value) - 4f);
+                value = renderer.fit(value, labelWidth * 0.6f);
+                label = renderer.fit(label, labelWidth - renderer.getStringWidth(value) - 4f);
                 if (!label.endsWith(" ")) {
                     label += " ";
                 }
             }
-            renderer.drawString(GuiText.fit(renderer, label + value, labelWidth), labelX, labelY, -1, true);
+            renderer.drawString(renderer.fit(label + value, labelWidth), labelX, labelY, -1, true);
         }
 
         GL11.glPopMatrix();
@@ -308,11 +307,7 @@ public class SliderComponent extends Component {
         float valueX = labelX + mc.textRenderer.getWidth(prefix);
         float valueY = labelY - (previewRenderer.getFontHeight() - mc.textRenderer.fontHeight) / 2.0F;
         previewRenderer.drawString(
-                GuiText.fit(previewRenderer, valueText + suffix, width - (valueX - labelX)),
-                valueX,
-                valueY,
-                16777215,
-                true);
+                previewRenderer.fit(valueText + suffix, width - (valueX - labelX)), valueX, valueY, 16777215, true);
     }
 
     @Override
