@@ -531,12 +531,8 @@ public class ItemESP extends Module {
             }
         } finally {
             GL11.glPopMatrix();
-        }
     }
 
-    private static void drawEdge(TextRenderer font, String text, float x, float y, int style, int edge) {
-        if (text.indexOf('\u00a7') >= 0) {
-            text = StringUtils.stripFormatting(text);
         }
         float offset = 0.5F;
         if (style == 0) {
