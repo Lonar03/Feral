@@ -2,6 +2,7 @@ package keystrokesmod.mixin.impl.world;
 
 import keystrokesmod.module.ModuleManager;
 import keystrokesmod.module.impl.combat.Displace;
+import keystrokesmod.utility.SharedBlockHighlightCache;
 import keystrokesmod.utility.WorldEntityScan.MembershipVersion;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.entity.Entity;
@@ -52,6 +53,8 @@ public class MixinWorld implements MembershipVersion {
     private void feral$invalidateVoidBlock(
             BlockPos pos, BlockState state, int flags, CallbackInfoReturnable<Boolean> info) {
         if (info.getReturnValueZ()) {
+            World world = (World) (Object) this;
+            if (world.isClient) SharedBlockHighlightCache.get().updateWater(world, pos);
             this.feral$invalidateVoidTerrain(pos.getX(), pos.getY(), pos.getZ(), pos.getX(), pos.getY(), pos.getZ());
         }
     }
@@ -59,6 +62,8 @@ public class MixinWorld implements MembershipVersion {
     @Inject(method = "notifyRegionChanged(IIIIII)V", at = @At("RETURN"))
     private void feral$invalidateVoidChunks(int x1, int y1, int z1, int x2, int y2, int z2, CallbackInfo info) {
         if (y1 == 0 && y2 >= 255) {
+            World world = (World) (Object) this;
+            if (world.isClient) SharedBlockHighlightCache.get().invalidateWater(world, x1, z1, x2, z2);
             this.feral$invalidateVoidTerrain(x1, y1, z1, x2, y2, z2);
         }
     }

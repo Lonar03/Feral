@@ -110,6 +110,7 @@ import keystrokesmod.module.impl.player.Scaffold;
 import keystrokesmod.module.impl.player.ScaffoldAdjust;
 import keystrokesmod.module.impl.player.Tower;
 import keystrokesmod.module.impl.player.WaterBucket;
+import keystrokesmod.module.impl.player.WaterDrain;
 import keystrokesmod.module.impl.render.AntiDebuff;
 import keystrokesmod.module.impl.render.AntiInvis;
 import keystrokesmod.module.impl.render.Arrows;
@@ -176,6 +177,7 @@ public class ModuleManager {
     public static SkyWars skyWars;
     public static AntiFireball antiFireball;
     public static BedAura bedAura;
+    public static BedDefense bedDefense;
     public static ScaffoldAdjust scaffoldAdjust;
     public static FastMine fastMine;
     public static Unscramble unscramble;
@@ -328,6 +330,7 @@ public class ModuleManager {
         this.addModule(new ViewPackets());
         this.addModule(new AntiAFK());
         this.addModule(antiFireball = new AntiFireball());
+        this.addModule(new WaterDrain());
         this.addModule(new AutoJump());
         this.addModule(new AutoLadder());
         this.addModule(autoSwap = new AutoSwap());
@@ -377,7 +380,7 @@ public class ModuleManager {
         this.addModule(new Scaffold());
         this.addModule(scaffoldAdjust = new ScaffoldAdjust());
         this.addModule(new HeadHitter());
-        this.addModule(new BedDefense());
+        this.addModule(bedDefense = new BedDefense());
         this.addModule(new Nametags());
         this.addModule(noCameraClip = new NoCameraClip());
         this.addModule(noHurtCam = new NoHurtCam());
@@ -405,7 +408,7 @@ public class ModuleManager {
         this.addModule(autoWrath = new AutoWrath());
         this.addModule(bossTracker = new BossTracker());
         this.addModule(easyRevive = new EasyRevive());
-        // commented cuz W.I.P. will be added back once theres a working version.
+        // FivePlayerLobby is a work in progress; re-enable registration when it is ready.
         // this.addModule(fivePlayerLobby = new FivePlayerLobby());
         this.addModule(gbMap = new GBMap());
         this.addModule(new EasterEggs());

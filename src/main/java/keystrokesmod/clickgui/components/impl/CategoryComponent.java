@@ -4,13 +4,12 @@ import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import keystrokesmod.Feral;
-import keystrokesmod.clickgui.ClassicIcons;
-import keystrokesmod.clickgui.GuiText;
 import keystrokesmod.clickgui.animation.ScrollOffsetAnimation;
 import keystrokesmod.clickgui.components.Component;
 import keystrokesmod.module.Module;
@@ -22,14 +21,68 @@ import keystrokesmod.utility.font.FeralFontRenderer;
 import keystrokesmod.utility.profile.Manager;
 import keystrokesmod.utility.profile.Profile;
 import net.minecraft.client.render.TextRenderer;
+import net.minecraft.enchantment.Enchantment;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import org.lwjgl.opengl.GL11;
 
 public class CategoryComponent {
     private static long interactionSequence;
+    private static final Map<Module.category, ItemStack[]> ICONS = new EnumMap<>(Module.category.class);
     private static final Comparator<Module> MODULE_NAME_COMPARATOR = Comparator.comparingInt(
                     CategoryComponent::getModuleNameGroup)
             .thenComparing(Module::getName, String.CASE_INSENSITIVE_ORDER)
             .thenComparing(Module::getName);
+
+    private static ItemStack[] categoryIcons(Module.category category) {
+        ItemStack normal;
+        switch (category) {
+            case combat:
+                normal = new ItemStack(Items.DIAMOND_SWORD);
+                break;
+            case movement:
+                normal = new ItemStack(Items.DIAMOND_BOOTS);
+                break;
+            case player:
+                normal = new ItemStack(Items.GOLDEN_APPLE);
+                break;
+            case world:
+                normal = new ItemStack(Items.FILLED_MAP);
+                break;
+            case render:
+                normal = new ItemStack(Items.ENDER_EYE);
+                break;
+            case minigames:
+                normal = new ItemStack(Items.GOLD_INGOT);
+                break;
+            case network:
+                normal = new ItemStack(Items.COMPARATOR);
+                break;
+            case client:
+                normal = new ItemStack(Items.COMPASS);
+                break;
+            case profiles:
+                normal = new ItemStack(Items.BOOK);
+                break;
+            case scripts:
+                normal = new ItemStack(Items.REDSTONE);
+                break;
+            case zombies:
+                normal = new ItemStack(Items.SKULL, 1, 2);
+                break;
+            default:
+                normal = new ItemStack(Items.CLOCK);
+                break;
+        }
+        ItemStack active = normal.copy();
+        if (category == Module.category.player) {
+            active.setDamage(1);
+        } else {
+            active.addEnchantment(Enchantment.UNBREAKING, 2);
+        }
+        return new ItemStack[] {normal, active};
+    }
+
     public List<ModuleComponent> modules = new CopyOnWriteArrayList<>();
     public Module.category category;
     public boolean opened;
@@ -325,7 +378,7 @@ public class CategoryComponent {
         this.scrollAnim.clampTarget(minScrollY, maxScrollY);
         this.moduleY = this.scrollAnim.getValue();
         this.moduleY = Math.max(minScrollY, Math.min(maxScrollY, this.moduleY));
-        String title = GuiText.fit(titleRenderer, this.category.name(), this.width - 25f);
+        String title = titleRenderer.fit(this.category.name(), this.width - 25f);
         float middlePos = this.x + 16f + (this.width - 20f - titleRenderer.getStringWidth(title)) / 2f;
         float contentBottom = layoutMetrics.contentBottom;
         float extra;
@@ -363,7 +416,9 @@ public class CategoryComponent {
                 (this.opened || this.hovering) && Gui.rainBowOutlines.isToggled()
                         ? RenderUtils.setAlpha(Utils.getChroma(2L, 700L), 0.5)
                         : REGULAR_OUTLINE2);
-        ClassicIcons.drawCategory(this.category, this.x + 1f, this.y + 4f, this.opened || this.hovering);
+        ItemStack icon = ICONS.computeIfAbsent(this.category, CategoryComponent::categoryIcons)[
+                this.opened || this.hovering ? 1 : 0];
+        RenderUtils.drawFilteredGuiItem(icon, this.x + 1f, this.y + 4f, 0.55f);
         titleRenderer.drawString(
                 title,
                 namePos,
@@ -467,7 +522,7 @@ public class CategoryComponent {
         }
 
         FeralFontRenderer renderer = Gui.getClickGuiHeaderFontRenderer();
-        String title = GuiText.fit(renderer, this.category.name(), this.width - 25f);
+        String title = renderer.fit(this.category.name(), this.width - 25f);
         float middlePos = this.x + 16f + (this.width - 20f - renderer.getStringWidth(title)) / 2f;
         return this.opened ? middlePos : this.x + 16f;
     }

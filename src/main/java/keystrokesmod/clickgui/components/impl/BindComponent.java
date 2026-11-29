@@ -1,12 +1,11 @@
 package keystrokesmod.clickgui.components.impl;
 
 import keystrokesmod.Feral;
-import keystrokesmod.clickgui.ClassicIcons;
-import keystrokesmod.clickgui.GuiText;
 import keystrokesmod.clickgui.components.Component;
 import keystrokesmod.module.Module;
 import keystrokesmod.module.impl.client.Gui;
 import keystrokesmod.module.setting.impl.KeySetting;
+import keystrokesmod.utility.RenderUtils.GuiMask;
 import keystrokesmod.utility.Theme;
 import keystrokesmod.utility.font.FeralFontRenderer;
 import org.lwjgl.input.Keyboard;
@@ -85,7 +84,7 @@ public class BindComponent extends Component {
             int themeColor = !this.moduleComponent.mod.hidden
                     ? Theme.getGradient(Theme.DESCRIPTOR[0], Theme.DESCRIPTOR[1], 0.0)
                     : Theme.getGradient(Theme.HIDDEN_BIND[0], Theme.HIDDEN_BIND[1], 0.0);
-            (this.moduleComponent.mod.isHidden() ? ClassicIcons.Mask.EYE_OFF : ClassicIcons.Mask.EYE)
+            (this.moduleComponent.mod.isHidden() ? GuiMask.EYE_OFF : GuiMask.EYE)
                     .draw(iconX, iconY, iconSize, themeColor);
         }
     }
@@ -185,8 +184,7 @@ public class BindComponent extends Component {
 
     private String fitBindText(FeralFontRenderer renderer, String text) {
         float inset = this.keySetting == null ? this.getEyeIconSize() + 6f : 4f;
-        return GuiText.fit(
-                renderer, text, (this.moduleComponent.categoryComponent.getWidth() - 4f - inset) * 2f - this.xOffset);
+        return renderer.fit(text, (this.moduleComponent.categoryComponent.getWidth() - 4f - inset) * 2f - this.xOffset);
     }
 
     private float getEyeIconX(int iconSize) {
