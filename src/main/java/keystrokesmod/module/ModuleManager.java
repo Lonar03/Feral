@@ -88,6 +88,7 @@ import keystrokesmod.module.impl.player.AutoJump;
 import keystrokesmod.module.impl.player.AutoLadder;
 import keystrokesmod.module.impl.player.AutoSwap;
 import keystrokesmod.module.impl.player.AutoTool;
+import keystrokesmod.module.impl.player.AutoToss;
 import keystrokesmod.module.impl.player.BedAura;
 import keystrokesmod.module.impl.player.BedDefense;
 import keystrokesmod.module.impl.player.BridgeAssist;
@@ -142,6 +143,7 @@ import keystrokesmod.module.impl.render.Radar;
 import keystrokesmod.module.impl.render.Saturation;
 import keystrokesmod.module.impl.render.TNTTimer;
 import keystrokesmod.module.impl.render.TargetHUD;
+import keystrokesmod.module.impl.render.TeamHUD;
 import keystrokesmod.module.impl.render.Tracers;
 import keystrokesmod.module.impl.render.Trajectories;
 import keystrokesmod.module.impl.render.Xray;
@@ -344,6 +346,7 @@ public class ModuleManager {
         this.addModule(inventory = new InvManager());
         this.addModule(noFall = new NoFall());
         this.addModule(new AntiVoid());
+        this.addModule(new AutoToss());
         this.addModule(noRotate = new NoRotate());
         this.addModule(new Jump45());
         this.addModule(safeWalk = new SafeWalk());
@@ -383,6 +386,7 @@ public class ModuleManager {
         this.addModule(new Radar());
         this.addModule(new Saturation());
         this.addModule(targetHUD = new TargetHUD());
+        this.addModule(new TeamHUD());
         this.addModule(new Trajectories());
         this.addModule(new TNTTimer());
         this.addModule(new Tracers());
@@ -397,15 +401,12 @@ public class ModuleManager {
         this.addModule(keepInventory = new KeepInventory());
         this.addModule(ghostBlock = new GhostBlock());
         this.addModule(new keystrokesmod.module.impl.client.Keystrokes());
-        // Zombies (ported from ZombieCat/YogurtAddon. with some edits)
         this.addModule(aimbot = new Aimbot());
         this.addModule(autoWrath = new AutoWrath());
         this.addModule(bossTracker = new BossTracker());
         this.addModule(easyRevive = new EasyRevive());
-        this.addModule(
-                fivePlayerLobby =
-                        new FivePlayerLobby()); // commented cuz W.I.P. will be added back once theres a working
-        // version.
+        // commented cuz W.I.P. will be added back once theres a working version.
+        this.addModule(fivePlayerLobby = new FivePlayerLobby());
         this.addModule(gbMap = new GBMap());
         this.addModule(new EasterEggs());
         this.addModule(noReload = new NoReload());

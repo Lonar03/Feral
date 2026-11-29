@@ -42,6 +42,7 @@ import keystrokesmod.module.impl.render.HUD;
 import keystrokesmod.module.impl.render.PotionHUD;
 import keystrokesmod.module.impl.render.Radar;
 import keystrokesmod.module.impl.render.TargetHUD;
+import keystrokesmod.module.impl.render.TeamHUD;
 import keystrokesmod.module.setting.Setting;
 import keystrokesmod.module.setting.impl.BlockListSetting;
 import keystrokesmod.module.setting.impl.ButtonSetting;
@@ -299,6 +300,8 @@ public class ProfileManager implements IMinecraftInstance {
         if (module.canBeEnabled) {
             moduleInformation.addProperty("enabled", module.isEnabled());
             moduleInformation.addProperty("hidden", module.isHidden());
+        }
+        if (module.canBeEnabled || module.canBeBound()) {
             moduleInformation.addProperty("keybind", module.getKeycode());
         }
 
@@ -310,6 +313,9 @@ public class ProfileManager implements IMinecraftInstance {
         } else if (module instanceof TargetHUD) {
             moduleInformation.addProperty("posX", ModuleManager.targetHUD.posX);
             moduleInformation.addProperty("posY", ModuleManager.targetHUD.posY);
+        } else if (module instanceof TeamHUD) {
+            moduleInformation.addProperty("posX", ((TeamHUD) module).posX);
+            moduleInformation.addProperty("posY", ((TeamHUD) module).posY);
         } else if (module instanceof keystrokesmod.module.impl.client.Keystrokes) {
             ((keystrokesmod.module.impl.client.Keystrokes) module).saveProfileData(moduleInformation);
         } else if (module instanceof PotionHUD) {
@@ -476,19 +482,14 @@ public class ProfileManager implements IMinecraftInstance {
                         loadedRelationshipsState = true;
                     }
 
-                    if (module.canBeEnabled()) {
-                        ProfileManager.RequestedModuleState requestedState = requestedModuleStates.get(module);
-                        if (requestedState == null) {
-                            requestedState = new ProfileManager.RequestedModuleState(false, 0);
-                            requestedModuleStates.put(module, requestedState);
-                        }
-
-                        if (moduleInformation.has("enabled")) {
+                    ProfileManager.RequestedModuleState requestedState = requestedModuleStates.get(module);
+                    if (requestedState != null) {
+                        if (module.canBeEnabled() && moduleInformation.has("enabled")) {
                             requestedState.enabled =
                                     moduleInformation.get("enabled").getAsBoolean();
                         }
 
-                        if (moduleInformation.has("hidden")) {
+                        if (module.canBeEnabled() && moduleInformation.has("hidden")) {
                             requestedState.hidden =
                                     moduleInformation.get("hidden").getAsBoolean();
                         }
@@ -502,7 +503,7 @@ public class ProfileManager implements IMinecraftInstance {
             }
         }
 
-        RavenProfileCompat.moveGuiArraylist(loadedModuleData);
+        RavenProfileCompat.moveHudSettings(loadedModuleData);
 
         if (!loadedRelationshipsState && ModuleManager.relationships != null && Feral.playerRelationsManager != null) {
             ProfileManager.RequestedModuleState relationshipsState =
@@ -555,6 +556,14 @@ public class ProfileManager implements IMinecraftInstance {
                 if (moduleInformation.has("posY")) {
                     int posY = moduleInformation.get("posY").getAsInt();
                     ModuleManager.targetHUD.posY = posY;
+                }
+            } else if (module instanceof TeamHUD) {
+                if (moduleInformation.has("posX")) {
+                    ((TeamHUD) module).posX = moduleInformation.get("posX").getAsInt();
+                }
+
+                if (moduleInformation.has("posY")) {
+                    ((TeamHUD) module).posY = moduleInformation.get("posY").getAsInt();
                 }
             } else if (module instanceof keystrokesmod.module.impl.client.Keystrokes) {
                 ((keystrokesmod.module.impl.client.Keystrokes) module).loadProfileData(moduleInformation);
@@ -748,8 +757,10 @@ public class ProfileManager implements IMinecraftInstance {
         Map<Module, ProfileManager.RequestedModuleState> requestedModuleStates = new HashMap<>();
 
         for (Module module : modules) {
-            if (module.canBeEnabled()) {
-                requestedModuleStates.put(module, new ProfileManager.RequestedModuleState(false, 0));
+            if (module.canBeEnabled() || module.canBeBound()) {
+                requestedModuleStates.put(
+                        module,
+                        new ProfileManager.RequestedModuleState(false, module instanceof Gui ? Gui.DEFAULT_KEY : 0));
             }
         }
 
