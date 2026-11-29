@@ -675,7 +675,7 @@ Resources > Open/Load fonts, Open/Load capes, Reload map data (checks Polyfrost 
 Render,Anti Shuffle,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Other,AntiCheat,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Combat,AntiKnockback,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Player,AntiVoid,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
+Player,AntiVoid,W.I.P.,,,,"W.I.P., will be reworked by Tnop"
 Movement,BHop,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Movement,Boost,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Other,Chat Bypass,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
