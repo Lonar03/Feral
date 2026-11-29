@@ -75,11 +75,8 @@ public class FivePlayerLobby extends Module {
 
     public FivePlayerLobby() {
         super("Five Player Lobby", Module.category.zombies);
-        this.registerSetting(new DescriptionSetting("§c§lEXPERIMENTAL! Do NOT test on main accounts."));
-        this.registerSetting(
-                new DescriptionSetting("§cSelf interacting gets you kicked (\"Cannot interact with self!\")."));
-        this.registerSetting(
-                role = new SliderSetting(
+        this.registerSetting(new DescriptionSetting("§c§lEXPERIMENTAL! Do NOT test unless you know what you are doing."))
+        this.registerSetting(role = new SliderSetting(
                         "Role", FivePlayerLobby.Role.Leader.ordinal(), Utils.enumNames(FivePlayerLobby.Role.class)));
         this.registerSetting(this.keyword = new TextSetting("Keyword", "frty1", "party chat trigger", 32));
         this.registerSetting(this.map = new SliderSetting("Map", 1, MAP_NAMES));
