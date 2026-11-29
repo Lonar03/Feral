@@ -7,6 +7,7 @@ import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.DescriptionSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.utility.CapeManager;
+import keystrokesmod.utility.HypixelMaps;
 import keystrokesmod.utility.Theme;
 import keystrokesmod.utility.Utils;
 import keystrokesmod.utility.font.FontManager;
@@ -76,6 +77,7 @@ public class Settings extends Module {
         this.registerSetting(new ButtonSetting("Load fonts", Settings::loadFonts));
         this.registerSetting(new ButtonSetting("Open capes folder", Settings::openCapesFolder));
         this.registerSetting(new ButtonSetting("Load capes", Settings::loadCapes));
+        this.registerSetting(new ButtonSetting("Reload map data", HypixelMaps::reloadFromSettings));
         this.canBeEnabled = false;
     }
 

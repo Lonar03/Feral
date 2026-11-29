@@ -88,6 +88,7 @@ import keystrokesmod.module.impl.player.AutoJump;
 import keystrokesmod.module.impl.player.AutoLadder;
 import keystrokesmod.module.impl.player.AutoSwap;
 import keystrokesmod.module.impl.player.AutoTool;
+import keystrokesmod.module.impl.player.AutoToss;
 import keystrokesmod.module.impl.player.BedAura;
 import keystrokesmod.module.impl.player.BedDefense;
 import keystrokesmod.module.impl.player.BridgeAssist;
@@ -345,6 +346,7 @@ public class ModuleManager {
         this.addModule(inventory = new InvManager());
         this.addModule(noFall = new NoFall());
         this.addModule(new AntiVoid());
+        this.addModule(new AutoToss());
         this.addModule(noRotate = new NoRotate());
         this.addModule(new Jump45());
         this.addModule(safeWalk = new SafeWalk());

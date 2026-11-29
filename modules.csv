@@ -184,6 +184,14 @@ Swap > Override swap back [on]: Scrolling while it's active changes which slot i
 Swap > Spoof item [off]: Your hand keeps showing the original item while the tool is used
 Held item blacklist [off] + Held items: Doesn't switch while holding these
 Block whitelist [off] + Whitelisted blocks / Block blacklist [off] + Blacklisted blocks: Which blocks it works on",
+Player,Auto Toss,Opens your inventory and ctrl+Q's your iron/gold/diamonds/emeralds so the killer doesn't get them when you fall into the void,Low,"Opens the inventory and drops several stacks within a tick or two (inventory-click speed). Sends /locraw (and maybe /map) on every Hypixel world join, which many legit mods do too","Delay [0 ticks, up to 10]: Ticks between each dropped stack (0 = all at once)
+Iron / Gold / Diamonds / Emeralds [on]: Which resources get dropped
+Toss key [none]: Drops them right away, anywhere
+Auto [off]: Drops them by itself when you're at or below the map's min build + Height offset with no block anywhere under you (Hypixel Bed Wars only, map from /locraw)
+Height offset [3 blocks, up to 40]: How far above min build the auto drop starts
+Disable on pearl [on]: No auto drop while a pearl is in your hotbar
+Disable on bridge egg [on]: No auto drop while an egg is in your hotbar
+Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Map build limits come from Polyfrost's map data (also used by AntiVoid later), via the shared LocrawHelper"
 Player,AutoBlockin,"While you hold the activation key, builds blocks around you (walls + roof) with silent rotations, strongest blocks next to you",Med-High,Rotation snaps to each placement and fast place rate (Scaffold-style checks); placing against faces you can't see,"Speed [10] / Randomization [10%]: Rotation speed and jitter toward each placement
 Rotation tolerance [25°]: How close the aim must be before it places
 Show progress [Circle]: Circle or Percentage of how much of the box is done (can be turned off)
@@ -663,7 +671,7 @@ Extra weapons > Axe / Enchanted / Fist / Hoe / Rod / Shovel [off], Stick [on]: A
 Rotations > Rotate body [on]: Your body follows silent rotations in third person; Full body [off] = head and body both
 Rotations > Random yaw factor [0, up to 10]: Random offset added to silent yaw rotations
 Profiles > Send message on enable [on]: Chat line when a profile loads
-Resources > Open/Load fonts, Open/Load capes",
+Resources > Open/Load fonts, Open/Load capes, Reload map data (checks Polyfrost for new Hypixel map build limits and says in chat what happened)",
 Render,Anti Shuffle,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Other,AntiCheat,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Combat,AntiKnockback,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet

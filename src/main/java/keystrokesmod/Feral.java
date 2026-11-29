@@ -61,6 +61,9 @@ public class Feral {
         ForgeEvents.MinecraftForge.EVENT_BUS.register(RotationHelper.get());
         ForgeEvents.MinecraftForge.EVENT_BUS.register(new keystrokesmod.helper.KeyInputTracker());
         ForgeEvents.MinecraftForge.EVENT_BUS.register(new PingHelper());
+        ForgeEvents.MinecraftForge.EVENT_BUS.register(new keystrokesmod.helper.LocrawHelper());
+        keystrokesmod.utility.HypixelMaps.init();
+        ForgeEvents.MinecraftForge.EVENT_BUS.register(new keystrokesmod.utility.HypixelMaps());
         ForgeEvents.MinecraftForge.EVENT_BUS.register(packetsHandler = new PacketsHandler());
         ForgeEvents.MinecraftForge.EVENT_BUS.register(new ModuleUtils());
         ForgeEvents.MinecraftForge.EVENT_BUS.register(lagHandler = new UnifiedLagHandler());
