@@ -1,17 +1,13 @@
 package keystrokesmod.module.impl.minigames;
 
 import java.awt.Color;
+import keystrokesmod.clickgui.HudPositionEditor;
 import keystrokesmod.module.Module;
 import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.DescriptionSetting;
-import keystrokesmod.platform.ClientPlatform;
 import keystrokesmod.platform.ornithe.ForgeEvents;
-import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
 import net.minecraft.block.Blocks;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.gui.widget.ButtonWidget;
-import net.minecraft.client.render.TextRenderer;
 import net.minecraft.client.render.Window;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.ArmorStandEntity;
@@ -163,95 +159,51 @@ public class BridgeInfo extends Module {
         this.blc = 0;
     }
 
-    private class EditScreen extends Screen {
-        String example = new String("Enemy: Player123-Distance to goal: 17.2-Enemy distance to goal: 16.3-Blocks: 98");
-        ButtonWidget resetPosition;
-        boolean d = false;
-        int miX = 0;
-        int miY = 0;
-        int maX = 0;
-        int maY = 0;
-        int aX = 5;
-        int aY = 70;
-        int laX = 0;
-        int laY = 0;
-        int lmX = 0;
-        int lmY = 0;
+    private class EditScreen extends HudPositionEditor {
+        private final String[] example = {
+            "Enemy: Player123", "Distance to goal: 17.2", "Enemy distance to goal: 16.3", "Blocks: 98"
+        };
 
-        private EditScreen() {}
-
-        public void init() {
-            super.init();
-            this.buttons.add(
-                    this.resetPosition = new ButtonWidget(1, this.width - 90, 5, 85, 20, new String("Reset position")));
-            this.aX = BridgeInfo.hudX;
-            this.aY = BridgeInfo.hudY;
+        private EditScreen() {
+            super("Edit the HUD position by dragging.", 20);
         }
 
-        public void render(int mX, int mY, float pt) {
-            fill(0, 0, this.width, this.height, -1308622848);
-            int miX = this.aX;
-            int miY = this.aY;
-            int maX = miX + 140;
-            int maY = miY + 41;
-            this.d(this.minecraft.textRenderer, this.example);
-            this.miX = miX;
-            this.miY = miY;
-            this.maX = maX;
-            this.maY = maY;
-            BridgeInfo.hudX = miX;
-            BridgeInfo.hudY = miY;
-            Window res = new Window(this.minecraft);
-            int x = res.getWidth() / 2 - 84;
-            int y = res.getHeight() / 2 - 20;
-            RenderUtils.drawColoredString(
-                    "Edit the HUD position by dragging.", '-', x, y, 2L, 0L, true, this.minecraft.textRenderer);
-            ClientPlatform.handleInput(this);
-            super.render(mX, mY, pt);
+        @Override
+        protected void syncAnchor(Window window) {}
+
+        @Override
+        protected float anchorX() {
+            return BridgeInfo.hudX;
         }
 
-        private void d(TextRenderer fr, String t) {
-            int x = this.miX;
-            int y = this.miY;
+        @Override
+        protected float anchorY() {
+            return BridgeInfo.hudY;
+        }
 
-            for (String s : t.split("-")) {
-                fr.draw(s, x, y, BridgeInfo.this.textRGB, true);
-                y += fr.fontHeight + 2;
+        @Override
+        protected void drawPreview(float x, float y, Window window) {
+            BridgeInfo.hudX = (int) x;
+            BridgeInfo.hudY = (int) y;
+            int lineY = BridgeInfo.hudY;
+            for (String line : this.example) {
+                this.textRenderer.draw(line, BridgeInfo.hudX, lineY, BridgeInfo.this.textRGB, true);
+                lineY += this.textRenderer.fontHeight + 2;
             }
         }
 
-        protected void mouseDragged(int mX, int mY, int b, long t) {
-            super.mouseDragged(mX, mY, b, t);
-            if (b == 0) {
-                if (this.d) {
-                    this.aX = this.laX + (mX - this.lmX);
-                    this.aY = this.laY + (mY - this.lmY);
-                } else if (mX > this.miX && mX < this.maX && mY > this.miY && mY < this.maY) {
-                    this.d = true;
-                    this.lmX = mX;
-                    this.lmY = mY;
-                    this.laX = this.aX;
-                    this.laY = this.aY;
-                }
-            }
+        @Override
+        protected boolean hitsPreview(int mouseX, int mouseY) {
+            return mouseX > BridgeInfo.hudX
+                    && mouseX < BridgeInfo.hudX + 140
+                    && mouseY > BridgeInfo.hudY
+                    && mouseY < BridgeInfo.hudY + 41;
         }
 
-        protected void mouseReleased(int mX, int mY, int s) {
-            super.mouseReleased(mX, mY, s);
-            if (s == 0) {
-                this.d = false;
-            }
-        }
-
-        public void buttonClicked(ButtonWidget b) {
-            if (b == this.resetPosition) {
-                this.aX = BridgeInfo.hudX = 5;
-                this.aY = BridgeInfo.hudY = 70;
-            }
-        }
-
-        public boolean shouldPauseGame() {
-            return false;
+        @Override
+        protected void resetAnchor() {
+            BridgeInfo.hudX = 5;
+            BridgeInfo.hudY = 70;
         }
     }
 }

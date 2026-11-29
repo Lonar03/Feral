@@ -479,6 +479,10 @@ Render ESP [on]: Marks the target in the world
 Show difference [on]: Your health vs theirs; Show win or loss [on]: Whether you're predicted to win
 Traditional health color [off]: Green-yellow-red instead of the theme
 Targets > Manual [off] (whoever you hit) / AimAssist [off] / KillAura [on]: Whose targets it shows",
+Render,TeamHUD,"Cards with your teammates' health, armor, status and distance",OK,Client-side,"Theme [0]: Accent and non-traditional health color
+Edit position / Max players [4] / Show self [off]
+Show health [on] / Show armor [on] / Show effects [on] (own effects only) / Show status [on] / Show distance [on]
+Traditional health color [on]: Green-yellow-red instead of the theme","WIP: data comes from utility/team/TeammateTracker. Only loaded teammates so far, Zombies/Bed Wars status still TODO"
 Render,TNT Timer,Fuse timer over lit TNT,OK,Client-side,Scale [1.0],
 Render,Tracers,Lines from your crosshair to other players,OK,Client-side,"Players [on] / Show invis [on]
 Line Width [1] / Color [green] / Rainbow [off]",Zombies boss tracers moved to Boss Tracker

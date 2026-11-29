@@ -1,6 +1,7 @@
 package keystrokesmod.module.impl.render;
 
 import java.awt.Color;
+import keystrokesmod.clickgui.HudPositionEditor;
 import keystrokesmod.event.AttackEvent;
 import keystrokesmod.event.ClickMouseEvent;
 import keystrokesmod.module.Module;
@@ -11,7 +12,6 @@ import keystrokesmod.module.impl.combat.KillAura;
 import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.DescriptionSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
-import keystrokesmod.platform.ClientPlatform;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Theme;
@@ -19,9 +19,7 @@ import keystrokesmod.utility.Utils;
 import keystrokesmod.utility.shader.effects.Animation;
 import keystrokesmod.utility.shader.effects.Render3D;
 import keystrokesmod.utility.shader.effects.TargetHudRenderer;
-import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.game.ChatScreen;
-import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.render.Window;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.LivingEntity;
@@ -246,94 +244,56 @@ public class TargetHUD extends Module {
         return new Color(color >> 16 & 0xFF, color >> 8 & 0xFF, color & 0xFF, safeAlpha);
     }
 
-    class EditScreen extends Screen {
-        ButtonWidget resetPosition;
-        boolean d = false;
-        int miX = 0;
-        int miY = 0;
-        int maX = 0;
-        int maY = 0;
-        int aX = 70;
-        int aY = 40;
-        int laX = 0;
-        int laY = 0;
-        int lmX = 0;
-        int lmY = 0;
-        int clickMinX = 0;
-
-        public void init() {
-            super.init();
-            this.buttons.add(
-                    this.resetPosition =
-                            new ButtonWidget(1, this.width - 90, this.height - 25, 85, 20, "Reset position"));
-            this.aX = TargetHUD.this.posX;
-            this.aY = TargetHUD.this.posY;
+    private class EditScreen extends HudPositionEditor {
+        private EditScreen() {
+            super("Edit the HUD position by dragging.", 20);
         }
 
-        public void render(int mX, int mY, float pt) {
-            Window res = new Window(this.minecraft);
-            fill(0, 0, this.width, this.height, -1308622848);
-            int miX = this.aX;
-            int miY = this.aY;
-            String playerInfo = this.minecraft.player.getDisplayName().getString();
-            double health = Math.min(this.minecraft.player.getHealth() / this.minecraft.player.getMaxHealth(), 1.0F);
-            TargetHUD.this.posX = miX;
-            TargetHUD.this.posY = miY;
-            TargetHUD.this.drawTargetHUD(null, playerInfo, this.minecraft.player.getHealth(), health);
-            int stringWidth = this.minecraft.textRenderer.getWidth(
-                            TargetHUD.this.getTargetText(playerInfo, this.minecraft.player.getHealth(), health))
-                    + 8;
-            int maX = res.getWidth() / 2 - stringWidth / 2 + miX + stringWidth;
-            int maY = res.getHeight() / 2 + miY + this.minecraft.textRenderer.fontHeight - 1 + 8 + 13;
-            int minX = res.getWidth() / 2 - stringWidth / 2 + miX - 8;
-            int minY = res.getHeight() / 2 + miY - 8;
-            this.miX = minX;
-            this.miY = minY;
-            this.maX = maX;
-            this.maY = maY;
-            this.clickMinX = minX;
-            TargetHUD.this.posX = miX;
-            TargetHUD.this.posY = miY;
-            String edit = "Edit the HUD position by dragging.";
-            int x = res.getWidth() / 2 - this.textRenderer.getWidth(edit) / 2;
-            int y = res.getHeight() / 2 - 20;
-            RenderUtils.drawColoredString(edit, '-', x, y, 2L, 0L, true, this.minecraft.textRenderer);
-            ClientPlatform.handleInput(this);
-            super.render(mX, mY, pt);
+        @Override
+        protected void syncAnchor(Window window) {}
+
+        @Override
+        protected float anchorX() {
+            return TargetHUD.this.posX;
         }
 
-        protected void mouseDragged(int mX, int mY, int b, long t) {
-            super.mouseDragged(mX, mY, b, t);
-            if (b == 0) {
-                if (this.d) {
-                    this.aX = this.laX + (mX - this.lmX);
-                    this.aY = this.laY + (mY - this.lmY);
-                } else if (mX > this.clickMinX && mX < this.maX && mY > this.miY && mY < this.maY) {
-                    this.d = true;
-                    this.lmX = mX;
-                    this.lmY = mY;
-                    this.laX = this.aX;
-                    this.laY = this.aY;
-                }
-            }
+        @Override
+        protected float anchorY() {
+            return TargetHUD.this.posY;
         }
 
-        protected void mouseReleased(int mX, int mY, int s) {
-            super.mouseReleased(mX, mY, s);
-            if (s == 0) {
-                this.d = false;
-            }
+        @Override
+        protected void drawPreview(float x, float y, Window window) {
+            TargetHUD.this.posX = (int) x;
+            TargetHUD.this.posY = (int) y;
+            String name = this.minecraft.player.getDisplayName().getString();
+            float health = this.minecraft.player.getHealth();
+            TargetHUD.this.drawTargetHUD(null, name, health, this.healthRatio());
         }
 
-        public void buttonClicked(ButtonWidget b) {
-            if (b == this.resetPosition) {
-                this.aX = TargetHUD.this.posX = 70;
-                this.aY = TargetHUD.this.posY = 40;
-            }
+        @Override
+        protected boolean hitsPreview(int mouseX, int mouseY) {
+            Window window = new Window(this.minecraft);
+            String name = this.minecraft.player.getDisplayName().getString();
+            float health = this.minecraft.player.getHealth();
+            int textWidth =
+                    this.minecraft.textRenderer.getWidth(TargetHUD.this.getTargetText(name, health, this.healthRatio()))
+                            + 8;
+            int minX = window.getWidth() / 2 - textWidth / 2 + TargetHUD.this.posX - 8;
+            int maxX = minX + 8 + textWidth;
+            int minY = window.getHeight() / 2 + TargetHUD.this.posY - 8;
+            int maxY = window.getHeight() / 2 + TargetHUD.this.posY + this.minecraft.textRenderer.fontHeight + 20;
+            return mouseX > minX && mouseX < maxX && mouseY > minY && mouseY < maxY;
         }
 
-        public boolean shouldPauseGame() {
-            return false;
+        @Override
+        protected void resetAnchor() {
+            TargetHUD.this.posX = 70;
+            TargetHUD.this.posY = 40;
+        }
+
+        private double healthRatio() {
+            return Math.min(this.minecraft.player.getHealth() / this.minecraft.player.getMaxHealth(), 1.0F);
         }
     }
 }
