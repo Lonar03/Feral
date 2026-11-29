@@ -110,10 +110,7 @@ public final class BuilderPlacer {
         this.send(next);
         if (cooling && waitToPlace >= 1) return false;
         HitResult traced = rayTrace(mc.player.getEyePosition(1.0F), next[0], next[1]);
-        if (traced == null
-                || traced.type != HitResult.Type.BLOCK
-                || !hit.pos.equals(traced.getPos())
-                || hit.facing != traced.face) return false;
+        if (!hitsFace(traced, hit.pos, hit.facing)) return false;
         Box targetBox = blockBox(target);
         if (!mc.world.isUnobstructed(targetBox, null)) return false;
         if (clear != null && (mc.getCamera() != mc.player || mc.player.vehicle != null)) return false;
@@ -138,12 +135,9 @@ public final class BuilderPlacer {
         }
         // Movement prediction is advisory. The native click must never use a stale player box.
         if (clear != null && player.getShape().intersects(targetBox)) return false;
-        boolean placed =
-                mc.interactionManager.useBlock(player, mc.world, held, traced.getPos(), traced.face, traced.facePos);
+        boolean placed = usePlacement(player, held, traced, this.swing);
         if (placed) {
-            if (this.swing) {
-                player.swingArm();
-            } else if (!this.continuousBuild) {
+            if (!this.swing && !this.continuousBuild) {
                 mc.getNetworkHandler().sendPacket(new ArmSwingC2SPacket());
             }
             this.lastPlaced = target;
@@ -298,14 +292,17 @@ public final class BuilderPlacer {
     }
 
     private void send(float[] rotation) {
-        RotationHelper helper = RotationHelper.get();
-        helper.setRotations(rotation[0], RotationUtils.clampPitch(rotation[1]));
-        helper.forceMovementFix = true;
+        aimPlacement(rotation);
         this.rotating = true;
     }
 
-    // Adjust: LinearRotationModel + sensitivity GCD
-    private static float[] step(float[] from, float toYaw, float toPitch, double speed) {
+    public static void aimPlacement(float[] rotation) {
+        RotationHelper helper = RotationHelper.get();
+        helper.setRotations(rotation[0], RotationUtils.clampPitch(rotation[1]));
+        helper.forceMovementFix = true;
+    }
+
+    public static float[] stepTowards(float[] from, float toYaw, float toPitch, double speed) {
         float dx = MathHelper.wrapDegrees(toYaw - from[0]);
         float dy = toPitch - from[1];
         double length = Math.sqrt(dx * dx + dy * dy);
@@ -316,10 +313,16 @@ public final class BuilderPlacer {
         } else {
             yaw = from[0] + dx;
         }
+        return new float[] {yaw, pitch};
+    }
+
+    // Adjust: LinearRotationModel + sensitivity GCD
+    private static float[] step(float[] from, float toYaw, float toPitch, double speed) {
+        float[] next = stepTowards(from, toYaw, toPitch, speed);
         float sensitivity = mc.options.mouseSensitivity * 0.6F + 0.2F;
         double gcd = (double) sensitivity * sensitivity * sensitivity * 8.0 * 0.15F;
-        yaw = (float) (Math.round((yaw - from[0]) / gcd) * gcd + from[0]);
-        pitch = (float) (Math.round((pitch - from[1]) / gcd) * gcd + from[1]);
+        float yaw = (float) (Math.round((next[0] - from[0]) / gcd) * gcd + from[0]);
+        float pitch = (float) (Math.round((next[1] - from[1]) / gcd) * gcd + from[1]);
         return new float[] {yaw, MathHelper.clamp(pitch, -90.0F, 90.0F)};
     }
 
@@ -369,7 +372,19 @@ public final class BuilderPlacer {
         return null;
     }
 
-    static boolean isPlacementHit(HitResult hit, BlockPos target) {
+    public static boolean hitsFace(HitResult hit, BlockPos support, Direction face) {
+        return hit != null && hit.type == HitResult.Type.BLOCK && hit.face == face && support.equals(hit.getPos());
+    }
+
+    public static boolean usePlacement(
+            LocalClientPlayerEntity player, ItemStack held, HitResult traced, boolean swing) {
+        boolean placed =
+                mc.interactionManager.useBlock(player, mc.world, held, traced.getPos(), traced.face, traced.facePos);
+        if (placed && swing) player.swingArm();
+        return placed;
+    }
+
+    public static boolean isPlacementHit(HitResult hit, BlockPos target) {
         return hit != null
                 && hit.type == HitResult.Type.BLOCK
                 && hit.getPos().offset(hit.face).equals(target);
@@ -435,7 +450,7 @@ public final class BuilderPlacer {
 
     // ---------------------------------------------------------------- block slots
 
-    private static boolean isFullBlock(ItemStack stack) {
+    public static boolean isFullBlock(ItemStack stack) {
         if (stack == null || stack.size <= 0 || !(stack.getItem() instanceof BlockItem)) {
             return false;
         }

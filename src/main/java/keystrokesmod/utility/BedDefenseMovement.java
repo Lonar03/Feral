@@ -306,11 +306,16 @@ public final class BedDefenseMovement {
         double approach = seek ? Math.min(initialDistance - .65, navigator.closest) : 0;
         double fallbackScore = Double.POSITIVE_INFINITY;
         int checked = 0, order = 0, afterGoal = 0, radius = lead ? 6 : escape ? 7 : RADIUS;
-        double goalScore = Double.POSITIVE_INFINITY;
+        Step hop = seek ? new Step(this.player.x, this.start.minY, this.player.z, true, true) : null;
+        double hopCost = hop == null || navigator.rejected(hop, false)
+                ? Double.POSITIVE_INFINITY
+                : this.placementHop(target, placement, faces, reach);
+        // The hop serves the queue head only, so apply the same prefix penalty as a single-block stance.
+        double goalScore = hopCost + (seek && ahead != null ? 1.65 * (ahead.positions.length - 1) : 0);
         while (!open.isEmpty() && checked++ < (lead || escape ? 160 : 480)) {
             Node from = open.remove();
             if (from.cost > visited.get(key(from.x, from.z, from.box.minY))) continue;
-            if (goal != null && (from.cost >= goalScore || ++afterGoal > ROUTE_COMPARISONS)) break;
+            if (from.cost >= goalScore || goal != null && ++afterGoal > ROUTE_COMPARISONS) break;
             if (escape) {
                 double d2 = (from.x * from.x + from.z * from.z) * STEP * STEP;
                 if (d2 >= 6.25 && (exitMargin == null || !from.box.intersects(exitMargin))) return path(from);
@@ -370,19 +375,44 @@ public final class BedDefenseMovement {
             if (goal.ready > 1) navigator.preparedThrough = ahead.positions[goal.ready - 1];
             return path(goal);
         }
-        if (lead) return null;
-        // A high face may become visible during a short hop without walking into the layout.
-        Box peak = this.start.moved(0, 1.15, 0);
-        Step hop = new Step(this.player.x, this.start.minY, this.player.z, true, true);
-        if (!navigator.rejected(hop, false)
-                && this.clear(this.start.union(peak), null)
-                && !peak.intersects(placement)
-                && this.canSeeAttachment(target, peak, faces, reach, null, 0)) {
+        if (Double.isFinite(hopCost)) {
             Deque<Step> path = new ArrayDeque<>();
             path.add(hop);
             return path;
         }
-        return fallback == null ? null : path(fallback);
+        return lead || fallback == null ? null : path(fallback);
+    }
+
+    private double placementHop(BlockPos target, Box placement, List<Vec3d> faces, double reach) {
+        if (!this.player.onGround
+                || this.start.intersects(placement)
+                || this.canSeeAttachment(target, this.start, faces, reach, null, 0)) return Double.POSITIVE_INFINITY;
+        SimulatedPlayer sim = this.simulate(this.manualKeys | JUMP);
+        double cost = Double.POSITIVE_INFINITY;
+        int visible = 0;
+        for (int tick = 1; tick <= 13; tick++) {
+            Box before = sim.box;
+            double rise = sim.motionY;
+            sim.tick();
+            if (before.union(sim.box).intersects(placement)
+                    || sim.isCollidedHorizontally
+                    || (tick == 1
+                            ? sim.box.minY - before.minY < .41
+                            : rise >= .005 && sim.box.minY - before.minY < rise - EPSILON)) break;
+            if (sim.onGround) {
+                // Count only hops that can land safely on the same floor after placing the block.
+                if (Math.abs(sim.box.minY - this.start.minY) < .08 && (this.bed == null || !this.touchesBed(sim.box)))
+                    return cost;
+                break;
+            }
+            sim.movementInput.jumping = false;
+            if (this.canSeeAttachment(target, sim.box, faces, reach, null, 0)) {
+                if (++visible == Math.max(2, this.ticks) && !Double.isFinite(cost)) cost = Math.max(1.2, tick * .18);
+            } else {
+                visible = 0;
+            }
+        }
+        return Double.POSITIVE_INFINITY;
     }
 
     private Lookahead lookahead(BlockPos target, BlockPos[] future) {

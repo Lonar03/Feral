@@ -109,6 +109,7 @@ import keystrokesmod.module.impl.player.Scaffold;
 import keystrokesmod.module.impl.player.ScaffoldAdjust;
 import keystrokesmod.module.impl.player.Tower;
 import keystrokesmod.module.impl.player.WaterBucket;
+import keystrokesmod.module.impl.player.WaterDrain;
 import keystrokesmod.module.impl.render.AntiDebuff;
 import keystrokesmod.module.impl.render.AntiInvis;
 import keystrokesmod.module.impl.render.Arrows;
@@ -327,6 +328,7 @@ public class ModuleManager {
         this.addModule(new ViewPackets());
         this.addModule(new AntiAFK());
         this.addModule(antiFireball = new AntiFireball());
+        this.addModule(new WaterDrain());
         this.addModule(new AutoJump());
         this.addModule(new AutoLadder());
         this.addModule(autoSwap = new AutoSwap());
