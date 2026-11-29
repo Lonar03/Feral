@@ -42,6 +42,7 @@ import keystrokesmod.module.impl.minigames.SkyWars;
 import keystrokesmod.module.impl.minigames.SpeedBuilders;
 import keystrokesmod.module.impl.minigames.SumoFences;
 import keystrokesmod.module.impl.minigames.WoolWars;
+import keystrokesmod.module.impl.movement.AutoStairs;
 import keystrokesmod.module.impl.movement.BHop;
 import keystrokesmod.module.impl.movement.Boost;
 import keystrokesmod.module.impl.movement.Dolphin;
@@ -297,6 +298,7 @@ public class ModuleManager {
         this.addModule(new SpeedBuilders());
         this.addModule(new SumoFences());
         this.addModule(new WoolWars());
+        this.addModule(new AutoStairs());
         this.addModule(bHop = new BHop());
         this.addModule(step = new Step());
         this.addModule(movementFix = new MovementFix());
