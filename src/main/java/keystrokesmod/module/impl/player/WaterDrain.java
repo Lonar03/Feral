@@ -44,11 +44,13 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.HitResult;
+import net.minecraft.world.chunk.WorldChunk;
 
 /** Hard-style source-water detection using Feral's regular view and block interaction helpers. */
 public final class WaterDrain extends Module {
     private static final int DRAIN_MARGIN = 4;
     private static final int MAX_SUPPORT = 3;
+    private static final int VISUAL_RANGE = 32;
     private static final Direction[] FACES = Direction.values();
     private final SliderSetting fov = new SliderSetting("FOV", "", 180, 30, 360, 1);
     private final SliderSetting smoothing = new SliderSetting("Smoothing", "%", 86, 0, 100, 1) {
@@ -66,6 +68,8 @@ public final class WaterDrain extends Module {
         }
     };
     private final ButtonSetting visualize = new ButtonSetting("Visualize", true);
+    private final SliderSetting maxRenders = new SliderSetting("Max renders", 5, 5, 255, 1);
+    private final ButtonSetting extend = new ButtonSetting("Extend", true);
     private final ButtonSetting pauseOnException = new ButtonSetting("Pause on exception items", false);
     private final ItemListSetting exceptions = new ItemListSetting("Exception items");
     private final GroupSetting swap = new GroupSetting("Swap");
@@ -75,7 +79,7 @@ public final class WaterDrain extends Module {
     private LocalClientPlayerEntity player;
     private ClientWorld world;
     private BlockPos source, destination, recent;
-    private BlockPos visibleSource;
+    private final List<BlockPos> visibleSources = new ArrayList<>();
     private final List<DeclinedFace> declined = new ArrayList<>();
     private BlockPos extendingSource;
     private int supportsUsed;
@@ -90,6 +94,8 @@ public final class WaterDrain extends Module {
             this.fov,
             this.smoothing,
             this.visualize,
+            this.maxRenders,
+            this.extend,
             this.pauseOnException,
             this.exceptions,
             this.swap,
@@ -101,6 +107,7 @@ public final class WaterDrain extends Module {
 
     @Override
     public void guiUpdate() {
+        this.maxRenders.setVisible(this.visualize.isToggled(), this);
         this.exceptions.setVisible(this.pauseOnException.isToggled(), this);
         this.switchBack.setVisible(this.autoSwap.isToggled(), this);
     }
@@ -111,7 +118,7 @@ public final class WaterDrain extends Module {
         this.player = null;
         this.world = null;
         this.source = this.destination = this.recent = null;
-        this.visibleSource = null;
+        this.visibleSources.clear();
         this.extendingSource = null;
         this.supportsUsed = 0;
         this.declined.clear();
@@ -131,7 +138,7 @@ public final class WaterDrain extends Module {
         }
         if (this.previewTicks > 0) this.previewTicks--;
         if (!this.declined.isEmpty()) this.declined.removeIf(face -> --face.ticks == 0);
-        this.visibleSource = null;
+        this.visibleSources.clear();
         if (this.world == null || this.player == null || mc.interactionManager == null) return;
         int selected = this.player.inventory.selectedSlot;
         ItemStack held = this.player.getDisplayItemInHand();
@@ -157,7 +164,7 @@ public final class WaterDrain extends Module {
         float[] from = RotationUtils.serverRotations;
         ItemStack sponge = this.player.inventory.getItem(slot);
         IAccessorMinecraft input = (IAccessorMinecraft) mc;
-        if (this.supportSlot >= 0 && input.getRightClickDelayTimer() != 0) return;
+        if (this.supportSlot >= 0 && this.extend.isToggled() && input.getRightClickDelayTimer() != 0) return;
         HitResult planned = this.supportSlot < 0 && this.aim != null && sources.contains(this.source)
                 ? BuilderPlacer.rayTrace(eyes, this.aim[0], this.aim[1])
                 : null;
@@ -266,27 +273,50 @@ public final class WaterDrain extends Module {
         Vec3d look = eligible ? RotationUtils.getVectorForRotation(this.player.pitch, this.player.yaw) : null;
         Set<BlockPos> covered = cache.coveredWater(this.world);
         double cosine = this.fov.getInput() >= 360 ? -1 : Math.cos(Math.toRadians(this.fov.getInput() * .5));
-        double nearest = Double.POSITIVE_INFINITY;
+        boolean show = this.visualize.isToggled();
+        int limit = (int) this.maxRenders.getInput();
+        Comparator<BlockPos> nearest =
+                show ? Comparator.comparingDouble(pos -> pos.squaredDistanceToCenter(eyes.x, eyes.y, eyes.z)) : null;
+        PriorityQueue<BlockPos> markers = show ? new PriorityQueue<>(nearest.reversed()) : null;
+        double cutoff = VISUAL_RANGE * VISUAL_RANGE;
         BlockPos.Mutable pos = new BlockPos.Mutable();
-        BlockPos min = center.add(-radius, -radius, -radius), max = center.add(radius, radius, radius);
-        for (int cx = min.getX() >> 4; cx <= (max.getX() >> 4); cx++) {
-            for (int cz = min.getZ() >> 4; cz <= (max.getZ() >> 4); cz++) {
+        int scan = show ? Math.max(radius, VISUAL_RANGE) : radius;
+        int visualScans = 2;
+        for (int cx = (center.getX() - scan) >> 4; cx <= (center.getX() + scan) >> 4; cx++) {
+            for (int cz = (center.getZ() - scan) >> 4; cz <= (center.getZ() + scan) >> 4; cz++) {
                 if (!this.world.isChunkLoaded(pos.set(cx << 4, 0, cz << 4), false)) continue;
-                for (BlockPos water : cache.waterSources(this.world.getChunkAt(cx, cz))) {
-                    if (distance(center, water) > radius || !this.isSource(water)) continue;
-                    if (this.visualize.isToggled()) {
-                        double d = water.squaredDistanceToCenter(eyes.x, eyes.y, eyes.z);
-                        if (d < nearest) {
-                            this.visibleSource = water;
-                            nearest = d;
-                        }
+                WorldChunk chunk = this.world.getChunkAt(cx, cz);
+                boolean actionChunk = eligible
+                        && cx >= ((center.getX() - radius) >> 4)
+                        && cx <= ((center.getX() + radius) >> 4)
+                        && cz >= ((center.getZ() - radius) >> 4)
+                        && cz <= ((center.getZ() + radius) >> 4);
+                Set<BlockPos> indexed = cache.cachedWaterSources(chunk);
+                if (indexed == null) {
+                    if (!actionChunk && visualScans-- <= 0) continue;
+                    indexed = cache.waterSources(chunk);
+                }
+                for (BlockPos water : indexed) {
+                    double d = show ? water.squaredDistanceToCenter(eyes.x, eyes.y, eyes.z) : cutoff;
+                    boolean mark = show && d < cutoff;
+                    boolean nearby = actionChunk && distance(center, water) <= radius && !covered.contains(water);
+                    if ((!nearby && !mark) || !this.isSource(water)) continue;
+                    if (mark) {
+                        if (markers.size() == limit) markers.remove();
+                        markers.add(water);
+                        if (markers.size() == limit)
+                            cutoff = markers.element().squaredDistanceToCenter(eyes.x, eyes.y, eyes.z);
                     }
-                    if (eligible && !covered.contains(water)) {
+                    if (nearby) {
                         this.observed.add(water);
                         if (inView(water, eyes, look, cosine)) sources.add(water);
                     }
                 }
             }
+        }
+        if (markers != null) {
+            this.visibleSources.addAll(markers);
+            this.visibleSources.sort(nearest);
         }
         return sources;
     }
@@ -302,7 +332,7 @@ public final class WaterDrain extends Module {
             this.extendingSource = null;
             this.supportsUsed = 0;
         }
-        int budget = MAX_SUPPORT - this.supportsUsed;
+        int budget = this.extend.isToggled() && this.autoSwap.isToggled() ? MAX_SUPPORT - this.supportsUsed : 0;
         HitResult current = BuilderPlacer.rayTrace(eyes, from[0], from[1]);
         List<SupportFace> starts = new ArrayList<>();
         double best = Double.POSITIVE_INFINITY;
@@ -326,7 +356,6 @@ public final class WaterDrain extends Module {
                 int gap = distance(target, water);
                 if (this.aim == null
                         && budget > 0
-                        && this.autoSwap.isToggled()
                         && gap > DRAIN_MARGIN
                         && gap <= DRAIN_MARGIN + budget
                         && stepsToZone(target, sources) <= budget
@@ -680,11 +709,14 @@ public final class WaterDrain extends Module {
     public void onRender(RenderWorldLastEvent event) {
         if (!this.visualize.isToggled() || this.world != mc.world || this.player != mc.player) return;
         BlockPos shown = this.aim != null ? this.destination : this.previewTicks > 0 ? this.recent : null;
-        BlockPos water = this.aim != null && this.source != null && this.isSource(this.source)
-                ? this.source
-                : this.visibleSource;
-        if (water != null && !this.isSource(water)) water = null;
-        if (shown != null && !shown.equals(water)) RenderUtils.renderBlock(shown, 0xFFFFC107, true, false);
-        if (water != null) RenderUtils.renderBlock(water, 0x3CB33636, true, true);
+        int count = Math.min(this.visibleSources.size(), (int) this.maxRenders.getInput());
+        for (int i = count - 1; i >= 0; i--) {
+            BlockPos water = this.visibleSources.get(i);
+            if (this.isSource(water)) {
+                RenderUtils.renderBlock(water, 0x3CB33636, true, true);
+                if (water.equals(shown)) shown = null;
+            }
+        }
+        if (shown != null) RenderUtils.renderBlock(shown, 0xFFFFC107, true, false);
     }
 }

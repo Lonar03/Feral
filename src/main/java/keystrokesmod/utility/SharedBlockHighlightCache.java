@@ -87,14 +87,17 @@ public final class SharedBlockHighlightCache {
     }
 
     public Set<BlockPos> waterSources(WorldChunk chunk) {
+        Set<BlockPos> sources = this.cachedWaterSources(chunk);
+        if (sources != null) return sources;
+        this.scanChunk(chunk, false);
+        return this.waterByChunk.get(key(chunk.chunkX, chunk.chunkZ)).sources;
+    }
+
+    /** Null only when the loaded chunk still needs to be indexed. */
+    public Set<BlockPos> cachedWaterSources(WorldChunk chunk) {
         if (chunk instanceof EmptyChunk) return java.util.Collections.emptySet();
-        long ck = key(chunk.chunkX, chunk.chunkZ);
-        WaterChunk water = this.waterByChunk.get(ck);
-        if (water == null || water.chunk != chunk) {
-            this.scanChunk(chunk, false);
-            water = this.waterByChunk.get(ck);
-        }
-        return water.sources;
+        WaterChunk water = this.waterByChunk.get(key(chunk.chunkX, chunk.chunkZ));
+        return water != null && water.chunk == chunk ? water.sources : null;
     }
 
     public Set<BlockPos> coveredWater(World world) {
