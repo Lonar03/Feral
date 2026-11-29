@@ -21,7 +21,8 @@
     "ornithe.OrnitheEntityHooks$LivingRenderer",
     "ornithe.OrnitheEntityHooks$PlayerRenderer",
     "ornithe.OrnitheArgentumHooks$EntityVisibility",
-    "ornithe.OrnitheArgentumHooks$EntityInstancing"
+    "ornithe.OrnitheArgentumHooks$EntityInstancing",
+    "ornithe.OrnitheArgentumHooks$CameraState"
   ],
   "minVersion": "0.8"
 }

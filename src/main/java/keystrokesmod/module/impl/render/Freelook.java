@@ -110,6 +110,10 @@ public class Freelook extends Module {
         }
     }
 
+    public static boolean isActive() {
+        return ModuleManager.freelook != null && ModuleManager.freelook.isEnabled() && perspectiveToggled;
+    }
+
     public static boolean overrideMouse(Minecraft mc) {
         if (!mc.focused) {
             return false;

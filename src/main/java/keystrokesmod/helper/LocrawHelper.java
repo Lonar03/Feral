@@ -1,0 +1,253 @@
+package keystrokesmod.helper;
+
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import keystrokesmod.mixin.impl.accessor.IAccessorGuiPlayerTabOverlay;
+import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.HypixelMaps;
+import keystrokesmod.utility.Utils;
+import net.minecraft.text.Text;
+
+/**
+ * Hypixel location from /locraw, for modules (not scripts). Sends /locraw on every world join on Hypixel, hides the
+ * reply and keeps the fields here. If /locraw doesn't answer after 3 tries it falls back to /map (matched against
+ * {@link HypixelMaps}, so only the map name is known then). A /locraw you type yourself is read too, but still shown.
+ */
+public class LocrawHelper {
+    private static final long JOIN_DELAY_MS = 250L;
+    private static final long HYPIXEL_CHECK_MS = 3000L;
+    private static final long RETRY_MS = 1500L;
+    private static final int MAX_TRIES = 3;
+    private static final long MAP_TIMEOUT_MS = 1000L;
+
+    private static boolean hypixel;
+    private static boolean received;
+    private static String server;
+    private static String gameType;
+    private static String mode;
+    private static String map;
+    private static String lobbyName;
+    private static String mapFromCommand;
+
+    private static boolean waitingForJoin;
+    private static long joinTime;
+    private static boolean locrawPending;
+    private static int locrawTries;
+    private static long locrawSentAt;
+    private static boolean mapPending;
+    private static long mapSentAt;
+
+    // ---- getters ----------------------------------------------------------
+
+    /** True once this world was detected as Hypixel (checked for up to 3 s after joining). */
+    public static boolean isHypixel() {
+        return hypixel;
+    }
+
+    /** True once /locraw answered in this world. */
+    public static boolean hasLocraw() {
+        return received;
+    }
+
+    /** E.g. "mini123A", "dynamiclobby12", "limbo". Null until known. */
+    public static String getServer() {
+        return server;
+    }
+
+    /** E.g. "BEDWARS", "SKYWARS", "DUELS", "PROTOTYPE". Null until known (also null after a /map fallback). */
+    public static String getGameType() {
+        return gameType;
+    }
+
+    /** E.g. "BEDWARS_EIGHT_TWO", "LOBBY". Null until known. */
+    public static String getMode() {
+        return mode;
+    }
+
+    /** Map name from /locraw, or from the /map fallback. Null in lobbies and until known. */
+    public static String getMap() {
+        return map != null ? map : mapFromCommand;
+    }
+
+    /** E.g. "bedwarslobby3". Only set in lobbies. */
+    public static String getLobbyName() {
+        return lobbyName;
+    }
+
+    public static boolean isGameType(String type) {
+        return gameType != null && gameType.equalsIgnoreCase(type);
+    }
+
+    /** True when /locraw said this is a lobby (has a lobbyname, or no map) and /map didn't find a map. */
+    public static boolean isLobby() {
+        return received && mapFromCommand == null && (lobbyName != null || map == null);
+    }
+
+    public static boolean isLimbo() {
+        return "limbo".equalsIgnoreCase(server);
+    }
+
+    /** Build limits of the current map for the current gametype, or null when unknown. */
+    public static HypixelMaps.MapInfo getMapInfo() {
+        return HypixelMaps.get(getMap(), gameType);
+    }
+
+    /** True while /locraw or the /map fallback is still waiting for an answer. */
+    public static boolean isPending() {
+        return waitingForJoin || locrawPending || mapPending;
+    }
+
+    // ---- events -----------------------------------------------------------
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldLoad(ForgeEvents.WorldEvent.Load e) {
+        resetLocation();
+        waitingForJoin = true;
+        joinTime = System.currentTimeMillis();
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onDisconnect(ForgeEvents.FMLNetworkEvent.ClientDisconnectionFromServerEvent e) {
+        resetLocation();
+        hypixel = false;
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onTick(ForgeEvents.TickEvent.ClientTickEvent e) {
+        if (e.phase != ForgeEvents.TickEvent.Phase.END || !Utils.nullCheck()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+
+        if (waitingForJoin) {
+            if (now - joinTime < JOIN_DELAY_MS) {
+                return;
+            }
+            if (detectHypixel()) {
+                hypixel = true;
+                waitingForJoin = false;
+                locrawPending = true;
+                locrawTries = 0;
+                sendLocraw(now);
+            } else if (now - joinTime >= HYPIXEL_CHECK_MS) {
+                waitingForJoin = false;
+                hypixel = false;
+            }
+            return;
+        }
+
+        if (locrawPending && now - locrawSentAt >= RETRY_MS) {
+            if (locrawTries >= MAX_TRIES) {
+                locrawPending = false;
+                if (HypixelMaps.isLoaded()) {
+                    mapPending = true;
+                    mapSentAt = now;
+                    Utils.mc.player.sendChat("/map");
+                }
+            } else {
+                sendLocraw(now);
+            }
+        }
+
+        if (mapPending && now - mapSentAt >= MAP_TIMEOUT_MS) {
+            mapPending = false;
+        }
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onChat(ForgeEvents.ClientChatReceivedEvent e) {
+        if (e.type == 2 || e.message == null) {
+            return;
+        }
+        String plain = Utils.stripColor(e.message.getString()).trim();
+        if (plain.startsWith("{") && plain.contains("\"server\"")) {
+            if (parseLocraw(plain) && locrawPending) {
+                locrawPending = false;
+                e.setCanceled(true);
+            }
+            return;
+        }
+        if (mapPending) {
+            HypixelMaps.MapInfo info = HypixelMaps.findInText(plain, null);
+            if (info != null) {
+                mapPending = false;
+                mapFromCommand = info.name;
+                e.setCanceled(true);
+            }
+        }
+    }
+
+    // ---- internals --------------------------------------------------------
+
+    private static void sendLocraw(long now) {
+        locrawTries++;
+        locrawSentAt = now;
+        Utils.mc.player.sendChat("/locraw");
+    }
+
+    private static boolean parseLocraw(String json) {
+        JsonObject root;
+        try {
+            JsonElement element = new JsonParser().parse(json);
+            if (!element.isJsonObject()) {
+                return false;
+            }
+            root = element.getAsJsonObject();
+        } catch (Exception ex) {
+            return false;
+        }
+        server = field(root, "server");
+        gameType = field(root, "gametype");
+        mode = field(root, "mode");
+        map = field(root, "map");
+        lobbyName = field(root, "lobbyname");
+        mapFromCommand = null;
+        received = true;
+        return true;
+    }
+
+    private static String field(JsonObject root, String key) {
+        if (!root.has(key) || !root.get(key).isJsonPrimitive()) {
+            return null;
+        }
+        String value = root.get(key).getAsString();
+        return value == null || value.isEmpty() ? null : value;
+    }
+
+    private static boolean detectHypixel() {
+        if (Utils.isHypixel()) {
+            return true;
+        }
+        for (String line : Utils.getSidebarLines()) {
+            if (line != null && Utils.stripString(line).toLowerCase().contains("hypixel")) {
+                return true;
+            }
+        }
+        if (Utils.mc.gui == null || Utils.mc.gui.getPlayerTabOverlay() == null) {
+            return false;
+        }
+        IAccessorGuiPlayerTabOverlay tab = (IAccessorGuiPlayerTabOverlay) Utils.mc.gui.getPlayerTabOverlay();
+        return containsHypixel(tab.getHeader()) || containsHypixel(tab.getFooter());
+    }
+
+    private static boolean containsHypixel(Text text) {
+        return text != null && Utils.stripColor(text.getString()).toLowerCase().contains("hypixel");
+    }
+
+    private static void resetLocation() {
+        received = false;
+        server = null;
+        gameType = null;
+        mode = null;
+        map = null;
+        lobbyName = null;
+        mapFromCommand = null;
+        waitingForJoin = false;
+        locrawPending = false;
+        locrawTries = 0;
+        locrawSentAt = 0L;
+        mapPending = false;
+        mapSentAt = 0L;
+    }
+}
