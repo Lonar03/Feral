@@ -25,18 +25,28 @@ import keystrokesmod.utility.Utils;
 import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.network.packet.c2s.play.ArmSwingC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerInteractEntityC2SPacket;
-import net.minecraft.text.LiteralText;
 import net.minecraft.util.math.Vec3d;
 
 /**
- * "Quintet": tools for trying to reproduce the Hypixel Zombies five player lobby glitch, where the
- * first player in a lobby is counted as 0/4 so a fifth player fits in.
+ * "Quintet" experiment harness for the Hypixel Zombies lobby-counter glitch.
  *
- * <p>Theory being tested: the glitch was seen together with "Cannot interact with self!" (the kick
- * Spigot gives a non-spectator that uses/attacks its own entity) and "You were both spectator and
- * player". Interacting with your own player (freecam + clicking your own body, or the self-interact
- * packet below) at the right moment might desync the lobby's player count. See extras/meow.txt for
- * what was tried.
+ * <p>Known symptom: after some prior glitch, the first player to join a lobby is shown as
+ * {@code 0/4} instead of {@code 1/4}. The counter is then off by one, so the fourth player only
+ * reaches {@code 3/4}, the game never starts, and a fifth player is what fills the last slot.
+ *
+ * <p>What is not known is how to *induce* the offset. This module does not assume a single cause;
+ * it lets you sweep two axes and watch the join counts:
+ * <ul>
+ *   <li><b>Method</b> - which packet sequence to send against your own entity: attack, use,
+ *       both, interact-only, interact-at-only, or swing-only.</li>
+ *   <li><b>Trigger</b> - when to send it: on world load, on death, on respawn, on a chat
+ *       keyword, or on a manual key. The "player and spectator" mismatch most plausibly happens
+ *       around a death/respawn or world transition, so timing is as important as the packet.</li>
+ * </ul>
+ *
+ * <p>Repeat / repeat-interval let you send burst patterns. The lobby watcher prints every join
+ * count and calls out {@code 0/max} (the offset signature) and a shifted lobby reaching
+ * {@code max/max} (the fifth player).
  */
 public class FivePlayerLobby extends Module {
     private static final String[] MAP_NAMES = {"Dead End", "Bad Blood", "Alien Arcadium", "Prison"};
@@ -46,65 +56,61 @@ public class FivePlayerLobby extends Module {
         "/play arcade_zombies_alien_arcadium",
         "/play arcade_zombies_prison"
     };
-    private static final String[] PACKET_NAMES = {"Right click", "Left click", "Both"};
-    private static final String[] TIMING_NAMES = {"Before warp", "On world load"};
-    private static final Pattern JOIN_PATTERN = Pattern.compile("^(\\S+) has joined \\((\\d+)/(\\d+)\\)!$");
+    private static final Pattern JOIN_PATTERN =
+        Pattern.compile("^(\\S+) (?:has )?joined\\.? \\((\\d+)/(\\d+)\\)!?$");
     private static final String TAG = "§d[Quintet] ";
 
-    public static SliderSetting role;
-    public static SliderSetting delaySec;
+    private final SliderSetting method;
+    private final SliderSetting trigger;
+    private final SliderSetting delaySec;
+    private final SliderSetting repeatCount;
+    private final SliderSetting repeatIntervalMs;
     private final TextSetting keyword;
+    private final KeySetting manualKey;
     private final SliderSetting map;
-    private final SliderSetting timing;
-    private final SliderSetting kickDelaySec;
-    private final SliderSetting actionDelayMs;
-    private final SliderSetting packet;
-    private final KeySetting selfInteractKey;
     private final ButtonSetting alerts;
     private final ButtonSetting debugLog;
 
-    private int commandCountdownTicks = 0;
-    private String pendingCommand = null;
-    /** Limbo / Self kick: keyword seen, act on the next world load. */
-    private boolean armed = false;
-    /** System time to run the Limbo / Self kick action at, 0 if none is scheduled. */
-    private long pendingActionAt = 0L;
-
     private long worldLoadedAt = System.currentTimeMillis();
     private boolean keyWasDown = false;
+    private boolean wasDead = false;
+
+    /** A join showed 0/max, so this lobby's counter is off by one. */
+    private boolean counterShifted = false;
+
+    private long nextActionAt = 0L;
+    private int actionsRemaining = 0;
 
     public FivePlayerLobby() {
         super("Five Player Lobby", Module.category.zombies);
-        this.registerSetting(new DescriptionSetting("§c§lEXPERIMENTAL! Do NOT test unless you know what you are doing."))
-        this.registerSetting(role = new SliderSetting(
-                        "Role", FivePlayerLobby.Role.Leader.ordinal(), Utils.enumNames(FivePlayerLobby.Role.class)));
-        this.registerSetting(this.keyword = new TextSetting("Keyword", "frty1", "party chat trigger", 32));
+        this.registerSetting(new DescriptionSetting("§c§lEXPERIMENTAL! Do NOT test on main accounts."));
+        this.registerSetting(new DescriptionSetting("§7Sweep Method x Trigger until a join shows 0/4."));
+        this.registerSetting(method = new SliderSetting(
+            "Method", FivePlayerLobby.Method.SelfAttack.ordinal(), Utils.enumNames(FivePlayerLobby.Method.class)));
+        this.registerSetting(trigger = new SliderSetting(
+            "Trigger", FivePlayerLobby.Trigger.WorldLoad.ordinal(), Utils.enumNames(FivePlayerLobby.Trigger.class)));
+        this.registerSetting(delaySec = new SliderSetting("Start delay", " sec", 1.0, 0.0, 30.0, 0.1));
+        this.registerSetting(repeatCount = new SliderSetting("Repeat", 1.0, 1.0, 40.0, 1.0));
+        this.registerSetting(repeatIntervalMs = new SliderSetting("Repeat interval", " ms", 50.0, 0.0, 2000.0, 10.0));
+        this.registerSetting(this.keyword = new TextSetting("Keyword", "frty1", "chat trigger", 32));
+        this.registerSetting(this.manualKey = new KeySetting("Manual key", 0));
         this.registerSetting(this.map = new SliderSetting("Map", 1, MAP_NAMES));
-        this.registerSetting(delaySec = new SliderSetting("Delay (sec)", 3.0, 0.5, 10.0, 0.1));
-        this.registerSetting(this.timing = new SliderSetting("Timing", 0, TIMING_NAMES));
-        this.registerSetting(this.kickDelaySec = new SliderSetting("Kick delay (sec)", 1.5, 0.0, 10.0, 0.1));
-        this.registerSetting(this.actionDelayMs = new SliderSetting("Action delay", " ms", 0.0, 0.0, 5000.0, 50.0));
-        this.registerSetting(this.packet = new SliderSetting("Self interact", 0, PACKET_NAMES));
-        this.registerSetting(this.selfInteractKey = new KeySetting("Self interact key", 0));
         this.registerSetting(this.alerts = new ButtonSetting("Lobby alerts", true));
         this.registerSetting(this.debugLog = new ButtonSetting("Debug log", true));
     }
 
     @Override
     public void guiUpdate() {
-        FivePlayerLobby.Role r = this.getRole();
-        this.map.setVisible(r == FivePlayerLobby.Role.Leader, this);
-        delaySec.setVisible(r == FivePlayerLobby.Role.Leader, this);
-        boolean acts = r == FivePlayerLobby.Role.Limbo || r == FivePlayerLobby.Role.SelfKick;
-        this.timing.setVisible(acts, this);
-        this.kickDelaySec.setVisible(acts && this.isBeforeWarp(), this);
-        this.actionDelayMs.setVisible(acts && !this.isBeforeWarp(), this);
-        this.keyword.setVisible(r != FivePlayerLobby.Role.Watch, this);
+        boolean keywordTrigger = this.getTrigger() == FivePlayerLobby.Trigger.Keyword;
+        this.keyword.setVisible(keywordTrigger, this);
+        this.manualKey.setVisible(this.getTrigger() == FivePlayerLobby.Trigger.Manual, this);
+        boolean burst = (int) Math.round(this.repeatCount.getInput()) > 1;
+        this.repeatIntervalMs.setVisible(burst, this);
     }
 
     @Override
     public String getInfo() {
-        return this.getRole().name();
+        return this.getMethod().name() + "/" + this.getTrigger().name();
     }
 
     @Override
@@ -114,19 +120,21 @@ public class FivePlayerLobby extends Module {
     }
 
     private void reset() {
-        this.commandCountdownTicks = 0;
-        this.pendingCommand = null;
-        this.armed = false;
-        this.pendingActionAt = 0L;
+        this.nextActionAt = 0L;
+        this.actionsRemaining = 0;
+        this.wasDead = false;
     }
 
-    /** Before warp: act a set time after the keyword, while still in the old lobby. */
-    private boolean isBeforeWarp() {
-        return (int) this.timing.getInput() == 0;
+    private FivePlayerLobby.Method getMethod() {
+        return Utils.enumOption(FivePlayerLobby.Method.class, this.method);
     }
 
-    private FivePlayerLobby.Role getRole() {
-        return Utils.enumOption(FivePlayerLobby.Role.class, role);
+    private FivePlayerLobby.Trigger getTrigger() {
+        return Utils.enumOption(FivePlayerLobby.Trigger.class, this.trigger);
+    }
+
+    private long startDelayMs() {
+        return Math.max(0L, (long) (this.delaySec.getInput() * 1000.0));
     }
 
     @SubscribeEvent
@@ -143,21 +151,36 @@ public class FivePlayerLobby extends Module {
 
         this.watchLobby(string, lower);
 
-        String trigger = this.keyword.getText().trim().toLowerCase(Locale.ROOT);
-        if (!trigger.isEmpty() && lower.contains(trigger)) {
-            this.arm("keyword");
+        if (this.getTrigger() == FivePlayerLobby.Trigger.Keyword) {
+            String trigger = this.keyword.getText().trim().toLowerCase(Locale.ROOT);
+            if (!trigger.isEmpty() && lower.contains(trigger)) {
+                this.schedule(this.startDelayMs(), "keyword");
+            }
         }
     }
 
-    /** Lobby join counts and the glitch messages, so a test run shows what happened when. */
+    /** Prints join counts, flags the 0/max offset, and flags a shifted lobby filling up. */
     private void watchLobby(String string, String lower) {
         Matcher join = JOIN_PATTERN.matcher(string);
         if (join.matches()) {
             int count = Integer.parseInt(join.group(2));
             int max = Integer.parseInt(join.group(3));
-            this.log("join " + join.group(1) + " " + count + "/" + max);
-            if (this.alerts.isToggled() && (count == 0 || count > max)) {
-                this.alert("§a§lQUINTET? §e" + join.group(1) + " joined as §b" + count + "/" + max);
+            String name = join.group(1);
+            if (count == 0) {
+                this.counterShifted = true;
+            }
+            this.log("join " + name + " " + count + "/" + max);
+            if (!this.alerts.isToggled()) {
+                return;
+            }
+            if (count == 0) {
+                this.alert("§eCounter offset: §f" + name + " shows §b0/" + max
+                    + "§f (should be 1/" + max + ") — glitch signature.");
+            } else if (count > max) {
+                this.alert("§a§lQUINTET! §e" + name + " joined as §b" + count + "/" + max);
+            } else if (this.counterShifted && count == max) {
+                this.alert("§a§lQUINTET! §e" + name + " joined as §b" + count + "/" + max
+                    + "§f — shifted lobby filled by a fifth.");
             }
             return;
         }
@@ -172,47 +195,25 @@ public class FivePlayerLobby extends Module {
         }
     }
 
-    /** Runs the role's action, as if the keyword was just seen. */
-    private void arm(String reason) {
-        FivePlayerLobby.Role r = this.getRole();
-        if (r == FivePlayerLobby.Role.Leader) {
-            int index = Math.max(0, Math.min(MAP_COMMANDS.length - 1, (int) this.map.getInput()));
-            this.pendingCommand = MAP_COMMANDS[index];
-            this.commandCountdownTicks = Math.max(1, (int) Math.round(delaySec.getInput() * 20.0));
-            this.log(reason + ": " + this.pendingCommand + " in " + delaySec.getInput() + "s");
-        } else if ((r == FivePlayerLobby.Role.Limbo || r == FivePlayerLobby.Role.SelfKick) && this.isBeforeWarp()) {
-            this.armed = false;
-            this.pendingActionAt = System.currentTimeMillis() + (long) (this.kickDelaySec.getInput() * 1000.0);
-            this.log(reason + ": " + r.name() + " in " + this.kickDelaySec.getInput() + "s (before warp)");
-        } else if (r == FivePlayerLobby.Role.Limbo || r == FivePlayerLobby.Role.SelfKick) {
-            this.armed = true;
-            this.log(reason + ": armed, " + r.name() + " on next world load");
-        }
-    }
-
     @SubscribeEvent
     public void onWorldLoad(Load event) {
         if (event.world == null || !event.world.isClient) {
             return;
         }
         this.worldLoadedAt = System.currentTimeMillis();
+        this.counterShifted = false;
+        this.wasDead = false;
         this.log("world load");
-        if (!this.armed) {
-            return;
+        if (this.getTrigger() == FivePlayerLobby.Trigger.WorldLoad) {
+            this.schedule(this.startDelayMs(), "world load");
         }
-        FivePlayerLobby.Role r = this.getRole();
-        if (r != FivePlayerLobby.Role.Limbo && r != FivePlayerLobby.Role.SelfKick) {
-            this.armed = false;
-            return;
-        }
-        this.armed = false;
-        long delay = (long) this.actionDelayMs.getInput();
-        if (r == FivePlayerLobby.Role.Limbo && delay <= 0L) {
-            // Same as before the rework: disconnect the moment the new world loads.
-            this.doDisconnect();
-        } else {
-            this.pendingActionAt = this.worldLoadedAt + delay;
-        }
+    }
+
+    private void schedule(long extraDelayMs, String reason) {
+        this.actionsRemaining = Math.max(1, (int) Math.round(this.repeatCount.getInput()));
+        this.nextActionAt = System.currentTimeMillis() + extraDelayMs;
+        this.log("armed (" + reason + "): " + this.getMethod().name() + " x" + this.actionsRemaining
+            + " in " + extraDelayMs + "ms");
     }
 
     @SubscribeEvent
@@ -221,64 +222,73 @@ public class FivePlayerLobby extends Module {
             return;
         }
 
-        boolean keyDown = mc.screen == null && this.selfInteractKey.isPressed();
-        if (keyDown && !this.keyWasDown) {
-            this.sendSelfInteract("key");
+        boolean keyDown = mc.screen == null && this.manualKey.isPressed();
+        if (keyDown && !this.keyWasDown && this.getTrigger() == FivePlayerLobby.Trigger.Manual) {
+            this.schedule(0L, "manual key");
         }
         this.keyWasDown = keyDown;
 
-        if (this.pendingActionAt != 0L && System.currentTimeMillis() >= this.pendingActionAt) {
-            this.pendingActionAt = 0L;
-            if (this.getRole() == FivePlayerLobby.Role.SelfKick) {
-                this.sendSelfInteract("self kick");
-            } else if (this.getRole() == FivePlayerLobby.Role.Limbo) {
-                this.doDisconnect();
+        if (mc.player != null) {
+            boolean dead = mc.player.getHealth() <= 0.0F;
+            if (dead && !this.wasDead && this.getTrigger() == FivePlayerLobby.Trigger.Death) {
+                this.schedule(this.startDelayMs(), "death");
+            } else if (!dead && this.wasDead && this.getTrigger() == FivePlayerLobby.Trigger.Respawn) {
+                this.schedule(this.startDelayMs(), "respawn");
             }
+            this.wasDead = dead;
         }
 
-        if (this.pendingCommand != null && --this.commandCountdownTicks <= 0) {
-            mc.player.sendChat(this.pendingCommand);
-            this.log("sent " + this.pendingCommand);
-            this.pendingCommand = null;
+        if (this.nextActionAt != 0L && System.currentTimeMillis() >= this.nextActionAt) {
+            this.fire();
+            this.actionsRemaining--;
+            if (this.actionsRemaining > 0) {
+                this.nextActionAt = System.currentTimeMillis() + (long) this.repeatIntervalMs.getInput();
+            } else {
+                this.nextActionAt = 0L;
+            }
         }
     }
 
-    /**
-     * Uses / attacks your own player entity, the same packets as clicking your own body in freecam.
-     * A Spigot server kicks a non-spectator for this ("Cannot interact with self!").
-     */
-    private void sendSelfInteract(String reason) {
+    /** Sends one packet sequence for the selected method against your own entity. */
+    private void fire() {
         if (!Utils.nullCheck() || mc.getNetworkHandler() == null) {
             return;
         }
         LocalClientPlayerEntity self = mc.player;
-        int mode = (int) this.packet.getInput();
-        if (mode == 0 || mode == 2) {
-            // Vanilla right click on an entity: INTERACT_AT (hit point relative to the entity), then INTERACT.
-            PacketUtils.sendPacketNoEvent(
-                    new PlayerInteractEntityC2SPacket(self, new Vec3d(0.0, self.height / 2.0, 0.0)));
-            PacketUtils.sendPacketNoEvent(
-                    new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.INTERACT));
-        }
-        if (mode == 1 || mode == 2) {
-            // Vanilla left click on an entity: swing, then ATTACK.
-            PacketUtils.sendPacketNoEvent(new ArmSwingC2SPacket());
-            PacketUtils.sendPacketNoEvent(
+        Vec3d hit = new Vec3d(0.0, self.height / 2.0, 0.0);
+        switch (this.getMethod()) {
+            case SelfAttack:
+                PacketUtils.sendPacketNoEvent(new ArmSwingC2SPacket());
+                PacketUtils.sendPacketNoEvent(
                     new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.ATTACK));
+                break;
+            case SelfUse:
+                PacketUtils.sendPacketNoEvent(new PlayerInteractEntityC2SPacket(self, hit));
+                PacketUtils.sendPacketNoEvent(
+                    new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.INTERACT));
+                break;
+            case SelfBoth:
+                PacketUtils.sendPacketNoEvent(new ArmSwingC2SPacket());
+                PacketUtils.sendPacketNoEvent(
+                    new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.ATTACK));
+                PacketUtils.sendPacketNoEvent(new PlayerInteractEntityC2SPacket(self, hit));
+                PacketUtils.sendPacketNoEvent(
+                    new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.INTERACT));
+                break;
+            case InteractOnly:
+                PacketUtils.sendPacketNoEvent(
+                    new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.INTERACT));
+                break;
+            case InteractAtOnly:
+                PacketUtils.sendPacketNoEvent(new PlayerInteractEntityC2SPacket(self, hit));
+                break;
+            case SwingOnly:
+                PacketUtils.sendPacketNoEvent(new ArmSwingC2SPacket());
+                break;
+            default:
+                break;
         }
-        this.log(reason + ": sent self interact (" + PACKET_NAMES[Math.max(0, Math.min(2, mode))] + ")");
-    }
-
-    private void doDisconnect() {
-        this.log("disconnecting");
-        if (Utils.nullCheck()
-                && mc.getNetworkHandler() != null
-                && mc.getNetworkHandler().getConnection() != null) {
-            try {
-                mc.getNetworkHandler().getConnection().disconnect(new LiteralText("Disconnected"));
-            } catch (Throwable ignored) {
-            }
-        }
+        this.log("fired " + this.getMethod().name());
     }
 
     private void alert(String message) {
@@ -296,18 +306,36 @@ public class FivePlayerLobby extends Module {
         }
     }
 
+    private void queueSelectedMap() {
+        int index = Math.max(0, Math.min(MAP_COMMANDS.length - 1, (int) this.map.getInput()));
+        if (Utils.nullCheck()) {
+            mc.player.sendChat(MAP_COMMANDS[index]);
+            this.log("queued " + MAP_COMMANDS[index]);
+        }
+    }
+
     public static List<Command> createCommands() {
         return Collections.singletonList(new FivePlayerLobby.QuintetCommand());
     }
 
-    public enum Role {
-        Leader,
-        Limbo,
-        SelfKick,
-        Watch;
+    public enum Method {
+        SelfAttack,
+        SelfUse,
+        SelfBoth,
+        InteractOnly,
+        InteractAtOnly,
+        SwingOnly;
     }
 
-    /** {@code .quintet [arm|kick|disarm]}: test the roles without a party / keyword. */
+    public enum Trigger {
+        WorldLoad,
+        Death,
+        Respawn,
+        Keyword,
+        Manual;
+    }
+
+    /** {@code .quintet [fire|queue|reset]}: drive a test without waiting for the trigger. */
     private static class QuintetCommand extends Command {
         private QuintetCommand() {
             super("quintet");
@@ -323,25 +351,27 @@ public class FivePlayerLobby extends Module {
             FivePlayerLobby quintet = (FivePlayerLobby) module;
             String arg = input.argumentCount() == 0 ? "" : input.getArgument(0).toLowerCase(Locale.ROOT);
             switch (arg) {
-                case "arm":
-                    quintet.arm("command");
+                case "fire":
+                    quintet.schedule(0L, "command");
                     break;
-                case "kick":
-                    quintet.sendSelfInteract("command");
+                case "queue":
+                    quintet.queueSelectedMap();
                     break;
-                case "disarm":
+                case "reset":
                     quintet.reset();
-                    Utils.sendRawMessage(TAG + "§fDisarmed.");
+                    Utils.sendRawMessage(TAG + "§fReset.");
                     break;
                 default:
-                    Utils.sendRawMessage(TAG + "§fRole §e" + quintet.getRole().name() + "§f, armed §e" + quintet.armed
-                            + "§f. Usage: §e" + Feral.commandManager.getPrefix() + "quintet <arm|kick|disarm>");
+                    Utils.sendRawMessage(TAG + "§fMethod §e" + quintet.getMethod().name() + "§f, trigger §e"
+                        + quintet.getTrigger().name() + "§f, shifted §e" + quintet.counterShifted
+                        + "§f, pending §e" + quintet.actionsRemaining);
+                    Utils.sendRawMessage(TAG + "§7" + Feral.commandManager.getPrefix() + "quintet <fire|queue|reset>");
             }
         }
 
         @Override
         public List<String> suggest(CommandInput input) {
-            return this.filterSuggestions(input, "arm", "kick", "disarm");
+            return this.filterSuggestions(input, "fire", "queue", "reset");
         }
     }
 }
