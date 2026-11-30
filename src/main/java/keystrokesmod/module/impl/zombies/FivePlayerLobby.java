@@ -56,8 +56,7 @@ public class FivePlayerLobby extends Module {
         "/play arcade_zombies_alien_arcadium",
         "/play arcade_zombies_prison"
     };
-    private static final Pattern JOIN_PATTERN =
-        Pattern.compile("^(\\S+) (?:has )?joined\\.? \\((\\d+)/(\\d+)\\)!?$");
+    private static final Pattern JOIN_PATTERN = Pattern.compile("^(\\S+) (?:has )?joined\\.? \\((\\d+)/(\\d+)\\)!?$");
     private static final String TAG = "§d[Quintet] ";
 
     private final SliderSetting method;
@@ -85,10 +84,16 @@ public class FivePlayerLobby extends Module {
         super("Five Player Lobby", Module.category.zombies);
         this.registerSetting(new DescriptionSetting("§c§lEXPERIMENTAL! Do NOT test on main accounts."));
         this.registerSetting(new DescriptionSetting("§7Sweep Method x Trigger until a join shows 0/4."));
-        this.registerSetting(method = new SliderSetting(
-            "Method", FivePlayerLobby.Method.SelfAttack.ordinal(), Utils.enumNames(FivePlayerLobby.Method.class)));
-        this.registerSetting(trigger = new SliderSetting(
-            "Trigger", FivePlayerLobby.Trigger.WorldLoad.ordinal(), Utils.enumNames(FivePlayerLobby.Trigger.class)));
+        this.registerSetting(
+                method = new SliderSetting(
+                        "Method",
+                        FivePlayerLobby.Method.SelfAttack.ordinal(),
+                        Utils.enumNames(FivePlayerLobby.Method.class)));
+        this.registerSetting(
+                trigger = new SliderSetting(
+                        "Trigger",
+                        FivePlayerLobby.Trigger.WorldLoad.ordinal(),
+                        Utils.enumNames(FivePlayerLobby.Trigger.class)));
         this.registerSetting(delaySec = new SliderSetting("Start delay", " sec", 1.0, 0.0, 30.0, 0.1));
         this.registerSetting(repeatCount = new SliderSetting("Repeat", 1.0, 1.0, 40.0, 1.0));
         this.registerSetting(repeatIntervalMs = new SliderSetting("Repeat interval", " ms", 50.0, 0.0, 2000.0, 10.0));
@@ -174,13 +179,13 @@ public class FivePlayerLobby extends Module {
                 return;
             }
             if (count == 0) {
-                this.alert("§eCounter offset: §f" + name + " shows §b0/" + max
-                    + "§f (should be 1/" + max + ") — glitch signature.");
+                this.alert("§eCounter offset: §f" + name + " shows §b0/" + max + "§f (should be 1/" + max
+                        + ") — glitch signature.");
             } else if (count > max) {
                 this.alert("§a§lQUINTET! §e" + name + " joined as §b" + count + "/" + max);
             } else if (this.counterShifted && count == max) {
                 this.alert("§a§lQUINTET! §e" + name + " joined as §b" + count + "/" + max
-                    + "§f — shifted lobby filled by a fifth.");
+                        + "§f — shifted lobby filled by a fifth.");
             }
             return;
         }
@@ -212,8 +217,8 @@ public class FivePlayerLobby extends Module {
     private void schedule(long extraDelayMs, String reason) {
         this.actionsRemaining = Math.max(1, (int) Math.round(this.repeatCount.getInput()));
         this.nextActionAt = System.currentTimeMillis() + extraDelayMs;
-        this.log("armed (" + reason + "): " + this.getMethod().name() + " x" + this.actionsRemaining
-            + " in " + extraDelayMs + "ms");
+        this.log("armed (" + reason + "): " + this.getMethod().name() + " x" + this.actionsRemaining + " in "
+                + extraDelayMs + "ms");
     }
 
     @SubscribeEvent
@@ -260,24 +265,24 @@ public class FivePlayerLobby extends Module {
             case SelfAttack:
                 PacketUtils.sendPacketNoEvent(new ArmSwingC2SPacket());
                 PacketUtils.sendPacketNoEvent(
-                    new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.ATTACK));
+                        new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.ATTACK));
                 break;
             case SelfUse:
                 PacketUtils.sendPacketNoEvent(new PlayerInteractEntityC2SPacket(self, hit));
                 PacketUtils.sendPacketNoEvent(
-                    new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.INTERACT));
+                        new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.INTERACT));
                 break;
             case SelfBoth:
                 PacketUtils.sendPacketNoEvent(new ArmSwingC2SPacket());
                 PacketUtils.sendPacketNoEvent(
-                    new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.ATTACK));
+                        new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.ATTACK));
                 PacketUtils.sendPacketNoEvent(new PlayerInteractEntityC2SPacket(self, hit));
                 PacketUtils.sendPacketNoEvent(
-                    new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.INTERACT));
+                        new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.INTERACT));
                 break;
             case InteractOnly:
                 PacketUtils.sendPacketNoEvent(
-                    new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.INTERACT));
+                        new PlayerInteractEntityC2SPacket(self, PlayerInteractEntityC2SPacket.Action.INTERACT));
                 break;
             case InteractAtOnly:
                 PacketUtils.sendPacketNoEvent(new PlayerInteractEntityC2SPacket(self, hit));
@@ -362,9 +367,10 @@ public class FivePlayerLobby extends Module {
                     Utils.sendRawMessage(TAG + "§fReset.");
                     break;
                 default:
-                    Utils.sendRawMessage(TAG + "§fMethod §e" + quintet.getMethod().name() + "§f, trigger §e"
-                        + quintet.getTrigger().name() + "§f, shifted §e" + quintet.counterShifted
-                        + "§f, pending §e" + quintet.actionsRemaining);
+                    Utils.sendRawMessage(
+                            TAG + "§fMethod §e" + quintet.getMethod().name() + "§f, trigger §e"
+                                    + quintet.getTrigger().name() + "§f, shifted §e" + quintet.counterShifted
+                                    + "§f, pending §e" + quintet.actionsRemaining);
                     Utils.sendRawMessage(TAG + "§7" + Feral.commandManager.getPrefix() + "quintet <fire|queue|reset>");
             }
         }
