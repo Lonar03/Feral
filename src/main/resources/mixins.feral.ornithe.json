@@ -18,6 +18,7 @@
     "ornithe.MixinOrnitheCamera",
     "ornithe.MixinOrnitheCamera$WorldRenderer",
     "ornithe.MixinOrnitheCamera$ActiveRenderInfo",
+    "ornithe.OrnitheGuiBlurHooks",
     "ornithe.OrnitheEntityHooks$LivingRenderer",
     "ornithe.OrnitheEntityHooks$PlayerRenderer",
     "ornithe.OrnitheArgentumHooks$EntityVisibility",

@@ -1,6 +1,7 @@
 package keystrokesmod.mixin.impl.client;
 
 import keystrokesmod.Feral;
+import keystrokesmod.clickgui.IncomingZoneEditor;
 import keystrokesmod.event.ClickMouseEvent;
 import keystrokesmod.event.GameTickEvent;
 import keystrokesmod.event.GuiUpdateEvent;
@@ -235,7 +236,9 @@ public class MixinMinecraft {
             method = "tick",
             at = @At(value = "FIELD", target = "Lnet/minecraft/client/options/GameOptions;perspective:I", opcode = 181))
     private void onSetThirdPersonView(GameOptions gameSettings, int value) {
-        if (ModuleManager.freelook != null && Freelook.perspectiveToggled) {
+        if (IncomingZoneEditor.active() != null) {
+            gameSettings.perspective = 1;
+        } else if (ModuleManager.freelook != null && Freelook.perspectiveToggled) {
             ModuleManager.freelook.resetPerspective();
         } else {
             gameSettings.perspective = value;

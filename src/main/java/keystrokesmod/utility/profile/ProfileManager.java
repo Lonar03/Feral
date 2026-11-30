@@ -362,6 +362,10 @@ public class ProfileManager implements IMinecraftInstance {
             moduleInformation.addProperty("dragonPosY", bedWars.getDragonPosY());
             moduleInformation.addProperty("dragonRelPosX", bedWars.getDragonRelativePosX());
             moduleInformation.addProperty("dragonRelPosY", bedWars.getDragonRelativePosY());
+            moduleInformation.addProperty("heightPosX", bedWars.getHeightPosX());
+            moduleInformation.addProperty("heightPosY", bedWars.getHeightPosY());
+            moduleInformation.addProperty("heightRelPosX", bedWars.getHeightRelativePosX());
+            moduleInformation.addProperty("heightRelPosY", bedWars.getHeightRelativePosY());
         } else if (module instanceof SkyWars) {
             SkyWars skyWars = (SkyWars) module;
             moduleInformation.addProperty("closestEnemyPosX", skyWars.getClosestEnemyPosX());
@@ -656,6 +660,20 @@ public class ProfileManager implements IMinecraftInstance {
                             ? moduleInformation.get("closestEnemyPosY").getAsFloat()
                             : bedWars.getClosestEnemyPosY();
                     bedWars.setClosestEnemyAbsolutePosition(posX, posY);
+                }
+
+                if (moduleInformation.has("heightRelPosX") && moduleInformation.has("heightRelPosY")) {
+                    bedWars.setHeightRelativePosition(
+                            moduleInformation.get("heightRelPosX").getAsFloat(),
+                            moduleInformation.get("heightRelPosY").getAsFloat());
+                } else if (moduleInformation.has("heightPosX") || moduleInformation.has("heightPosY")) {
+                    float posX = moduleInformation.has("heightPosX")
+                            ? moduleInformation.get("heightPosX").getAsFloat()
+                            : bedWars.getHeightPosX();
+                    float posY = moduleInformation.has("heightPosY")
+                            ? moduleInformation.get("heightPosY").getAsFloat()
+                            : bedWars.getHeightPosY();
+                    bedWars.setHeightAbsolutePosition(posX, posY);
                 }
 
                 if (moduleInformation.has("magicMilkRelPosX") && moduleInformation.has("magicMilkRelPosY")) {

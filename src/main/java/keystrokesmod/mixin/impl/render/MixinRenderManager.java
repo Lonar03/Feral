@@ -1,5 +1,6 @@
 package keystrokesmod.mixin.impl.render;
 
+import keystrokesmod.clickgui.IncomingZoneEditor;
 import keystrokesmod.event.PreMotionEvent;
 import keystrokesmod.module.ModuleManager;
 import keystrokesmod.module.impl.combat.AimAssist;
@@ -62,7 +63,12 @@ public class MixinRenderManager {
                             target = "Lnet/minecraft/client/render/entity/EntityRenderDispatcher;cameraPitch:F",
                             opcode = 181))
     private void freelookRedirectPlayerViewX(EntityRenderDispatcher rm, float value) {
-        if (ModuleManager.freelook != null && ModuleManager.freelook.isEnabled() && Freelook.perspectiveToggled) {
+        IncomingZoneEditor editor = IncomingZoneEditor.active();
+        if (editor != null) {
+            this.cameraPitch = editor.cameraPitch();
+        } else if (ModuleManager.freelook != null
+                && ModuleManager.freelook.isEnabled()
+                && Freelook.perspectiveToggled) {
             this.cameraPitch = Freelook.cameraPitch;
         } else {
             AimAssist aimAssist = ModuleManager.aimAssist;
@@ -79,7 +85,12 @@ public class MixinRenderManager {
                             target = "Lnet/minecraft/client/render/entity/EntityRenderDispatcher;cameraYaw:F",
                             opcode = 181))
     private void freelookRedirectPlayerViewY(EntityRenderDispatcher rm, float value) {
-        if (ModuleManager.freelook != null && ModuleManager.freelook.isEnabled() && Freelook.perspectiveToggled) {
+        IncomingZoneEditor editor = IncomingZoneEditor.active();
+        if (editor != null) {
+            this.cameraYaw = editor.cameraYaw();
+        } else if (ModuleManager.freelook != null
+                && ModuleManager.freelook.isEnabled()
+                && Freelook.perspectiveToggled) {
             this.cameraYaw = Freelook.cameraYaw;
         } else {
             AimAssist aimAssist = ModuleManager.aimAssist;

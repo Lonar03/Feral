@@ -35,6 +35,15 @@ public interface IAccessorEntityRenderer {
     @Accessor("oldCamPos")
     void setThirdPersonDistance(float var1);
 
+    @Accessor("oldCamPos")
+    float getThirdPersonDistance();
+
+    @Accessor("newCamPos")
+    float getPreviousThirdPersonDistance();
+
+    @Accessor("newCamPos")
+    void setPreviousThirdPersonDistance(float distance);
+
     @Accessor("targetEntity")
     Entity getPointedEntity();
 
