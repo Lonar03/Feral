@@ -803,22 +803,11 @@ public class Clutch extends Module {
             double originalZ = z;
             List<Box> collisions = Clutch.mc.world.getCollisions(Clutch.mc.player, this.box.expanded(x, y, z));
 
-            for (Box collision : collisions) {
-                y = collision.intersectY(this.box, y);
-            }
-
+            y = BlockUtils.clipY(this.box, collisions, y);
             this.box = this.box.moved(0.0, y, 0.0);
-
-            for (Box collision : collisions) {
-                x = collision.intersectX(this.box, x);
-            }
-
+            x = BlockUtils.clipX(this.box, collisions, x);
             this.box = this.box.moved(x, 0.0, 0.0);
-
-            for (Box collision : collisions) {
-                z = collision.intersectZ(this.box, z);
-            }
-
+            z = BlockUtils.clipZ(this.box, collisions, z);
             this.box = this.box.moved(0.0, 0.0, z);
             this.onGround = originalY != y && originalY < 0.0;
             this.posY = this.box.minY;

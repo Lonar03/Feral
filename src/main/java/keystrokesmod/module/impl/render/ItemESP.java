@@ -205,9 +205,7 @@ public class ItemESP extends Module {
             if (item == null || stack.size <= 0) {
                 continue;
             }
-            int dye = item instanceof ArmorItem && ((ArmorItem) item).getTier() == ArmorItem.Tier.CLOTH
-                    ? item.getColorTint(stack, 0) & 0xFFFFFF
-                    : 0;
+            int dye = isLeatherArmor(item) ? item.getColorTint(stack, 0) & 0xFFFFFF : 0;
             long variant = ((long) stack.getMetadata() << 24) | dye;
             DropType type = this.types
                     .computeIfAbsent(item, ignored -> new HashMap<>())
@@ -244,6 +242,10 @@ public class ItemESP extends Module {
                 group.counts.merge(type, stack.size, Integer::sum);
             }
         }
+    }
+
+    private static boolean isLeatherArmor(Item item) {
+        return item instanceof ArmorItem && ((ArmorItem) item).getTier() == ArmorItem.Tier.CLOTH;
     }
 
     private boolean project(Group group, EntityRenderDispatcher camera, boolean autosize, boolean boxes) {
@@ -514,13 +516,14 @@ public class ItemESP extends Module {
             float shift = drawEdge ? (style == 1 ? -0.25F : 0) : -foregroundOffset;
             float insetX = 0.5F + shift;
             float insetY = (names ? 0.5F : 1.0F) + shift;
+            float unscaledWidth = names ? label.width / label.textScale : 0;
             // Draw every edge before its row's foreground. TNT's embedded colors only affect the foreground.
             for (int pass = drawEdge ? 0 : 1; pass < 2; pass++) {
                 float x = insetX;
                 float y = insetY;
                 for (Part part : label.parts) {
                     if (names) {
-                        x = insetX + (label.width / label.textScale - part.width) / 2;
+                        x = insetX + (unscaledWidth - part.width) / 2;
                     }
                     if (pass == 0) {
                         drawEdge(font, part.text, x, y, style, edge);
@@ -672,7 +675,7 @@ public class ItemESP extends Module {
             if (item instanceof PotionItem || item instanceof SpawnEggItem) {
                 return 0xFF000000 | item.getColorTint(stack, 0);
             }
-            if (item instanceof ArmorItem && ((ArmorItem) item).getTier() == ArmorItem.Tier.CLOTH) {
+            if (isLeatherArmor(item)) {
                 return 0xFF000000 | this.dye;
             }
             switch (this.id) {

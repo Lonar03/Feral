@@ -383,6 +383,21 @@ public class BlockUtils implements IMinecraftInstance {
         }
     }
 
+    public static double clipX(Box moving, Iterable<Box> collisions, double distance) {
+        if (distance != 0) for (Box box : collisions) distance = box.intersectX(moving, distance);
+        return distance;
+    }
+
+    public static double clipY(Box moving, Iterable<Box> collisions, double distance) {
+        if (distance != 0) for (Box box : collisions) distance = box.intersectY(moving, distance);
+        return distance;
+    }
+
+    public static double clipZ(Box moving, Iterable<Box> collisions, double distance) {
+        if (distance != 0) for (Box box : collisions) distance = box.intersectZ(moving, distance);
+        return distance;
+    }
+
     public static double dist2PointAABB(Vec3d p, BlockPos b) {
         double cx = Math.max(b.getX(), Math.min(b.getX() + 1, p.x));
         double cy = Math.max(b.getY(), Math.min(b.getY() + 1, p.y));

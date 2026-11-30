@@ -13,7 +13,9 @@ import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.RotationUtils;
 import keystrokesmod.utility.Utils;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.living.player.Input;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.living.LivingEntity;
 import net.minecraft.util.math.MathHelper;
 
 public class RotationHelper {
@@ -27,6 +29,7 @@ public class RotationHelper {
     private float savedPitch;
     private float savedPrevYaw;
     private float savedPrevPitch;
+    private float savedHeadYaw, savedPrevHeadYaw;
     public boolean swappedForMouseOver;
     private boolean rotationsUpdatedThisTick = false;
     private boolean needsArmYawUpdate = false;
@@ -357,6 +360,13 @@ public class RotationHelper {
         this.savedPrevPitch = e.lastPitch;
         e.yaw = yaw;
         e.lastYaw = yaw;
+        // Vanilla ray traces living entities using head yaw, not body yaw.
+        if (e instanceof LivingEntity) {
+            LivingEntity living = (LivingEntity) e;
+            this.savedHeadYaw = living.headYaw;
+            this.savedPrevHeadYaw = living.lastHeadYaw;
+            living.headYaw = living.lastHeadYaw = yaw;
+        }
         if (swapPitch) {
             e.pitch = pitch;
             e.lastPitch = pitch;
@@ -368,43 +378,41 @@ public class RotationHelper {
         e.lastYaw = this.savedPrevYaw;
         e.pitch = this.savedPitch;
         e.lastPitch = this.savedPrevPitch;
+        if (e instanceof LivingEntity) {
+            LivingEntity living = (LivingEntity) e;
+            living.headYaw = this.savedHeadYaw;
+            living.lastHeadYaw = this.savedPrevHeadYaw;
+        }
     }
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onPostInput(PostPlayerInputEvent event) {
         if (this.fixMovement() && !this.serverRelativeMovement) {
-            float yaw = this.serverYaw;
-            float forward = this.mc.player.input.movementForward;
-            float strafe = this.mc.player.input.movementSideways;
-            float inputScale = Math.max(Math.abs(forward), Math.abs(strafe));
-            if (forward != 0.0F || strafe != 0.0F) {
-                double angle = Math.toDegrees(getDirection(this.mc.player.yaw, forward, strafe));
-                if (ModuleManager.scaffoldAdjust != null && ModuleManager.scaffoldAdjust.isEnabled()) {
-                    angle = ModuleManager.scaffoldAdjust.optimizeMoveDirection(angle);
-                }
-                float closestForward = 0.0F;
-                float closestStrafe = 0.0F;
-                float closestDifference = Float.MAX_VALUE;
+            remapMovement(this.mc.player.input, this.mc.player.yaw, this.serverYaw);
+        }
+    }
 
-                for (float pfRaw = -1.0F; pfRaw <= 1.0F; pfRaw++) {
-                    for (float psRaw = -1.0F; psRaw <= 1.0F; psRaw++) {
-                        if (pfRaw != 0.0F || psRaw != 0.0F) {
-                            float predictedForward = pfRaw * inputScale;
-                            float predictedStrafe = psRaw * inputScale;
-                            double predictedAngle =
-                                    Math.toDegrees(getDirection(yaw, predictedForward, predictedStrafe));
-                            double difference = Math.abs(MathHelper.wrapDegrees(angle - predictedAngle));
-                            if (difference < closestDifference) {
-                                closestDifference = (float) difference;
-                                closestForward = predictedForward;
-                                closestStrafe = predictedStrafe;
-                            }
-                        }
-                    }
+    /** Shared MovementFix mapping for both the real input and a planning copy. */
+    public static void remapMovement(Input input, float cameraYaw, float yaw) {
+        float forward = input.movementForward, strafe = input.movementSideways;
+        if (forward == 0.0F && strafe == 0.0F) return;
+        float scale = Math.max(Math.abs(forward), Math.abs(strafe));
+        double angle = Math.toDegrees(getDirection(cameraYaw, forward, strafe));
+        if (ModuleManager.scaffoldAdjust != null && ModuleManager.scaffoldAdjust.isEnabled()) {
+            angle = ModuleManager.scaffoldAdjust.optimizeMoveDirection(angle);
+        }
+        float closestDifference = Float.MAX_VALUE;
+        for (int f = -1; f <= 1; f++) {
+            for (int s = -1; s <= 1; s++) {
+                if (f == 0 && s == 0) continue;
+                float predictedForward = f * scale, predictedStrafe = s * scale;
+                double predictedAngle = Math.toDegrees(getDirection(yaw, predictedForward, predictedStrafe));
+                double difference = Math.abs(MathHelper.wrapDegrees(angle - predictedAngle));
+                if (difference < closestDifference) {
+                    closestDifference = (float) difference;
+                    input.movementForward = predictedForward;
+                    input.movementSideways = predictedStrafe;
                 }
-
-                this.mc.player.input.movementForward = closestForward;
-                this.mc.player.input.movementSideways = closestStrafe;
             }
         }
     }

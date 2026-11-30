@@ -1,10 +1,9 @@
 package keystrokesmod.clickgui.components.impl;
 
-import keystrokesmod.clickgui.ClassicIcons;
-import keystrokesmod.clickgui.GuiText;
 import keystrokesmod.clickgui.components.Component;
 import keystrokesmod.clickgui.components.FocusableTextComponent;
 import keystrokesmod.module.impl.client.Gui;
+import keystrokesmod.utility.RenderUtils.GuiMask;
 import keystrokesmod.utility.Theme;
 import keystrokesmod.utility.font.FeralFontRenderer;
 import org.lwjgl.opengl.GL11;
@@ -152,13 +151,13 @@ public abstract class AbstractTextInputComponent extends Component implements Fo
         FeralFontRenderer renderer = Gui.getClickGuiSettingFontRenderer();
         GL11.glPushMatrix();
         GL11.glScaled(scale, scale, scale);
-        renderer.drawString(GuiText.fit(renderer, text, (right - x) / scale), x / scale, y / scale, color, false);
+        renderer.drawString(renderer.fit(text, (right - x) / scale), x / scale, y / scale, color, false);
         GL11.glPopMatrix();
     }
 
     protected static void drawCloseIcon(float right, float rowTop) {
         int color = Theme.getGradient(Theme.HIDDEN_BIND[0], Theme.HIDDEN_BIND[1], 0.0);
-        ClassicIcons.Mask.CLOSE.draw(right - 9f, rowTop + 2.5f, 6f, color);
+        GuiMask.CLOSE.draw(right - 9f, rowTop + 2.5f, 6f, color);
     }
 
     protected static boolean isOverCloseIcon(float mouseX, float mouseY, float right, float rowTop) {

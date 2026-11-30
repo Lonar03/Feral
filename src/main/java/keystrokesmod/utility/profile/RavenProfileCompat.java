@@ -18,6 +18,8 @@ final class RavenProfileCompat {
     /** Rewrites {@code info} in place where needed and returns the Feral module name for it. */
     static String apply(String moduleName, JsonObject info) {
         switch (moduleName) {
+            case "Auto Drain":
+                return "Water Drain";
             case "Anti Shuffle":
                 // Renamed to Unscramble (other)
                 return "Unscramble";

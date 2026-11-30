@@ -2,7 +2,6 @@ package keystrokesmod.clickgui.components.impl;
 
 import java.awt.Color;
 import keystrokesmod.Feral;
-import keystrokesmod.clickgui.GuiText;
 import keystrokesmod.clickgui.components.Component;
 import keystrokesmod.module.Module;
 import keystrokesmod.module.impl.client.Gui;
@@ -36,8 +35,7 @@ public class ButtonComponent extends Component {
         GL11.glPushMatrix();
         GL11.glScaled(0.5, 0.5, 0.5);
         renderer.drawString(
-                GuiText.fit(
-                        renderer,
+                renderer.fit(
                         (this.buttonSetting.isMethodButton
                                         ? "[=]  "
                                         : (this.buttonSetting.isToggled() ? "[+]  " : "[-]  "))

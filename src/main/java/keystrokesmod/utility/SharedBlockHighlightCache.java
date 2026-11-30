@@ -2,13 +2,18 @@ package keystrokesmod.utility;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import keystrokesmod.event.ReceivePacketEvent;
 import keystrokesmod.module.setting.impl.BlockListSetting;
 import net.minecraft.block.BedBlock;
+import net.minecraft.block.LiquidBlock;
+import net.minecraft.block.material.Material;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
@@ -17,6 +22,7 @@ import net.minecraft.network.packet.s2c.play.BlocksUpdateS2CPacket.BlockUpdate;
 import net.minecraft.network.packet.s2c.play.WorldChunkS2CPacket;
 import net.minecraft.network.packet.s2c.play.WorldChunksS2CPacket;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
 import net.minecraft.world.chunk.EmptyChunk;
 import net.minecraft.world.chunk.WorldChunk;
 import net.minecraft.world.chunk.WorldChunkSection;
@@ -28,6 +34,9 @@ public final class SharedBlockHighlightCache {
     private final Map<Long, Set<BlockPos>> bedFootByChunk = new ConcurrentHashMap<>();
     private final Set<SharedBlockHighlightCache.UpdateListener> updateListeners = ConcurrentHashMap.newKeySet();
     private final Deque<long[]> scanQueue = new ArrayDeque<>();
+    private final Map<Long, WaterChunk> waterByChunk = new LinkedHashMap<>(32, .75F, true);
+    private World waterWorld;
+    private final Map<World, Set<BlockPos>> coveredWater = new WeakHashMap<>();
     private BlockListHighlightMatcher blockListMatcher;
     private boolean bedAttached;
 
@@ -67,11 +76,78 @@ public final class SharedBlockHighlightCache {
         return state != null && state.getBlock() instanceof BedBlock && state.get(BedBlock.PART) == BedBlock.Part.FOOT;
     }
 
+    public static boolean isWaterSource(BlockState state) {
+        return state != null && state.getBlock().getMaterial() == Material.WATER && state.get(LiquidBlock.LEVEL) == 0;
+    }
+
+    public void trackWater(World world) {
+        if (this.waterWorld == world) return;
+        this.waterWorld = world;
+        this.waterByChunk.clear();
+    }
+
+    public Set<BlockPos> waterSources(WorldChunk chunk) {
+        Set<BlockPos> sources = this.cachedWaterSources(chunk);
+        if (sources != null) return sources;
+        this.scanChunk(chunk, false);
+        return this.waterByChunk.get(key(chunk.chunkX, chunk.chunkZ)).sources;
+    }
+
+    /** Null only when the loaded chunk still needs to be indexed. */
+    public Set<BlockPos> cachedWaterSources(WorldChunk chunk) {
+        if (chunk instanceof EmptyChunk) return java.util.Collections.emptySet();
+        WaterChunk water = this.waterByChunk.get(key(chunk.chunkX, chunk.chunkZ));
+        return water != null && water.chunk == chunk ? water.sources : null;
+    }
+
+    public Set<BlockPos> coveredWater(World world) {
+        return this.coveredWater.computeIfAbsent(world, ignored -> new HashSet<>());
+    }
+
+    public void updateWater(World world, BlockPos pos) {
+        Set<BlockPos> covered = this.coveredWater.get(world);
+        if (covered != null && covered.contains(pos) && !isWaterSource(world.getBlockState(pos))) covered.remove(pos);
+        if (world != this.waterWorld) return;
+        WaterChunk water = this.waterByChunk.get(key(pos.getX() >> 4, pos.getZ() >> 4));
+        if (water != null) {
+            if (isWaterSource(world.getBlockState(pos))) water.sources.add(new BlockPos(pos));
+            else water.sources.remove(pos);
+        }
+    }
+
+    public void invalidateWater(World world, int x1, int z1, int x2, int z2) {
+        Set<BlockPos> covered = this.coveredWater.get(world);
+        if (covered != null)
+            covered.removeIf(pos -> pos.getX() >= x1
+                    && pos.getX() <= x2
+                    && pos.getZ() >= z1
+                    && pos.getZ() <= z2
+                    && world.isChunkLoaded(pos, false)
+                    && !isWaterSource(world.getBlockState(pos)));
+        if (world != this.waterWorld) return;
+        this.waterByChunk
+                .keySet()
+                .removeIf(k -> (int) (k >> 32) >= (x1 >> 4)
+                        && (int) (k >> 32) <= (x2 >> 4)
+                        && k.intValue() >= (z1 >> 4)
+                        && k.intValue() <= (z2 >> 4));
+    }
+
+    private static final class WaterChunk {
+        final WorldChunk chunk;
+        final Set<BlockPos> sources = new HashSet<>();
+
+        WaterChunk(WorldChunk chunk) {
+            this.chunk = chunk;
+        }
+    }
+
     public boolean anyConsumerActive() {
         return this.isBlockListActive() || this.isBedActive();
     }
 
     public void clear() {
+        this.waterByChunk.clear();
         this.blockListByChunk.clear();
         this.bedFootByChunk.clear();
         this.scanQueue.clear();
@@ -147,7 +223,7 @@ public final class SharedBlockHighlightCache {
                 int cz = (int) cpos[1];
                 WorldChunk chunk = mc.world.getChunkAt(cx, cz);
                 if (chunk != null && !(chunk instanceof EmptyChunk)) {
-                    remaining -= this.scanChunk(chunk);
+                    remaining -= this.scanChunk(chunk, true);
                 }
             }
         }
@@ -273,11 +349,21 @@ public final class SharedBlockHighlightCache {
         }
     }
 
-    private int scanChunk(WorldChunk chunk) {
+    private int scanChunk(WorldChunk chunk, boolean highlights) {
         int scanned = 0;
         long ck = key(chunk.chunkX, chunk.chunkZ);
         Set<BlockPos> blockFound = ConcurrentHashMap.newKeySet();
         Set<BlockPos> bedFound = ConcurrentHashMap.newKeySet();
+        boolean blocks = highlights && this.isBlockListActive(), beds = highlights && this.isBedActive();
+        WaterChunk water = null;
+        if (!highlights
+                || this.waterWorld == mc.world
+                        && mc.player != null
+                        && Math.abs(chunk.chunkX - ((int) Math.floor(mc.player.x) >> 4)) <= 2
+                        && Math.abs(chunk.chunkZ - ((int) Math.floor(mc.player.z) >> 4)) <= 2) {
+            WaterChunk indexed = this.waterByChunk.get(ck);
+            if (indexed == null || indexed.chunk != chunk) water = new WaterChunk(chunk);
+        }
         WorldChunkSection[] sections = chunk.getSections();
         int baseX = chunk.chunkX << 4;
         int baseZ = chunk.chunkZ << 4;
@@ -294,13 +380,19 @@ public final class SharedBlockHighlightCache {
                             BlockState state = section.getBlockState(x, y, z);
                             if (state != null) {
                                 BlockPos matchPos = null;
-                                if (this.isBlockListActive() && this.blockListMatcher.matchesBlock(state)) {
+                                if (blocks && this.blockListMatcher.matchesBlock(state)) {
                                     matchPos = new BlockPos(baseX + x, baseY + y, baseZ + z);
                                     blockFound.add(matchPos);
                                 }
 
-                                if (this.isBedActive() && isBedFoot(state)) {
+                                if (beds && isBedFoot(state)) {
                                     bedFound.add(
+                                            matchPos != null
+                                                    ? matchPos
+                                                    : new BlockPos(baseX + x, baseY + y, baseZ + z));
+                                }
+                                if (water != null && isWaterSource(state)) {
+                                    water.sources.add(
                                             matchPos != null
                                                     ? matchPos
                                                     : new BlockPos(baseX + x, baseY + y, baseZ + z));
@@ -312,7 +404,12 @@ public final class SharedBlockHighlightCache {
             }
         }
 
-        if (this.isBlockListActive()) {
+        if (water != null) {
+            this.waterByChunk.put(ck, water);
+            if (this.waterByChunk.size() > 40)
+                this.waterByChunk.remove(this.waterByChunk.keySet().iterator().next());
+        }
+        if (blocks) {
             if (!blockFound.isEmpty()) {
                 this.blockListByChunk.put(ck, blockFound);
             } else {
@@ -320,7 +417,7 @@ public final class SharedBlockHighlightCache {
             }
         }
 
-        if (this.isBedActive()) {
+        if (beds) {
             if (!bedFound.isEmpty()) {
                 this.bedFootByChunk.put(ck, bedFound);
             } else {

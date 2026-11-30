@@ -40,6 +40,7 @@ public class ClickGui extends Screen {
     private double previousScale;
     private static boolean isNotFirstOpen;
     private boolean pendingScaleRefresh;
+    private boolean presetModalOpen;
     private boolean liteModeAtModuleReload;
     private SliderSetting heldArrowSlider;
     private int heldArrowDirection;
@@ -155,8 +156,20 @@ public class ClickGui extends Screen {
             return;
         }
 
-        int logicalMouseX = this.toLogicalCoordinate(x);
-        int logicalMouseY = this.toLogicalCoordinate(y);
+        BedDefensePopup popup = BedDefensePopup.forScreen(this);
+        if (popup != null && !this.presetModalOpen) {
+            this.clearHeldSliderAdjustment();
+            for (CategoryComponent category : categories) {
+                category.dragging = false;
+                category.mousePosition(-10000, -10000, false);
+                for (Component module : category.getModules()) {
+                    module.mouseReleased(0, 0, 0);
+                }
+            }
+        }
+        this.presetModalOpen = popup != null;
+        int logicalMouseX = popup == null ? this.toLogicalCoordinate(x) : -10000;
+        int logicalMouseY = popup == null ? this.toLogicalCoordinate(y) : -10000;
         int backgroundAlpha = (int) (this.backgroundFade.getValueFloat(0.0F, 0.75F, 2) * 255.0F);
         if (Gui.darkBackground.isToggled()) {
             fill(0, 0, this.actualScreenWidth, this.actualScreenHeight, 1052688 | backgroundAlpha << 24);
@@ -188,7 +201,9 @@ public class ClickGui extends Screen {
             }
         }
 
-        this.updateHeldSliderAdjustment(logicalMouseX, logicalMouseY);
+        if (popup == null) {
+            this.updateHeldSliderAdjustment(logicalMouseX, logicalMouseY);
+        }
         GL11.glColor3f(1.0F, 1.0F, 1.0F);
         if (!Gui.hidePlayerModel.isToggled()) {
             GlStateManager.pushMatrix();
@@ -197,14 +212,25 @@ public class ClickGui extends Screen {
                     this.width + 15 - this.smoothEntity.getValueInt(0, 40, 2),
                     this.height - 10,
                     40,
-                    this.width - 25 - logicalMouseX,
-                    this.height - 50 - logicalMouseY,
+                    popup == null ? this.width - 25 - logicalMouseX : 0,
+                    popup == null ? this.height - 50 - logicalMouseY : 0,
                     this.minecraft.player);
             GlStateManager.enableBlend();
             GlStateManager.popMatrix();
         }
 
         GlStateManager.popMatrix();
+        popup = BedDefensePopup.forScreen(this);
+        if (popup != null) {
+            popup.render(
+                    false,
+                    (float) this.getRenderScale(),
+                    0xFF101019,
+                    0xFFEEEEEE,
+                    Gui.enabledColor.getRGB(),
+                    Gui.getClickGuiSettingFontRenderer(),
+                    Gui.getClickGuiHeaderFontRenderer());
+        }
     }
 
     public void drawTitle(float cx, float cy) {
@@ -438,6 +464,7 @@ public class ClickGui extends Screen {
     }
 
     public void handleMouse() {
+        if (BedDefensePopup.handleMouse(this)) return;
         super.handleMouse();
         int wheelInput = Mouse.getDWheel();
         if (wheelInput != 0) {
@@ -475,6 +502,7 @@ public class ClickGui extends Screen {
     }
 
     public void keyPressed(char t, int k) {
+        if (BedDefensePopup.handleKey(this, t, k)) return;
         FocusableTextComponent activeTextInput = this.getActiveFocusedTextInput();
         if (k == 1) {
             if (activeTextInput != null) {
@@ -593,6 +621,7 @@ public class ClickGui extends Screen {
     }
 
     public void removed() {
+        BedDefensePopup.close(this);
         for (CategoryComponent c : categories) {
             c.dragging = false;
             c.onGuiClosed();

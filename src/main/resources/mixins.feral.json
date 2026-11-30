@@ -40,6 +40,8 @@
         "render.MixinTileEntityEnderChestRenderer",
         "client.MixinGameSettings",
         "client.MixinItemStack",
+        "client.MixinBlockItem",
+        "client.MixinDoorItem",
         "accessor.IAccessorEntityPlayerSP",
         "accessor.IAccessorEntityArrow",
         "accessor.IAccessorEntityLivingBase",

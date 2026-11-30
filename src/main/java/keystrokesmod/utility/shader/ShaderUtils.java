@@ -11,6 +11,7 @@ import net.minecraft.client.render.Window;
 import net.minecraft.resource.Identifier;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GLContext;
 
 public class ShaderUtils {
     private Minecraft mc = Minecraft.getInstance();
@@ -234,6 +235,65 @@ public class ShaderUtils {
             throw new IllegalStateException(String.format("Shader (%s) failed to compile!", shaderType));
         } else {
             return shader;
+        }
+    }
+
+    /** Rounded gradient mask shared by the color pickers. */
+    public static final class PickerGradient {
+        public static final int SATURATION_VALUE = 0, HUE = 1, ALPHA = 2, SWATCH = 3;
+        private static ShaderUtils shader;
+        private static boolean unavailable;
+
+        private PickerGradient() {}
+
+        public static boolean draw(
+                int mode,
+                float x,
+                float y,
+                float w,
+                float h,
+                float radius,
+                float scale,
+                float checker,
+                int color,
+                float fade) {
+            if (unavailable || w <= 0f || h <= 0f || !GLContext.getCapabilities().OpenGL20) {
+                return false;
+            }
+            if (shader == null) {
+                try {
+                    shader = new ShaderUtils("keystrokesmod:shaders/picker_gradient.fsh");
+                } catch (RuntimeException e) {
+                    unavailable = true;
+                    return false;
+                }
+            }
+            int program = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+            GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_COLOR_BUFFER_BIT | GL11.GL_CURRENT_BIT);
+            try {
+                GL11.glEnable(GL11.GL_BLEND);
+                GL11.glDisable(GL11.GL_ALPHA_TEST);
+                GL11.glDisable(GL11.GL_CULL_FACE);
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                shader.init();
+                shader.setUniformi("mode", mode);
+                shader.setUniformf("size", w * scale, h * scale);
+                shader.setUniformf("radius", Math.min(radius, Math.min(w, h) / 2f) * scale);
+                shader.setUniformf("checker", Math.max(1f, checker * scale));
+                shader.setUniformf("fade", fade);
+                shader.setUniformf(
+                        "tint",
+                        (color >> 16 & 255) / 255f,
+                        (color >> 8 & 255) / 255f,
+                        (color & 255) / 255f,
+                        (color >>> 24) / 255f);
+                drawQuads(x, y, w, h);
+            } finally {
+                GL20.glUseProgram(program);
+                GL11.glPopAttrib();
+            }
+            return true;
         }
     }
 }

@@ -677,23 +677,14 @@ public class SimulatedPlayer {
                     this.getEntityBoundingBox().expanded(velocityX, velocityY, velocityZ));
             Box axisalignedbb = this.getEntityBoundingBox();
 
-            for (Box axisalignedbb1 : list1) {
-                velocityY = axisalignedbb1.intersectY(this.getEntityBoundingBox(), velocityY);
-            }
-
+            velocityY = BlockUtils.clipY(axisalignedbb, list1, velocityY);
             this.setEntityBoundingBox(this.getEntityBoundingBox().moved(0.0, velocityY, 0.0));
             boolean flag1 = this.onGround || d4 != velocityY && d4 < 0.0;
 
-            for (Box axisalignedbb2 : list1) {
-                velocityX = axisalignedbb2.intersectX(this.getEntityBoundingBox(), velocityX);
-            }
-
+            velocityX = BlockUtils.clipX(this.getEntityBoundingBox(), list1, velocityX);
             this.setEntityBoundingBox(this.getEntityBoundingBox().moved(velocityX, 0.0, 0.0));
 
-            for (Box axisalignedbb13 : list1) {
-                velocityZ = axisalignedbb13.intersectZ(this.getEntityBoundingBox(), velocityZ);
-            }
-
+            velocityZ = BlockUtils.clipZ(this.getEntityBoundingBox(), list1, velocityZ);
             this.setEntityBoundingBox(this.getEntityBoundingBox().moved(0.0, 0.0, velocityZ));
             if (this.stepHeight > 0.0F && flag1 && (d3 != velocityX || d5 != velocityZ)) {
                 double d11 = velocityX;
@@ -706,48 +697,18 @@ public class SimulatedPlayer {
                         this.getEntityBoundingBox().expanded(d3, velocityY, d5));
                 Box axisalignedbb4 = this.getEntityBoundingBox();
                 Box axisalignedbb5 = axisalignedbb4.expanded(d3, 0.0, d5);
-                double d9 = velocityY;
-
-                for (Box axisalignedbb6 : list) {
-                    d9 = axisalignedbb6.intersectY(axisalignedbb5, d9);
-                }
-
+                double d9 = BlockUtils.clipY(axisalignedbb5, list, velocityY);
                 axisalignedbb4 = axisalignedbb4.moved(0.0, d9, 0.0);
-                double d15 = d3;
-
-                for (Box axisalignedbb7 : list) {
-                    d15 = axisalignedbb7.intersectX(axisalignedbb4, d15);
-                }
-
+                double d15 = BlockUtils.clipX(axisalignedbb4, list, d3);
                 axisalignedbb4 = axisalignedbb4.moved(d15, 0.0, 0.0);
-                double d16 = d5;
-
-                for (Box axisalignedbb8 : list) {
-                    d16 = axisalignedbb8.intersectZ(axisalignedbb4, d16);
-                }
-
+                double d16 = BlockUtils.clipZ(axisalignedbb4, list, d5);
                 axisalignedbb4 = axisalignedbb4.moved(0.0, 0.0, d16);
                 Box axisalignedbb14 = this.getEntityBoundingBox();
-                double d17 = velocityY;
-
-                for (Box axisalignedbb9 : list) {
-                    d17 = axisalignedbb9.intersectY(axisalignedbb14, d17);
-                }
-
+                double d17 = BlockUtils.clipY(axisalignedbb14, list, velocityY);
                 axisalignedbb14 = axisalignedbb14.moved(0.0, d17, 0.0);
-                double d18 = d3;
-
-                for (Box axisalignedbb10 : list) {
-                    d18 = axisalignedbb10.intersectX(axisalignedbb14, d18);
-                }
-
+                double d18 = BlockUtils.clipX(axisalignedbb14, list, d3);
                 axisalignedbb14 = axisalignedbb14.moved(d18, 0.0, 0.0);
-                double d19 = d5;
-
-                for (Box axisalignedbb11 : list) {
-                    d19 = axisalignedbb11.intersectZ(axisalignedbb14, d19);
-                }
-
+                double d19 = BlockUtils.clipZ(axisalignedbb14, list, d5);
                 axisalignedbb14 = axisalignedbb14.moved(0.0, 0.0, d19);
                 double d20 = d15 * d15 + d16 * d16;
                 double d10 = d18 * d18 + d19 * d19;
@@ -763,10 +724,7 @@ public class SimulatedPlayer {
                     this.setEntityBoundingBox(axisalignedbb14);
                 }
 
-                for (Box axisalignedbb12 : list) {
-                    velocityY = axisalignedbb12.intersectY(this.getEntityBoundingBox(), velocityY);
-                }
-
+                velocityY = BlockUtils.clipY(this.getEntityBoundingBox(), list, velocityY);
                 this.setEntityBoundingBox(this.getEntityBoundingBox().moved(0.0, velocityY, 0.0));
                 if (d11 * d11 + d8 * d8 >= velocityX * velocityX + velocityZ * velocityZ) {
                     velocityX = d11;

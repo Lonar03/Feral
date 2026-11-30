@@ -2,15 +2,14 @@ package keystrokesmod.clickgui.components.impl;
 
 import java.util.List;
 import keystrokesmod.Feral;
-import keystrokesmod.clickgui.ClassicIcons;
 import keystrokesmod.clickgui.animation.ScrollOffsetAnimation;
 import keystrokesmod.module.impl.client.Gui;
 import keystrokesmod.utility.RenderUtils;
+import keystrokesmod.utility.RenderUtils.GuiMask;
 import keystrokesmod.utility.Timer;
 import net.minecraft.item.ItemStack;
 
 public abstract class AbstractSearchListComponent extends AbstractTextInputComponent {
-    private static final String ARROW_ICON_PATH = "/assets/keystrokesmod/textures/gui/arrow_left.png";
     protected static final float ANIMATION_DURATION = 250.0F;
     protected static final int MAX_VISIBLE_RESULTS = 7;
     protected static final int MAX_VISIBLE_SELECTED = 7;
@@ -258,7 +257,7 @@ public abstract class AbstractSearchListComponent extends AbstractTextInputCompo
 
     protected final void renderBackRow(float left, float right, float rowTop, int bgColor, String groupName) {
         RenderUtils.drawRect(left, rowTop, right, rowTop + 12.0F - 1.0F, bgColor);
-        ClassicIcons.Mask.BACK.draw(left + 2f, rowTop + 2.5f, 6f, -1);
+        GuiMask.BACK.draw(left + 2f, rowTop + 2.5f, 6f, -1);
 
         this.drawListRowText(groupName != null ? groupName : "Back", left + 13.0F, rowTop, right - 3f, -3355444);
     }
@@ -287,7 +286,7 @@ public abstract class AbstractSearchListComponent extends AbstractTextInputCompo
     }
 
     protected final void renderItemInRow(ItemStack stack, float x, float rowTop) {
-        ClassicIcons.drawItem(stack, x, rowTop + 0.5F, 0.625F);
+        RenderUtils.drawFilteredGuiItem(stack, x, rowTop + 0.5F, 0.625F);
     }
 
     protected final boolean isMouseOverDropdown(float mouseX, float mouseY) {

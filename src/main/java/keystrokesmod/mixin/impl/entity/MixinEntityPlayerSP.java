@@ -11,9 +11,11 @@ import keystrokesmod.module.ModuleManager;
 import keystrokesmod.module.impl.combat.WTap;
 import keystrokesmod.module.impl.movement.NoSlow;
 import keystrokesmod.module.impl.movement.Sprint;
+import keystrokesmod.module.impl.player.BedDefense;
 import keystrokesmod.module.impl.player.Freecam;
 import keystrokesmod.module.impl.player.Scaffold;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.BedDefenseMovement;
 import keystrokesmod.utility.ModuleUtils;
 import keystrokesmod.utility.RotationUtils;
 import keystrokesmod.utility.Utils;
@@ -37,6 +39,7 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -257,6 +260,14 @@ public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
 
     @Overwrite
     public void mobTick() {
+        BedDefense defense = ModuleManager.bedDefense;
+        int keys = defense == null ? 0 : defense.movementKeys();
+        if (keys == 0) this.feral$mobTick();
+        else BedDefenseMovement.withKeys(keys, this::feral$mobTick);
+    }
+
+    @Unique
+    private void feral$mobTick() {
         if (this.sprintTimer > 0) {
             this.sprintTimer--;
             if (this.sprintTimer == 0) {

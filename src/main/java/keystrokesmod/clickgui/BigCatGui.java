@@ -25,6 +25,8 @@ import keystrokesmod.script.ScriptDefaults;
 import keystrokesmod.utility.BlockSearchIndex;
 import keystrokesmod.utility.CatRenderer;
 import keystrokesmod.utility.ItemSearchIndex;
+import keystrokesmod.utility.RenderUtils;
+import keystrokesmod.utility.shader.ShaderUtils.PickerGradient;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.render.Window;
@@ -56,6 +58,10 @@ public final class BigCatGui extends ScriptDefaults {
     /** Opens the window on the next frame (called by the Gui module in the Big cat style). */
     public void requestOpen() {
         this.pendingOpen = true;
+    }
+
+    boolean ownsScreen(Screen caller) {
+        return caller == this.screen;
     }
 
     public boolean isOpen() {
@@ -247,9 +253,7 @@ public final class BigCatGui extends ScriptDefaults {
     private final Screen screen = new Screen() {
         @Override
         public void handleMouse() {
-            if (closing) {
-                return;
-            }
+            if (closing || BedDefensePopup.handleMouse(this)) return;
             int button = Mouse.getEventButton();
             boolean down = Mouse.getEventButtonState();
             int wheel = Mouse.getEventDWheel();
@@ -273,9 +277,14 @@ public final class BigCatGui extends ScriptDefaults {
 
         @Override
         public void keyPressed(char typedChar, int keyCode) {
-            if (!closing && !Keyboard.isRepeatEvent()) {
+            if (!BedDefensePopup.handleKey(this, typedChar, keyCode) && !closing && !Keyboard.isRepeatEvent()) {
                 queuedKeys.add(new KeyInput(typedChar, keyCode));
             }
+        }
+
+        @Override
+        public void removed() {
+            BedDefensePopup.close(this);
         }
     };
 
@@ -414,7 +423,12 @@ public final class BigCatGui extends ScriptDefaults {
         // The Gui module opens the menu (see requestOpen); its key closes it again while it is open.
         // While a row is capturing a keybind, the open key must not toggle the menu, or the very
         // key you press to rebind it would immediately close the menu you are editing in.
-        boolean binding = bindModule != null || bindKey != null || editing != null || listOpen || searchFocused;
+        boolean binding = bindModule != null
+                || bindKey != null
+                || editing != null
+                || listOpen
+                || searchFocused
+                || BedDefensePopup.forScreen(screen) != null;
         if (open
                 && keyNow
                 && !prevOpenKey
@@ -480,10 +494,17 @@ public final class BigCatGui extends ScriptDefaults {
         }
 
         pollMouse();
-        if (closing) {
+        boolean modal = BedDefensePopup.forScreen(screen) != null;
+        if (closing || modal) {
             pressLeft = false;
             pressRight = false;
             releaseLeft = false;
+            leftDown = false;
+            frameWheel = 0;
+        }
+        if (modal) {
+            mx = my = -10000f;
+            cancelDrags();
         }
         gl.push();
         gl.blend(true);
@@ -503,9 +524,17 @@ public final class BigCatGui extends ScriptDefaults {
             gl.pop();
         }
         // Resolve a queued click (including its focus change) before delivering typed keys.
+        BedDefensePopup popup = BedDefensePopup.forScreen(screen);
+        if (popup != null) {
+            popup.render(true, Math.max(.6F, s), cPanel, cText, accent, fSmall, fBig);
+        }
         for (int i = 0; i < queuedKeys.size() && !closing; i++) {
             KeyInput key = queuedKeys.get(i);
-            onKeyPress(key.character, key.code);
+            if (popup != null) {
+                popup.key(key.character, key.code);
+            } else {
+                onKeyPress(key.character, key.code);
+            }
         }
         queuedKeys.clear();
         if (closing && menuAnim < 0.02f) {
@@ -966,13 +995,7 @@ public final class BigCatGui extends ScriptDefaults {
         editing = null;
         editingModule = null;
         editBuffer = "";
-        dragSlider = null;
-        dragColorSetting = null;
-        dragColorPart = -1;
-        sideDrag.dragging = false;
-        contentDrag.dragging = false;
-        winDragging = false;
-        resizing = false;
+        cancelDrags();
         searchFocused = false;
         listFinalizeClose();
         listAnim.clear();
@@ -980,6 +1003,14 @@ public final class BigCatGui extends ScriptDefaults {
         queuedKeys.clear();
         clipping = false;
         scissorOff();
+    }
+
+    private void cancelDrags() {
+        dragSlider = null;
+        dragColorSetting = null;
+        dragColorPart = -1;
+        sideDrag.dragging = contentDrag.dragging = false;
+        winDragging = resizing = false;
     }
 
     /* ================================================================= frame input */
@@ -1588,6 +1619,57 @@ public final class BigCatGui extends ScriptDefaults {
         return modeAnim.towards(key, open, 3.2f, true);
     }
 
+    /** Layout stays with its only consumer, including the space reserved for the cat. */
+    private static final class BigCatLayout {
+        static final float MARGIN = 4f;
+        private static final float CAT_HEAD = 94f, CAT_FEET = 21f;
+
+        static float fit(float preferred, float viewport, float pop) {
+            return Math.min(preferred * pop, Math.max(0f, viewport - 2f * MARGIN));
+        }
+
+        static float controlsScale(float preferred, float width, float height) {
+            return Math.min(preferred, Math.min(width / 290f, height / 202f));
+        }
+
+        static float centered(float viewport, float size) {
+            return (viewport - size) / 2f;
+        }
+
+        static float centeredY(float viewport, float height, float scale) {
+            float room = Math.max(0f, viewport - height - 2f * MARGIN);
+            return centered(viewport, height)
+                    + (CAT_HEAD - CAT_FEET) / 2f * Math.min(scale, room / (CAT_HEAD + CAT_FEET));
+        }
+
+        static float position(float desired, float viewport, float size) {
+            return Math.max(MARGIN, Math.min(desired, viewport - size - MARGIN));
+        }
+
+        static float topCatScale(float scale, float top) {
+            return Math.min(scale, top / CAT_HEAD);
+        }
+
+        static float tailScale(float scale, float right, float above, float below) {
+            return Math.min(scale, Math.min(right / 86f, Math.min(above / 22f, below / 136f)));
+        }
+
+        static float backPawScale(float scale, float bottom) {
+            return Math.min(scale, bottom / CAT_FEET);
+        }
+
+        static double resizedValue(float requestedSize, float available, double min, double max, double step) {
+            double limit = Math.min(max, Math.floor(available / step) * step);
+            return Math.max(min, Math.min(limit, Math.round(requestedSize / step) * step));
+        }
+    }
+
+    private static final class ColorPickerState extends ColorSetting.PickerState {
+        boolean open;
+        float reveal;
+        int frame = -1;
+    }
+
     /** Colour picker reveal, driven exactly like the module settings expand. */
     private float colorProgress(ColorPickerState state) {
         if (state.frame != frameId) {
@@ -1712,24 +1794,40 @@ public final class BigCatGui extends ScriptDefaults {
     }
 
     private void drawSwitch(float tx, float ty, float tw, float th, String key, boolean on) {
-        float p = toggleProgress(key, on);
-        // The switch is a "button", so it reads 15% above the cards/settings behind it.
-        qRound(
-                tx,
-                ty,
-                tx + tw,
-                ty + th,
-                th / 2f,
-                mixColor(withAlpha(C_TOGGLE_OFF, switchAlpha), withAlpha(accent, switchAlpha), p));
-        float kn = th - 3f * s;
-        float kx = (tx + 1.5f * s) + (tw - kn - 3f * s) * p;
-        qRound(
-                kx,
-                ty + 1.5f * s,
-                kx + kn,
-                ty + th - 1.5f * s,
-                kn / 2f,
-                mixColor(withAlpha(C_KNOB_OFF, switchAlpha), withAlpha(cText, switchAlpha), p));
+        paintSwitch(this::qRound, tx, ty, tw, th, 1.5f * s, toggleProgress(key, on), accent, cText, switchAlpha);
+    }
+
+    interface RoundedPaint {
+        void draw(float x, float y, float right, float bottom, float radius, int color);
+    }
+
+    static void paintSwitch(
+            RoundedPaint paint,
+            float x,
+            float y,
+            float w,
+            float h,
+            float pad,
+            float progress,
+            int accent,
+            int text,
+            int alpha) {
+        paint.draw(
+                x,
+                y,
+                x + w,
+                y + h,
+                h / 2,
+                mixColor(withAlpha(C_TOGGLE_OFF, alpha), withAlpha(accent, alpha), progress));
+        float knob = h - 2 * pad;
+        float start = x + pad + (w - h) * progress;
+        paint.draw(
+                start,
+                y + pad,
+                start + knob,
+                y + h - pad,
+                knob / 2,
+                mixColor(withAlpha(C_KNOB_OFF, alpha), withAlpha(text, alpha), progress));
     }
 
     /* -------------------------------------------------------- reload-safe actions */
@@ -2208,12 +2306,10 @@ public final class BigCatGui extends ScriptDefaults {
             if (leftDown || releaseLeft) {
                 int before = cs.getColor();
                 if (dragColorPart == 0) {
-                    state.saturation = clampF((dragX() - sqX) / sqW, 0f, 1f);
-                    state.brightness = clampF(1f - (dragY() - sqY) / sqH, 0f, 1f);
-                    state.commit(cs);
+                    state.setSaturationValue(
+                            cs, clampF((dragX() - sqX) / sqW, 0f, 1f), clampF(1f - (dragY() - sqY) / sqH, 0f, 1f));
                 } else if (dragColorPart == 1) {
-                    state.hue = clampF((dragY() - sqY) / sqH, 0f, 1f) * 360f;
-                    state.commit(cs);
+                    state.setHue(cs, clampF((dragY() - sqY) / sqH, 0f, 1f) * 360f);
                 } else {
                     cs.setAlpha(Math.round(clampF((dragY() - sqY) / sqH, 0f, 1f) * 255f));
                 }
@@ -2231,7 +2327,7 @@ public final class BigCatGui extends ScriptDefaults {
             qRound(alphaX - 1f * s, sqY - 1f * s, alphaR + 1f * s, sqB + 1f * s, fr, cRaised);
         }
 
-        int hueRgb = Color.HSBtoRGB(state.hue / 360f, 1f, 1f);
+        int hueRgb = Color.HSBtoRGB(state.hue() / 360f, 1f, 1f);
         if (!PickerGradient.draw(PickerGradient.SATURATION_VALUE, sqX, sqY, sqW, sqH, r, scale, 1f, hueRgb, fadeMul)) {
             gradH(sqX, sqY, sqR, sqB, C_WHITE, hueRgb);
             gradV(sqX, sqY, sqR, sqB, 0, 0xFF000000);
@@ -2255,11 +2351,11 @@ public final class BigCatGui extends ScriptDefaults {
         }
 
         float marker = 2.5f * s;
-        float indX = clampF(sqX + state.saturation * sqW, sqX + marker, sqR - marker);
-        float indY = clampF(sqY + (1f - state.brightness) * sqH, sqY + marker, sqB - marker);
+        float indX = clampF(sqX + state.saturation() * sqW, sqX + marker, sqR - marker);
+        float indY = clampF(sqY + (1f - state.brightness()) * sqH, sqY + marker, sqB - marker);
         qRound(indX - marker, indY - marker, indX + marker, indY + marker, marker, C_WHITE);
         qRound(indX - marker / 2f, indY - marker / 2f, indX + marker / 2f, indY + marker / 2f, marker / 2f, C_DARK);
-        drawPickerMarker(hueX, hueR, sqY, sqH, state.hue / 360f);
+        drawPickerMarker(hueX, hueR, sqY, sqH, state.hue() / 360f);
         if (hasAlpha) {
             drawPickerMarker(alphaX, alphaR, sqY, sqH, cs.getAlpha() / 255f);
         }
@@ -2980,7 +3076,7 @@ public final class BigCatGui extends ScriptDefaults {
             return x + 8f * s;
         }
         float iconScale = 0.7f * s;
-        ClassicIcons.drawItem(stack, x + 5f * s, ry + (rowStep - 16f * iconScale) / 2f, iconScale);
+        RenderUtils.drawFilteredGuiItem(stack, x + 5f * s, ry + (rowStep - 16f * iconScale) / 2f, iconScale);
         return x + 19f * s;
     }
 
@@ -3261,7 +3357,7 @@ public final class BigCatGui extends ScriptDefaults {
     }
 
     private String trim(keystrokesmod.utility.font.FeralFontRenderer fr, String text, float maxWidth) {
-        return fr == null ? "" : GuiText.fit(fr, text, maxWidth / (inMenu ? menuFontScale : 1f));
+        return fr == null ? "" : fr.fit(text, maxWidth / (inMenu ? menuFontScale : 1f));
     }
 
     private String trimLeft(keystrokesmod.utility.font.FeralFontRenderer fr, String text, float maxWidth) {
@@ -3315,11 +3411,11 @@ public final class BigCatGui extends ScriptDefaults {
     }
 
     /** Re-alphas a packed colour, keeping its RGB. */
-    private int withAlpha(int rgb, int a) {
+    private static int withAlpha(int rgb, int a) {
         return ((a & 255) << 24) | (rgb & 0x00FFFFFF);
     }
 
-    private int mixColor(int from, int to, float t) {
+    static int mixColor(int from, int to, float t) {
         if (t <= 0f) {
             return from;
         }
@@ -3341,7 +3437,10 @@ public final class BigCatGui extends ScriptDefaults {
     }
 
     private int contrastText(int selectionAlpha) {
-        int fill = mixColor(cPanel, accent, selectionAlpha * fadeMul / 255f);
+        return contrastOn(mixColor(cPanel, accent, selectionAlpha * fadeMul / 255f));
+    }
+
+    static int contrastOn(int fill) {
         double lum = 0.2126 * linear(fill >> 16 & 255) + 0.7152 * linear(fill >> 8 & 255) + 0.0722 * linear(fill & 255);
         return lum > 0.179 ? 0xFF000000 : C_WHITE;
     }
@@ -3560,9 +3659,9 @@ public final class BigCatGui extends ScriptDefaults {
     }
 
     /** Keyed animation values, each advanced at most once per frame (tracked by frame stamp). */
-    private static final class KeyedAnim {
-        private final HashMap values = new HashMap();
-        private final HashMap stamps = new HashMap();
+    static final class KeyedAnim {
+        private final HashMap<Object, Float> values = new HashMap<>();
+        private final HashMap<Object, Integer> stamps = new HashMap<>();
         private int frame = -1;
         private float dt = 0f;
 
@@ -3572,7 +3671,7 @@ public final class BigCatGui extends ScriptDefaults {
         }
 
         /** Eases toward a 0..1 target; {@code snap} pulls near-0/1 values fully home so they settle. */
-        float towards(String key, boolean target, float speed, boolean snap) {
+        float towards(Object key, boolean target, float speed, boolean snap) {
             float cur = value(key, target ? 1f : 0f);
             if (fresh(key)) {
                 cur = approach(cur, target ? 1f : 0f, speed, dt);
@@ -3606,19 +3705,18 @@ public final class BigCatGui extends ScriptDefaults {
             return value(key, 0f);
         }
 
-        private float value(String key, float fallback) {
-            Object o = values.get(key);
-            return o == null ? fallback : ((Float) o).floatValue();
+        private float value(Object key, float fallback) {
+            return values.getOrDefault(key, fallback);
         }
 
-        private boolean fresh(String key) {
-            Object stamp = stamps.get(key);
-            return stamp == null || ((Integer) stamp).intValue() != frame;
+        private boolean fresh(Object key) {
+            Integer stamp = stamps.get(key);
+            return stamp == null || stamp != frame;
         }
 
-        private void put(String key, float v) {
-            values.put(key, Float.valueOf(v));
-            stamps.put(key, Integer.valueOf(frame));
+        private void put(Object key, float v) {
+            values.put(key, v);
+            stamps.put(key, frame);
         }
 
         void clear() {
