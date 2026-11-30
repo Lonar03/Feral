@@ -3,6 +3,8 @@ package keystrokesmod.utility.team;
 import static keystrokesmod.Feral.mc;
 
 import java.util.*;
+
+import keystrokesmod.helper.LocrawHelper;
 import keystrokesmod.utility.Utils;
 import net.minecraft.client.network.PlayerInfo;
 import net.minecraft.entity.living.effect.StatusEffectInstance;
@@ -53,12 +55,13 @@ public class TeammateTracker {
 
     /** Called every tick by TeamHUD. */
     public void update(boolean includeSelf) {
-        if (Utils.isLobby()) {
-            teammates.clear();
-            lastKnown.clear();
+        this.teammates.clear();
+
+        if (LocrawHelper.isLobby()) {
+            this.lastKnown.clear();
+            return;
         }
 
-        this.teammates.clear();
         if (!Utils.nullCheck()) {
             return;
         }
@@ -144,7 +147,7 @@ public class TeammateTracker {
         }
 
         // Sorted so the cards don't jump around.
-        teammates.sort(Comparator.comparing(n -> n.name));
+        this.teammates.sort(Comparator.comparing(n -> n.name));
     }
 
     /** Whether a loaded player is on your team. Change this if a mode needs a different check. */
