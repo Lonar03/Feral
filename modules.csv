@@ -535,10 +535,10 @@ Arrows > Render distance [Both]: Distance From me / From bed / Both / None
 Arrows > Blink when close [on] / Dynamic color [on] (color by distance) / Render only offscreen [off]
 Arrows > Arrows shown [All]: All / Incoming (moving toward your bed) / Closest
 Arrows > Arrow above incoming [1.0]: Size of the blinking arrow above enemies inside alert range (0 = off)","[Meower only, not in Feral] Untested while nicked (needs MVP++)"
-Minigames,Bed Wars,"Bed Wars helpers: enemy purchase alerts (seen in their hands), consume alerts, magic milk timer, build-height HUD, armor reminder on respawn",OK,Client-side (Height HUD sends /map once to read the build limit),"Remove game id [off]: Hides the game/server id line on the scoreboard (for recording)
+Minigames,Bed Wars,"Bed Wars helpers: enemy purchase alerts (seen in their hands), consume alerts, magic milk timer, build-height HUD, armor reminder on respawn",OK,Client-side (map comes from the /locraw Feral already sends on join; wool recolor is client-side rendering only),"Remove game id [off]: Hides the game/server id line on the scoreboard (for recording)
 Target unicorn [off]: Lets KillAura target the Dream unicorn mount in-game
 Magic milk timer [on]: Timer for your magic milk
-Height HUD [on]: How many blocks you are from the build limit; Height wool overlay [on] + Wool color [Light gray] recolors wool placed at the limit; Edit positions
+Height HUD [on]: Your Y vs the map's build limit (green below, red at/above); Height wool overlay [on] + Wool color [Light gray / Black / Orange] recolors wool at the top layer and above; Edit positions
 Reminders > Armor reminder [on]: Chat reminder ""buy armor?"" after respawning if you don't have iron or diamond armor
 Game alerts > Alert interval [5 s]: Min time between alerts for the same player
 Bow / Diamond armor / Dream defender / Knockback stick / Magic milk / Obsidian / Ender pearl / Potions / Water bucket [on], Fireball [off]: Alert when an enemy gets these

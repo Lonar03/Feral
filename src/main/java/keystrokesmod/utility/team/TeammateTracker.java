@@ -3,7 +3,6 @@ package keystrokesmod.utility.team;
 import static keystrokesmod.Feral.mc;
 
 import java.util.*;
-
 import keystrokesmod.helper.LocrawHelper;
 import keystrokesmod.utility.Utils;
 import net.minecraft.client.network.PlayerInfo;
