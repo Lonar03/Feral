@@ -1,8 +1,14 @@
 package keystrokesmod.module.impl.minigames;
 
+import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
 import java.awt.Color;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -12,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -22,6 +29,7 @@ import keystrokesmod.event.PlayerTeleportEvent;
 import keystrokesmod.event.ReceivePacketEvent;
 import keystrokesmod.event.SendPacketEvent;
 import keystrokesmod.event.UseItemEvent;
+import keystrokesmod.helper.LocrawHelper;
 import keystrokesmod.module.Module;
 import keystrokesmod.module.ModuleManager;
 import keystrokesmod.module.impl.world.AntiBot;
@@ -32,6 +40,7 @@ import keystrokesmod.platform.ClientPlatform;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.BlockUtils;
 import keystrokesmod.utility.DragonDivePrediction;
+import keystrokesmod.utility.HypixelMaps;
 import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
 import net.minecraft.block.BedBlock;
@@ -61,6 +70,7 @@ import net.minecraft.inventory.Inventory;
 import net.minecraft.inventory.menu.ChestMenu;
 import net.minecraft.inventory.slot.InventorySlot;
 import net.minecraft.item.BowItem;
+import net.minecraft.item.DyeColor;
 import net.minecraft.item.EnderPearlItem;
 import net.minecraft.item.FireChargeItem;
 import net.minecraft.item.Item;
@@ -164,6 +174,23 @@ public class BedWars extends Module {
     private float magicMilkRelativePosX = Float.NaN;
     private float magicMilkRelativePosY = Float.NaN;
     private int OBSIDIAN_COLOR = new Color(106, 13, 173).getRGB();
+    // Height overlay ported from Meowtils (wtf.tatp.meowtils) via Meower, modified for Feral: the map comes from
+    // LocrawHelper and the limit from HypixelMaps, with Meowtils' table (map heights by Marmottons) as fallback.
+    private static final String[] WOOL_COLORS = {"Light gray", "Black", "Orange"};
+    private static final DyeColor[] WOOL_DYES = {DyeColor.SILVER, DyeColor.BLACK, DyeColor.ORANGE};
+    private static Map<String, Integer> fallbackMapHeights = Collections.emptyMap();
+    // Read by MixinBlock on the chunk builder threads, so kept as plain statics (-1 = off).
+    public static volatile int woolOverlayHeight = -1;
+    public static volatile DyeColor woolOverlayColor = DyeColor.SILVER;
+    private final ButtonSetting heightHud;
+    private final ButtonSetting woolOverlay;
+    private final SliderSetting woolColor;
+    private String heightMap;
+    private int mapHeight = -1;
+    private float heightPosX = Float.NaN;
+    private float heightPosY = Float.NaN;
+    private float heightRelativePosX = Float.NaN;
+    private float heightRelativePosY = Float.NaN;
 
     public BedWars() {
         super("Bed Wars", Module.category.minigames);
@@ -193,10 +220,78 @@ public class BedWars extends Module {
         this.registerSetting(this.dragon = new ButtonSetting("Dragon", true));
         this.registerSetting(this.magicMilkTimer = new ButtonSetting("Magic milk timer", true));
         this.registerSetting(this.renderTimeWarp = new ButtonSetting("Render time warp", true));
+        this.registerSetting(this.heightHud = new ButtonSetting("Height HUD", true));
+        this.registerSetting(this.woolOverlay = new ButtonSetting("Height wool overlay", true));
+        this.registerSetting(this.woolColor = new SliderSetting("Wool color", 0, WOOL_COLORS));
         this.registerSetting(
                 new ButtonSetting("Edit positions", () -> mc.openScreen(new BedWars.EditPositionsScreen())));
         this.closetModule = true;
         this.liteModule = true;
+        loadFallbackMapHeights();
+    }
+
+    @Override
+    public void guiUpdate() {
+        this.woolColor.setVisible(this.woolOverlay.isToggled(), this);
+    }
+
+    private static void loadFallbackMapHeights() {
+        try (InputStream in = BedWars.class.getResourceAsStream("/assets/feral/bedwars_map_heights.json")) {
+            if (in == null) {
+                return;
+            }
+
+            Map<String, Integer> raw = new Gson()
+                    .fromJson(
+                            new InputStreamReader(in, StandardCharsets.UTF_8),
+                            new TypeToken<Map<String, Integer>>() {}.getType());
+            Map<String, Integer> heights = new HashMap<>();
+            raw.forEach((name, limit) -> heights.put(name.toLowerCase(Locale.ROOT), limit));
+            fallbackMapHeights = heights;
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    /** Max build height of a Bed Wars map: Polyfrost's data first, then Meowtils' table. -1 when unknown. */
+    private static int lookupMapHeight(String map) {
+        HypixelMaps.MapInfo info = HypixelMaps.get(map, "BEDWARS");
+        if (info != null && info.maxBuild > 0) {
+            return info.maxBuild;
+        }
+
+        Integer height = fallbackMapHeights.get(map.trim().toLowerCase(Locale.ROOT));
+        return height != null ? height : -1;
+    }
+
+    /** Looks the limit up again whenever LocrawHelper's map changes (null in lobbies and other games). */
+    private void updateMapHeight() {
+        String gameType = LocrawHelper.getGameType();
+        String map = gameType == null || gameType.equalsIgnoreCase("BEDWARS") ? LocrawHelper.getMap() : null;
+        if (!Objects.equals(map, this.heightMap)) {
+            this.heightMap = map;
+            this.mapHeight = map != null ? lookupMapHeight(map) : -1;
+        }
+    }
+
+    private void updateWoolOverlay(boolean active) {
+        int target = active && this.woolOverlay.isToggled() && this.mapHeight > 0 ? this.mapHeight : -1;
+        DyeColor color = WOOL_DYES[Math.max(0, Math.min(WOOL_DYES.length - 1, (int) this.woolColor.getInput()))];
+        int oldTarget = woolOverlayHeight;
+        if (target != oldTarget || color != woolOverlayColor) {
+            woolOverlayHeight = target;
+            woolOverlayColor = color;
+            // Chunks already built keep their old wool colors until they're rebuilt, so rebuild the sections at and
+            // above the lowest affected layer around the player.
+            int lowest = oldTarget > 0 && target > 0 ? Math.min(oldTarget, target) : Math.max(oldTarget, target);
+            if (lowest > 0 && mc.worldRenderer != null && Utils.nullCheck()) {
+                int radius = (mc.options.viewDistance + 1) * 16;
+                int x = (int) Math.floor(mc.player.x);
+                int z = (int) Math.floor(mc.player.z);
+                mc.worldRenderer.notifyRegionChanged(
+                        x - radius, Math.max(0, lowest - 1), z - radius, x + radius, 255, z + radius);
+            }
+        }
     }
 
     public static boolean shouldTargetUnicorn() {
@@ -248,6 +343,9 @@ public class BedWars extends Module {
         this.resetDragonHud();
         this.resetClosestEnemyHud();
         this.armorCheckTicks = -1;
+        this.heightMap = null;
+        this.mapHeight = -1;
+        this.updateWoolOverlay(false);
     }
 
     @Override
@@ -657,7 +755,9 @@ public class BedWars extends Module {
             boolean showClosestEnemy =
                     !mc.options.debugEnabled && playingBedWars && this.closestEnemy.getInput() != -1.0;
             boolean showDragon = this.dragonFeaturesEnabled() && this.dragonDistance >= 0.0;
-            if (showClosestEnemy || showMagicMilkTimer || showDragon) {
+            boolean showHeight =
+                    !mc.options.debugEnabled && playingBedWars && this.heightHud.isToggled() && this.mapHeight > 0;
+            if (showClosestEnemy || showMagicMilkTimer || showDragon || showHeight) {
                 Window resolution = new Window(mc);
                 this.syncHudPositions(resolution);
                 if (showDragon) {
@@ -686,8 +786,19 @@ public class BedWars extends Module {
                             : "§7Magic milk: §cFinished";
                     this.drawHudBox(text, this.magicMilkPosX, this.magicMilkPosY);
                 }
+
+                if (showHeight) {
+                    this.drawHudBox(
+                            this.heightText((int) Math.floor(mc.player.y), this.mapHeight),
+                            this.heightPosX,
+                            this.heightPosY);
+                }
             }
         }
+    }
+
+    private String heightText(int y, int limit) {
+        return "§7Height: " + (y < limit ? "§a" : "§c") + y + "§7/§6" + limit;
     }
 
     private BedWars.HudBoxBounds drawHudBox(String text, float x, float textY) {
@@ -920,6 +1031,8 @@ public class BedWars extends Module {
     @Override
     public void onUpdate() {
         if (Utils.nullCheck()) {
+            this.updateMapHeight();
+            this.updateWoolOverlay(true);
             if (this.pendingSpawnAnchorCapture && Utils.getBedwarsStatus() == 2) {
                 this.spawnAnchor = mc.player.getCommandSourceBlockPos();
                 this.ownBedCenter = this.findOwnBedCenter();
@@ -1413,6 +1526,36 @@ public class BedWars extends Module {
         this.setMagicMilkAbsolutePosition(absoluteX, absoluteY, new Window(mc));
     }
 
+    public float getHeightPosX() {
+        this.syncHudPositions();
+        return this.heightPosX;
+    }
+
+    public float getHeightPosY() {
+        this.syncHudPositions();
+        return this.heightPosY;
+    }
+
+    public float getHeightRelativePosX() {
+        this.syncHudPositions();
+        return this.heightRelativePosX;
+    }
+
+    public float getHeightRelativePosY() {
+        this.syncHudPositions();
+        return this.heightRelativePosY;
+    }
+
+    public void setHeightRelativePosition(float normalizedX, float normalizedY) {
+        this.heightRelativePosX = normalizedX;
+        this.heightRelativePosY = normalizedY;
+        this.syncHudPositions();
+    }
+
+    public void setHeightAbsolutePosition(float absoluteX, float absoluteY) {
+        this.setHeightAbsolutePosition(absoluteX, absoluteY, new Window(mc));
+    }
+
     private void syncHudPositions() {
         this.syncHudPositions(new Window(mc));
     }
@@ -1457,6 +1600,18 @@ public class BedWars extends Module {
 
         this.magicMilkPosX = this.magicMilkRelativePosX * scaledWidth;
         this.magicMilkPosY = this.magicMilkRelativePosY * scaledHeight;
+        if (Float.isNaN(this.heightRelativePosX) || Float.isNaN(this.heightRelativePosY)) {
+            if (Float.isNaN(this.heightPosX) || Float.isNaN(this.heightPosY)) {
+                this.heightPosX = 0.0F;
+                this.heightPosY = this.magicMilkPosY + mc.textRenderer.fontHeight + 9.0F;
+            }
+
+            this.heightRelativePosX = this.heightPosX / scaledWidth;
+            this.heightRelativePosY = this.heightPosY / scaledHeight;
+        }
+
+        this.heightPosX = this.heightRelativePosX * scaledWidth;
+        this.heightPosY = this.heightRelativePosY * scaledHeight;
     }
 
     private void setClosestEnemyAbsolutePosition(float absoluteX, float absoluteY, Window resolution) {
@@ -1480,12 +1635,21 @@ public class BedWars extends Module {
         this.magicMilkRelativePosY = absoluteY / Math.max(1, resolution.getHeight());
     }
 
+    private void setHeightAbsolutePosition(float absoluteX, float absoluteY, Window resolution) {
+        this.heightPosX = absoluteX;
+        this.heightPosY = absoluteY;
+        this.heightRelativePosX = absoluteX / Math.max(1, resolution.getWidth());
+        this.heightRelativePosY = absoluteY / Math.max(1, resolution.getHeight());
+    }
+
     private void resetHudPositions(Window resolution) {
         float closestEnemyY = resolution.getHeight() / 4.0F - mc.textRenderer.fontHeight / 2.0F;
+        float magicMilkY = closestEnemyY + mc.textRenderer.fontHeight + 9.0F;
         this.setClosestEnemyAbsolutePosition(0.0F, closestEnemyY, resolution);
         this.setDragonAbsolutePosition(
                 0.0F, Math.max(5.0F, closestEnemyY - mc.textRenderer.fontHeight - 9.0F), resolution);
-        this.setMagicMilkAbsolutePosition(0.0F, closestEnemyY + mc.textRenderer.fontHeight + 9.0F, resolution);
+        this.setMagicMilkAbsolutePosition(0.0F, magicMilkY, resolution);
+        this.setHeightAbsolutePosition(0.0F, magicMilkY + mc.textRenderer.fontHeight + 9.0F, resolution);
     }
 
     private void ping() {
@@ -1656,6 +1820,7 @@ public class BedWars extends Module {
         private static final int DRAG_CLOSEST_ENEMY = 1;
         private static final int DRAG_MAGIC_MILK = 2;
         private static final int DRAG_DRAGON = 3;
+        private static final int DRAG_HEIGHT = 4;
         private static final long ARROW_HOLD_DELAY_MS = 300L;
         private static final long ARROW_INITIAL_REPEAT_MS = 120L;
         private static final long ARROW_MIN_REPEAT_MS = 40L;
@@ -1664,6 +1829,7 @@ public class BedWars extends Module {
         private BedWars.HudBoxBounds closestEnemyBounds;
         private BedWars.HudBoxBounds magicMilkBounds;
         private BedWars.HudBoxBounds dragonBounds;
+        private BedWars.HudBoxBounds heightBounds;
         private int dragging = 0;
         private float closestEnemyX;
         private float closestEnemyY;
@@ -1671,6 +1837,8 @@ public class BedWars extends Module {
         private float magicMilkY;
         private float dragonX;
         private float dragonY;
+        private float heightX;
+        private float heightY;
         private float dragStartX;
         private float dragStartY;
         private int lastMouseX;
@@ -1703,6 +1871,7 @@ public class BedWars extends Module {
             BedWars.this.setClosestEnemyAbsolutePosition(this.closestEnemyX, this.closestEnemyY, resolution);
             BedWars.this.setMagicMilkAbsolutePosition(this.magicMilkX, this.magicMilkY, resolution);
             BedWars.this.setDragonAbsolutePosition(this.dragonX, this.dragonY, resolution);
+            BedWars.this.setHeightAbsolutePosition(this.heightX, this.heightY, resolution);
             List<BedWars.EnemyHudEntry> previewEntries = new ArrayList<>();
             int previewPlayers = Math.max(1, (int) BedWars.this.closestEnemy.getInput());
 
@@ -1717,6 +1886,7 @@ public class BedWars extends Module {
                     BedWars.this.drawEnemyHudBox(previewEntries, this.closestEnemyX, this.closestEnemyY);
             this.magicMilkBounds = BedWars.this.drawHudBox("§7Magic Milk: §a30.0s", this.magicMilkX, this.magicMilkY);
             this.dragonBounds = BedWars.this.drawDragonHudBox(50.0, this.dragonX, this.dragonY);
+            this.heightBounds = BedWars.this.drawHudBox(BedWars.this.heightText(87, 111), this.heightX, this.heightY);
             String message = "Drag a box to reposition it.";
             int messageX = resolution.getWidth() / 2 - this.textRenderer.getWidth(message) / 2;
             int messageY = resolution.getHeight() / 2 - 10;
@@ -1759,8 +1929,10 @@ public class BedWars extends Module {
                 return 1;
             } else if (this.magicMilkBounds != null && this.magicMilkBounds.contains(mouseX, mouseY)) {
                 return 2;
+            } else if (this.dragonBounds != null && this.dragonBounds.contains(mouseX, mouseY)) {
+                return 3;
             } else {
-                return this.dragonBounds != null && this.dragonBounds.contains(mouseX, mouseY) ? 3 : 0;
+                return this.heightBounds != null && this.heightBounds.contains(mouseX, mouseY) ? 4 : 0;
             }
         }
 
@@ -1799,6 +1971,10 @@ public class BedWars extends Module {
                 this.dragonX += offsetX;
                 this.dragonY += offsetY;
                 BedWars.this.setDragonAbsolutePosition(this.dragonX, this.dragonY, resolution);
+            } else if (box == 4) {
+                this.heightX += offsetX;
+                this.heightY += offsetY;
+                BedWars.this.setHeightAbsolutePosition(this.heightX, this.heightY, resolution);
             }
         }
 
@@ -1821,12 +1997,17 @@ public class BedWars extends Module {
                 } else if (this.dragging == 3) {
                     this.dragonX = this.dragStartX + mouseX - this.lastMouseX;
                     this.dragonY = this.dragStartY + mouseY - this.lastMouseY;
+                } else if (this.dragging == 4) {
+                    this.heightX = this.dragStartX + mouseX - this.lastMouseX;
+                    this.heightY = this.dragStartY + mouseY - this.lastMouseY;
                 } else if (this.closestEnemyBounds != null && this.closestEnemyBounds.contains(mouseX, mouseY)) {
                     this.beginDragging(1, this.closestEnemyX, this.closestEnemyY, mouseX, mouseY);
                 } else if (this.magicMilkBounds != null && this.magicMilkBounds.contains(mouseX, mouseY)) {
                     this.beginDragging(2, this.magicMilkX, this.magicMilkY, mouseX, mouseY);
                 } else if (this.dragonBounds != null && this.dragonBounds.contains(mouseX, mouseY)) {
                     this.beginDragging(3, this.dragonX, this.dragonY, mouseX, mouseY);
+                } else if (this.heightBounds != null && this.heightBounds.contains(mouseX, mouseY)) {
+                    this.beginDragging(4, this.heightX, this.heightY, mouseX, mouseY);
                 }
             }
         }
@@ -1863,6 +2044,8 @@ public class BedWars extends Module {
             this.magicMilkY = BedWars.this.magicMilkPosY;
             this.dragonX = BedWars.this.dragonPosX;
             this.dragonY = BedWars.this.dragonPosY;
+            this.heightX = BedWars.this.heightPosX;
+            this.heightY = BedWars.this.heightPosY;
         }
 
         public void removed() {
