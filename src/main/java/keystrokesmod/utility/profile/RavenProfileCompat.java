@@ -28,15 +28,11 @@ final class RavenProfileCompat {
                 // already save it as Account Hider.
                 return "Account Hider";
             case "Bridge Assist":
-                rename(info, "Sneak key pressed", "Only while sneaking");
+                rename(info, "Only while sneaking", "While sneaking");
+                rename(info, "Sneak key pressed", "While sneaking");
                 rename(info, "Holding blocks", "Blocks only");
-                rename(info, "Not moving forward", "Disable on forward");
-                if (info.has("Looking down") && !info.has("Minimum pitch")) {
-                    // Meower: "Looking down" = pitch >= 70. Feral: Minimum pitch slider, 19 (its minimum) = disabled.
-                    info.add(
-                            "Minimum pitch",
-                            new JsonPrimitive(info.get("Looking down").getAsBoolean() ? 70.0 : 19.0));
-                }
+                rename(info, "Not moving forward", "Direction check");
+                rename(info, "Looking down", "Pitch check");
                 return moduleName;
             case "Quick Switch":
                 rename(info, "Cycle preset", "Cycle profile");

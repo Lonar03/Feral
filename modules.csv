@@ -224,14 +224,14 @@ Prioritize KillAura [off]: Lets KillAura run first when it has a target
 Swap > Swap to tools [on] / Switch back when done [on] / Override swap back [on]: Uses the best tool and returns your slot (scrolling changes the return slot)
 Render block outline [on] + Outline color: Outlines the block being mined
 Visualise [off]: Shows the aim point","Lizzie's version via Meower (+ Raven bS 17's Only necessary rotations and Ground spoof). Commits to a straight tunnel out from the bed so walking/strafing doesn't restart it, sees through fire/lava/water, only attacks once the silent aim really lands on the block."
-Player,Bridge Assist,Auto-sneaks right before you'd walk off a block edge and unsneaks after (eagle / legit-scaffold helper),Low-Med,Sneak toggled with perfect edge timing every time (a pattern a human can't hold); Pre place adds silent rotations to the placement spot,"Edge offset [0 blocks, up to 0.3]: How far past the edge you may go before it sneaks (higher = later, faster but riskier)
-Unsneak delay [50 ms]: How long it stays sneaked once you're back over a block
-Sneak on jump [0 ms]: Sneaks this long after jumping (for jump bridging)
-Avoid double sneaking [off]: Blocks a right click on the exact tick it sneaks, so a placement doesn't go out twice
-Pre place [off]: Silently aims at the next placement spot while bridging
-Disable hotbar scrolling [off]: No scrolling while it's active
-Conditions > Sneak key pressed [off]: Only works while you hold sneak (it then releases sneak when you're safe so you walk faster)
-Conditions > Holding blocks [off] / Looking down [off] (pitch 70+) / Not moving forward [off]: Only active in these situations",
+Player,Bridge Assist,Auto-sneaks when your next step is predicted to leave block support,Low-Med,Consistent automatic sneak timing,"Min delay [2 ticks] / Max delay [3 ticks]: Inclusive range for how long sneak persists after the edge check
+Offset [100%]: How much of the player's footprint counts as support
+Align [on]: Blocks misaligned right clicks at a diagonal edge
+Direction check [on]: Does not assist while the forward key is pressed
+Pitch check [on]: Requires looking down at least 69 degrees
+Blocks only [on]: Requires a suitable bridging block in hand
+While sneaking [off]: Keeps manual crouch unless you move with blocks and hold or tap Use; normal edge-sneak timing still applies
+Pre place [off]: Silently aims at a nearby placement face, using Feral's original targeting and smoothing",
 Player,Clutch,"While you hold the key (or automatically when you'd fall far), aims at a nearby block and places blocks under you to save you",Med,"Rotation snap to the placement + snap back, place timing mid-fall (Scaffold-like checks)","Reach [4.5 blocks]: How far away the block it builds from can be
 Speed [8] / Snapback Speed [12]: Rotation speed toward the block / back to where you looked (0-100)
 Max distance [10 blocks]: Max blocks it places per clutch (0 = unlimited)
