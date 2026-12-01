@@ -1,9 +1,10 @@
 package keystrokesmod.lag.queue.node.impl;
 
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import keystrokesmod.lag.api.EnumLagDirection;
 import keystrokesmod.lag.handler.AbstractFastTrackProvider;
 import keystrokesmod.lag.queue.node.api.AbstractLagNode;
-import keystrokesmod.utility.PacketUtils;
 import net.minecraft.network.packet.Packet;
 import org.jetbrains.annotations.NotNull;
 
@@ -16,6 +17,20 @@ public final class PacketLagNode extends AbstractLagNode {
 
     private final boolean sendWithoutEvent;
     private final long queuedAtMs;
+    private UnaryOperator<Packet<?>> transform;
+    private Consumer<Packet<?>> dispatch;
+
+    public void dispatchWith(Consumer<Packet<?>> dispatch) {
+        this.dispatch = dispatch;
+    }
+
+    public void transformOnRelease(UnaryOperator<Packet<?>> transform) {
+        this.transform = transform;
+    }
+
+    public boolean needsClientThread() {
+        return this.transform != null;
+    }
 
     public PacketLagNode(@NotNull Packet<?> packet, @NotNull EnumLagDirection direction) {
         this(packet, direction, false);
@@ -33,15 +48,19 @@ public final class PacketLagNode extends AbstractLagNode {
     }
 
     public void goThrough(@NotNull AbstractFastTrackProvider fastTrack) {
-        if (this.direction == EnumLagDirection.OUTBOUND) {
-            if (this.sendWithoutEvent) {
-                PacketUtils.sendPacketNoEvent(this.packet);
-                return;
-            }
-
-            fastTrack.forPacket(this.packet);
+        Packet<?> outgoing = this.transform == null ? this.packet : this.transform.apply(this.packet);
+        this.transform = null;
+        if (outgoing == null) return;
+        if (this.dispatch != null) {
+            Consumer<Packet<?>> callback = this.dispatch;
+            this.dispatch = null;
+            callback.accept(outgoing);
+            return;
         }
-
-        this.direction.passThroughChannel(this.packet);
+        if (this.direction == EnumLagDirection.OUTBOUND && this.sendWithoutEvent) {
+            fastTrack.replayNoEvent(outgoing);
+            return;
+        }
+        fastTrack.replayPacket(outgoing, this.direction);
     }
 }

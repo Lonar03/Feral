@@ -41,8 +41,11 @@ import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.BlockUtils;
 import keystrokesmod.utility.DragonDivePrediction;
 import keystrokesmod.utility.HypixelMaps;
+import keystrokesmod.utility.OverlayEntityScans;
 import keystrokesmod.utility.RenderUtils;
+import keystrokesmod.utility.SharedBlockHighlightCache;
 import keystrokesmod.utility.Utils;
+import keystrokesmod.utility.WorldEntityScan.Kind;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.ObsidianBlock;
@@ -359,7 +362,7 @@ public class BedWars extends Module {
         }
     }
 
-    private boolean dragonFeaturesEnabled() {
+    public boolean dragonFeaturesEnabled() {
         return this.dragon.isToggled() && (Feral.DEBUG || Utils.getBedwarsStatus() == 2);
     }
 
@@ -371,7 +374,7 @@ public class BedWars extends Module {
             boolean bedWarsRules = Utils.getBedwarsStatus() == 2;
             Set<EnderDragonEntity> activeDragons = new HashSet<>();
 
-            for (Entity entity : mc.world.entities) {
+            for (Entity entity : OverlayEntityScans.render(e, mc, Kind.LIVING)) {
                 if (entity instanceof EnderDragonEntity) {
                     EnderDragonEntity dragonEntity = (EnderDragonEntity) entity;
                     activeDragons.add(dragonEntity);
@@ -1241,7 +1244,7 @@ public class BedWars extends Module {
     }
 
     private Vec3d findOwnBedCenter() {
-        if (this.spawnAnchor == null) {
+        if (this.spawnAnchor == null || mc.world == null) {
             return null;
         }
 
@@ -1249,19 +1252,15 @@ public class BedWars extends Module {
         Vec3d closestBedCenter = null;
         double closestDistance = Double.POSITIVE_INFINITY;
 
-        for (int x = -24; x <= 24; x++) {
-            for (int y = -6; y <= 6; y++) {
-                for (int z = -24; z <= 24; z++) {
-                    BlockPos position = this.spawnAnchor.add(x, y, z);
-                    if (BlockUtils.getBlock(position) instanceof BedBlock) {
-                        Vec3d center = new Vec3d(position.getX() + 0.5, position.getY() + 0.5, position.getZ() + 0.5);
-                        double distance = spawnCenter.squaredDistanceTo(center);
-                        if (distance < closestDistance) {
-                            closestDistance = distance;
-                            closestBedCenter = center;
-                        }
-                    }
-                }
+        List<BlockPos> beds = new ArrayList<>();
+        SharedBlockHighlightCache.get()
+                .collectBedBlocks(mc.world, this.spawnAnchor.add(-24, -6, -24), this.spawnAnchor.add(24, 6, 24), beds);
+        for (BlockPos position : beds) {
+            Vec3d center = new Vec3d(position.getX() + 0.5, position.getY() + 0.5, position.getZ() + 0.5);
+            double distance = spawnCenter.squaredDistanceTo(center);
+            if (distance < closestDistance) {
+                closestDistance = distance;
+                closestBedCenter = center;
             }
         }
 

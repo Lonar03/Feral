@@ -8,6 +8,9 @@ import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.PrimedTntEntity;
 import net.minecraft.entity.living.ArmorStandEntity;
 import net.minecraft.entity.living.LivingEntity;
+import net.minecraft.entity.projectile.ArrowEntity;
+import net.minecraft.entity.projectile.EnderPearlEntity;
+import net.minecraft.entity.projectile.FireballEntity;
 import net.minecraft.world.World;
 
 /** One ordered, type-only pass over the loaded entities. Entity properties are never cached here. */
@@ -16,7 +19,8 @@ public final class WorldEntityScan {
         ITEMS,
         ARMOR_STANDS,
         LIVING,
-        PRIMED_TNT;
+        PRIMED_TNT,
+        THROWN_PROJECTILES;
 
         public int bit() {
             return 1 << this.ordinal();
@@ -35,6 +39,7 @@ public final class WorldEntityScan {
     private final List<Entity> armorStands;
     private final List<Entity> living;
     private final List<Entity> primedTnt;
+    private final List<Entity> thrownProjectiles;
 
     private WorldEntityScan(World world, long version, int kinds) {
         this.world = world;
@@ -46,6 +51,7 @@ public final class WorldEntityScan {
         List<Entity> armorStands = bucket(kinds, Kind.ARMOR_STANDS);
         List<Entity> living = bucket(kinds, Kind.LIVING);
         List<Entity> primedTnt = bucket(kinds, Kind.PRIMED_TNT);
+        List<Entity> thrownProjectiles = bucket(kinds, Kind.THROWN_PROJECTILES);
         for (Entity entity : world.entities) {
             if (items != null && entity instanceof ItemEntity) {
                 items.add(entity);
@@ -59,11 +65,18 @@ public final class WorldEntityScan {
             if (primedTnt != null && entity instanceof PrimedTntEntity) {
                 primedTnt.add(entity);
             }
+            if (thrownProjectiles != null
+                    && (entity instanceof FireballEntity
+                            || entity instanceof EnderPearlEntity
+                            || entity instanceof ArrowEntity)) {
+                thrownProjectiles.add(entity);
+            }
         }
         this.items = readOnly(items);
         this.armorStands = readOnly(armorStands);
         this.living = readOnly(living);
         this.primedTnt = readOnly(primedTnt);
+        this.thrownProjectiles = readOnly(thrownProjectiles);
     }
 
     private static List<Entity> bucket(int kinds, Kind kind) {
@@ -113,6 +126,8 @@ public final class WorldEntityScan {
                 return this.living;
             case PRIMED_TNT:
                 return this.primedTnt;
+            case THROWN_PROJECTILES:
+                return this.thrownProjectiles;
             default:
                 throw new AssertionError(kind);
         }

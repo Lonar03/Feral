@@ -125,6 +125,11 @@ public class Scaffold extends Module {
             new Direction[] {Direction.EAST, Direction.SOUTH, Direction.NORTH, Direction.WEST};
     private static final Mutable SCRATCH = new Mutable();
 
+    /** True after the normal Scaffold update has validated its placement context. */
+    public static boolean ownsPlacement() {
+        return instance != null && instance.isEnabled() && active;
+    }
+
     public Scaffold() {
         super("Scaffold", Module.category.player);
         instance = this;

@@ -1,5 +1,7 @@
 package keystrokesmod.mixin.impl.render;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import java.awt.Color;
 import keystrokesmod.module.ModuleManager;
 import keystrokesmod.module.impl.other.AccountHider;
@@ -8,6 +10,7 @@ import keystrokesmod.module.impl.render.MobESP;
 import keystrokesmod.module.impl.render.PlayerESP;
 import keystrokesmod.module.impl.world.AntiBot;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.FrozenPlayerRenderer;
 import keystrokesmod.utility.GhostHandRenderState;
 import keystrokesmod.utility.Utils;
 import net.minecraft.client.Minecraft;
@@ -15,8 +18,10 @@ import net.minecraft.client.render.TextRenderer;
 import net.minecraft.client.render.entity.EntityRenderDispatcher;
 import net.minecraft.client.render.entity.EntityRenderer;
 import net.minecraft.client.render.entity.LivingEntityRenderer;
+import net.minecraft.client.render.model.Model;
 import net.minecraft.client.render.platform.GLX;
 import net.minecraft.client.render.platform.GlStateManager;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.LivingEntity;
 import net.minecraft.entity.living.player.PlayerEntity;
 import net.minecraft.scoreboard.team.Team;
@@ -62,12 +67,45 @@ public abstract class MixinRendererLivingEntity<T extends LivingEntity> extends 
                                     "Lnet/minecraft/client/render/entity/LivingEntityRenderer;setupOverlayColor(Lnet/minecraft/entity/living/LivingEntity;F)Z"))
     private void ghostHand$beginTransparency(
             T entity, double x, double y, double z, float entityYaw, float partialTicks, CallbackInfo ci) {
-        if (!this.renderMarker
+        if (!FrozenPlayerRenderer.isRendering(entity)
+                && !this.renderMarker
                 && !PlayerESP.renderingOutlinePass
                 && !MobESP.renderingOutlinePass
                 && ModuleManager.ghostHand != null) {
             this.ghostHand$renderingTransparent =
                     GhostHandRenderState.begin(ModuleManager.ghostHand.getRenderOpacity(entity, partialTicks));
+        }
+    }
+
+    @Inject(
+            method = "setupOverlayColor(Lnet/minecraft/entity/living/LivingEntity;F)Z",
+            at = @At("HEAD"),
+            cancellable = true)
+    private void voidPreview$skipOuterOverlay(T entity, float partialTicks, CallbackInfoReturnable<Boolean> cir) {
+        if (FrozenPlayerRenderer.isRendering(entity)) cir.setReturnValue(false);
+    }
+
+    @WrapOperation(
+            method = "renderModel",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/client/render/model/Model;render(Lnet/minecraft/entity/Entity;FFFFFF)V"))
+    private void voidPreview$renderBody(
+            Model model,
+            Entity entity,
+            float limb,
+            float stride,
+            float age,
+            float yaw,
+            float pitch,
+            float scale,
+            Operation<Void> original) {
+        if (FrozenPlayerRenderer.isRendering(entity) && !this.renderMarker) {
+            FrozenPlayerRenderer.renderBody(() -> original.call(model, entity, limb, stride, age, yaw, pitch, scale));
+        } else {
+            original.call(model, entity, limb, stride, age, yaw, pitch, scale);
         }
     }
 
@@ -152,7 +190,7 @@ public abstract class MixinRendererLivingEntity<T extends LivingEntity> extends 
             at = @At("HEAD"),
             cancellable = true)
     private void suppressNameDuringOutlinePass(T entity, CallbackInfoReturnable<Boolean> cir) {
-        if (PlayerESP.renderingOutlinePass || MobESP.renderingOutlinePass) {
+        if (FrozenPlayerRenderer.isRendering(entity) || PlayerESP.renderingOutlinePass || MobESP.renderingOutlinePass) {
             cir.setReturnValue(false);
         }
     }
@@ -250,7 +288,9 @@ public abstract class MixinRendererLivingEntity<T extends LivingEntity> extends 
     @Inject(method = "render(Lnet/minecraft/entity/living/LivingEntity;DDDFF)V", at = @At("RETURN"))
     private void damageTint$restoreRenderState(
             T entity, double x, double y, double z, float entityYaw, float partialTicks, CallbackInfo ci) {
-        if (DamageTint.instance != null) {
+        if (FrozenPlayerRenderer.isRendering(entity)) {
+            this.damageTint$entity = null;
+        } else if (DamageTint.instance != null) {
             this.tearDownOverlayColor();
             GlStateManager.activeTexture(GLX.GL_TEXTURE1);
             GlStateManager.enableTexture();

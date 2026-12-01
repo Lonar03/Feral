@@ -191,7 +191,7 @@ Auto [off]: Drops them by itself when you're at or below the map's min build + H
 Height offset [3 blocks, up to 40]: How far above min build the auto drop starts
 Disable on pearl [on]: No auto drop while a pearl is in your hotbar
 Disable on bridge egg [on]: No auto drop while an egg is in your hotbar
-Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Map build limits come from Polyfrost's map data (also used by AntiVoid later), via the shared LocrawHelper"
+Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Map build limits come from Polyfrost's map data via the shared LocrawHelper"
 Player,AutoBlockin,"While you hold the activation key, builds blocks around you (walls + roof) with silent rotations, strongest blocks next to you",Med-High,Rotation snaps to each placement and fast place rate (Scaffold-style checks); placing against faces you can't see,"Speed [10] / Randomization [10%]: Rotation speed and jitter toward each placement
 Rotation tolerance [25°]: How close the aim must be before it places
 Show progress [Circle]: Circle or Percentage of how much of the box is done (can be turned off)
@@ -683,7 +683,7 @@ Resources > Open/Load fonts, Open/Load capes, Reload map data (checks Polyfrost 
 Render,Anti Shuffle,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Other,AntiCheat,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Combat,AntiKnockback,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Player,AntiVoid,W.I.P.,,,,"W.I.P., will be reworked by Tnop"
+Player,Void Motion Stop,"Predicts unsafe movement near the void. Legit steers away from falls and can invoke Clutch as a fallback; Blink recovers buffered movement; Packet handles a detected fall.",,,,
 Movement,BHop,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Movement,Boost,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Other,Chat Bypass,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet

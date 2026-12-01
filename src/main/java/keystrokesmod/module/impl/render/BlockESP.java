@@ -1,6 +1,8 @@
 package keystrokesmod.module.impl.render;
 
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map.Entry;
 import java.util.Set;
 import keystrokesmod.module.Module;
@@ -25,7 +27,7 @@ public class BlockESP extends Module {
     private final SliderSetting range;
     private final SliderSetting maxRenders;
     private final SliderSetting scanSpeed;
-    private int prevListHash;
+    private final List<String> indexedBlocks = new ArrayList<>();
 
     public BlockESP() {
         super("BlockESP", Module.category.render);
@@ -41,7 +43,8 @@ public class BlockESP extends Module {
     public void onEnable() {
         SharedBlockHighlightCache cache = SharedBlockHighlightCache.get();
         cache.attachBlockList(this.blockList);
-        this.prevListHash = this.blockList.getBlocks().hashCode();
+        this.indexedBlocks.clear();
+        this.indexedBlocks.addAll(this.blockList.getBlocks());
         if (!this.blockList.getBlocks().isEmpty()) {
             cache.enqueueLoadedChunks();
         }
@@ -54,12 +57,11 @@ public class BlockESP extends Module {
 
     @Override
     public void onUpdate() {
-        if (Utils.nullCheck()) {
-            int h = this.blockList.getBlocks().hashCode();
-            if (h != this.prevListHash) {
-                this.prevListHash = h;
-                SharedBlockHighlightCache.get().onBlockListSettingsChanged();
-            }
+        List<String> blocks = this.blockList.getBlocks();
+        if (Utils.nullCheck() && !this.indexedBlocks.equals(blocks)) {
+            this.indexedBlocks.clear();
+            this.indexedBlocks.addAll(blocks);
+            SharedBlockHighlightCache.get().onBlockListSettingsChanged();
         }
     }
 

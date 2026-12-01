@@ -2,6 +2,8 @@ package keystrokesmod.utility;
 
 import com.google.common.base.Predicate;
 import com.google.common.collect.Lists;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -104,6 +106,31 @@ public class SimulatedPlayer {
     private boolean isJumping = false;
     public boolean safeWalk = false;
     private static final float SPEED_IN_AIR = 0.02F;
+    private PreviewState preview;
+
+    /** A detached player preview, without live NoSlow or sprint policy. */
+    public static SimulatedPlayer forMovementPreview(Input input) {
+        return forMovementPreview(input, false);
+    }
+
+    /** A detached preview with vanilla's sprint speed changes for short walking predictions. */
+    public static SimulatedPlayer forWalkingPreview(Input input) {
+        return forMovementPreview(input, true);
+    }
+
+    private static SimulatedPlayer forMovementPreview(Input input, boolean dynamicSprint) {
+        SimulatedPlayer simulation = fromClientPlayer(input, true);
+        LocalClientPlayerEntity player = simulation.player;
+        float speed = simulation.getAIMoveSpeed();
+        simulation.preview = new PreviewState(
+                dynamicSprint && player.isSprinting() ? speed / PreviewState.SPRINT_MULTIPLIER : speed,
+                dynamicSprint,
+                simulation.isMovementBlocked(),
+                player.isSprinting() || mc.options.sprintKey.isPressed(),
+                player.sprintTimer,
+                player.getStatusEffects());
+        return simulation;
+    }
 
     public SimulatedPlayer(
             LocalClientPlayerEntity player,
@@ -196,18 +223,17 @@ public class SimulatedPlayer {
     }
 
     public static SimulatedPlayer fromClientPlayer(Input input) {
+        return fromClientPlayer(input, false);
+    }
+
+    private static SimulatedPlayer fromClientPlayer(Input input, boolean preview) {
         LocalClientPlayerEntity player = mc.player;
-        PlayerAbilities capabilities = createCapabilitiesCopy(player);
+        PlayerAbilities capabilities = createCapabilitiesCopy(player, preview);
         HungerManager foodStats = createFoodStatsCopy(player);
-        Input movementInput = new Input();
-        movementInput.jumping = input.jumping;
-        movementInput.movementForward = input.movementForward;
-        movementInput.movementSideways = input.movementSideways;
-        movementInput.sneaking = input.sneaking;
         return new SimulatedPlayer(
                 player,
                 player.getShape(),
-                movementInput,
+                copyInput(input),
                 ((IAccessorEntityLivingBase) player).getJumpTicks(),
                 player.velocityZ,
                 player.velocityY,
@@ -221,7 +247,7 @@ public class SimulatedPlayer {
                 player.y,
                 player.z,
                 capabilities,
-                player.vehicle,
+                preview ? null : player.vehicle,
                 player.speedInAir,
                 player.world,
                 player.collidingHorizontally,
@@ -229,9 +255,9 @@ public class SimulatedPlayer {
                 player.world.getWorldBorder(),
                 player.world.getChunkSource(),
                 player.isOutsideWorldBorder(),
-                player.rider,
+                preview ? null : player.rider,
                 player.getAttributes(),
-                player.isSpectator(),
+                !preview && player.isSpectator(),
                 player.fallDistance,
                 player.stepHeight,
                 player.colliding,
@@ -243,9 +269,80 @@ public class SimulatedPlayer {
                 player.width,
                 player.safeOnFireTime,
                 ((IAccessorEntity) player).getIsInWeb(),
-                player.noClip,
+                !preview && player.noClip,
                 player.isSprinting(),
                 foodStats);
+    }
+
+    /** Fork the current physics state, including input and transient collision changes. */
+    public SimulatedPlayer fork() {
+        NbtCompound data = new NbtCompound();
+        this.capabilities.writeNbt(data);
+        this.foodStats.writeNbt(data);
+        PlayerAbilities abilities = new PlayerAbilities();
+        abilities.readNbt(data);
+        HungerManager food = new HungerManager();
+        food.readNbt(data);
+        SimulatedPlayer copy = new SimulatedPlayer(
+                this.player,
+                this.box,
+                copyInput(this.movementInput),
+                this.jumpTicks,
+                this.motionZ,
+                this.motionY,
+                this.motionX,
+                this.inWater,
+                this.onGround,
+                this.isAirBorne,
+                this.rotationYaw,
+                this.rotationPitch,
+                this.posX,
+                this.posY,
+                this.posZ,
+                abilities,
+                this.ridingEntity,
+                this.jumpMovementFactor,
+                this.worldObj,
+                this.isCollidedHorizontally,
+                this.isCollidedVertically,
+                this.worldBorder,
+                this.chunkProvider,
+                this.isOutsideBorder,
+                this.riddenByEntity,
+                this.attributeMap,
+                this.isSpectator,
+                this.fallDistance,
+                this.stepHeight,
+                this.isCollided,
+                this.fire,
+                this.distanceWalkedModified,
+                this.distanceWalkedOnStepModified,
+                this.nextStepDistance,
+                this.height,
+                this.width,
+                this.fireResistance,
+                this.isInWeb,
+                this.noClip,
+                this.isSprinting,
+                food);
+        copy.blockOverrides.putAll(this.blockOverrides);
+        copy.sprintRequested = this.sprintRequested;
+        copy.itemInputMultiplier = this.itemInputMultiplier;
+        copy.moveForward = this.moveForward;
+        copy.moveStrafing = this.moveStrafing;
+        copy.isJumping = this.isJumping;
+        copy.safeWalk = this.safeWalk;
+        if (this.preview != null) copy.preview = this.preview.copy();
+        return copy;
+    }
+
+    private static Input copyInput(Input input) {
+        Input copy = new Input();
+        copy.jumping = input.jumping;
+        copy.movementForward = input.movementForward;
+        copy.movementSideways = input.movementSideways;
+        copy.sneaking = input.sneaking;
+        return copy;
     }
 
     private static HungerManager createFoodStatsCopy(LocalClientPlayerEntity player) {
@@ -256,13 +353,12 @@ public class SimulatedPlayer {
         return foodStats;
     }
 
-    private static PlayerAbilities createCapabilitiesCopy(LocalClientPlayerEntity player) {
+    private static PlayerAbilities createCapabilitiesCopy(LocalClientPlayerEntity player, boolean keepFlight) {
         NbtCompound capabilitiesNBT = new NbtCompound();
         PlayerAbilities capabilities = new PlayerAbilities();
         player.abilities.writeNbt(capabilitiesNBT);
         capabilities.readNbt(capabilitiesNBT);
-        capabilities.flying = false;
-        capabilities.canFly = false;
+        if (!keepFlight) capabilities.flying = capabilities.canFly = false;
         return capabilities;
     }
 
@@ -283,10 +379,79 @@ public class SimulatedPlayer {
     }
 
     public void tick() {
-        if (this.onEntityUpdate() && !this.player.isRiding()) {
-            this.playerUpdate(false);
-            this.clientPlayerLivingUpdate();
-            this.playerUpdate(true);
+        if (this.preview != null) this.preview.updateSprint(this);
+        if (!this.onEntityUpdate() || this.preview == null && this.player.isRiding()) return;
+        if (this.preview != null) this.preview.tickEffects(this.worldObj.isClient);
+        this.playerUpdate(false);
+        this.clientPlayerLivingUpdate();
+        this.playerUpdate(true);
+    }
+
+    private static final class PreviewState {
+        private static final float SPRINT_MULTIPLIER = 1.3F;
+        final float speed;
+        final boolean dynamicSprint, blocked, sprintKey;
+        final Map<Integer, StatusEffectInstance> effects = new HashMap<>();
+        int sprintTicks;
+
+        PreviewState(
+                float speed,
+                boolean dynamicSprint,
+                boolean blocked,
+                boolean sprintKey,
+                int sprintTicks,
+                Collection<StatusEffectInstance> effects) {
+            this.speed = speed;
+            this.dynamicSprint = dynamicSprint;
+            this.blocked = blocked;
+            this.sprintKey = sprintKey;
+            this.sprintTicks = sprintTicks;
+            for (StatusEffectInstance effect : effects)
+                this.effects.put(effect.getId(), new StatusEffectInstance(effect));
+        }
+
+        PreviewState copy() {
+            return new PreviewState(
+                    this.speed,
+                    this.dynamicSprint,
+                    this.blocked,
+                    this.sprintKey,
+                    this.sprintTicks,
+                    this.effects.values());
+        }
+
+        float speedWhile(boolean sprinting) {
+            return this.dynamicSprint && sprinting ? this.speed * SPRINT_MULTIPLIER : this.speed;
+        }
+
+        void tickEffects(boolean clientWorld) {
+            if (!clientWorld) this.effects.values().removeIf(effect -> effect.getDuration() <= 1);
+            this.effects.replaceAll((id, effect) -> new StatusEffectInstance(
+                    id,
+                    Math.max(0, effect.getDuration() - 1),
+                    effect.getAmplifier(),
+                    effect.isAmbient(),
+                    effect.hasParticles()));
+        }
+
+        void updateSprint(SimulatedPlayer simulation) {
+            if (this.sprintTicks > 0 && --this.sprintTicks == 0) simulation.setSprinting(false);
+            boolean forward = simulation.movementInput.movementForward >= .8F;
+            // The fixed-speed preview uses default hunger. Walking predictions use the player's snapshot.
+            boolean canSprint =
+                    !this.dynamicSprint || simulation.foodStats.getFoodLevel() > 6 || simulation.capabilities.canFly;
+            if (!simulation.isSprinting
+                    && forward
+                    && canSprint
+                    && this.sprintKey
+                    && !simulation.isPotionActive(StatusEffect.BLINDNESS)) {
+                simulation.setSprinting(true);
+                this.sprintTicks = 600;
+            }
+            if (simulation.isSprinting && (!forward || !canSprint || simulation.isCollidedHorizontally)) {
+                simulation.setSprinting(false);
+                this.sprintTicks = 0;
+            }
         }
     }
 
@@ -299,6 +464,11 @@ public class SimulatedPlayer {
                 this.posX + this.width * 0.35, this.getEntityBoundingBox().minY + 0.5, this.posZ - this.width * 0.35);
         this.pushOutOfBlocks(
                 this.posX + this.width * 0.35, this.getEntityBoundingBox().minY + 0.5, this.posZ + this.width * 0.35);
+        if (this.preview != null) {
+            this.itemInputMultiplier = 1.0F;
+            this.livingEntityUpdate();
+            return;
+        }
         boolean useItemBlocksSprint =
                 ModuleManager.noSlow == null || !ModuleManager.noSlow.isEnabled() || NoSlow.slowed.getInput() == 80.0;
         boolean usingItem = NoSlow.isUsingItemForMovement(this.player);
@@ -386,6 +556,7 @@ public class SimulatedPlayer {
                 this.updateAITick();
             } else if (this.onGround && this.jumpTicks == 0) {
                 this.jump();
+                if (this.preview != null) this.jumpTicks = 10;
             }
         } else {
             this.jumpTicks = 0;
@@ -412,7 +583,7 @@ public class SimulatedPlayer {
         }
     }
 
-    private void setPosition(double x, double y, double z) {
+    public void setPosition(double x, double y, double z) {
         this.posX = x;
         this.posY = y;
         this.posZ = z;
@@ -671,6 +842,10 @@ public class SimulatedPlayer {
             if (flag) {
                 d3 = (Double) this.checkForCollision(this, velocityX, velocityZ).getLeft();
                 d5 = (Double) this.checkForCollision(this, velocityX, velocityZ).getRight();
+                if (this.preview != null) {
+                    velocityX = d3;
+                    velocityZ = d5;
+                }
             }
 
             List<Box> list1 = this.getCollidingBoundingBoxes(
@@ -1028,12 +1203,30 @@ public class SimulatedPlayer {
         return this.isSprinting;
     }
 
+    public float getMoveForward() {
+        return this.moveForward;
+    }
+
+    public float getMoveStrafing() {
+        return this.moveStrafing;
+    }
+
+    public boolean isFlying() {
+        return this.capabilities.flying;
+    }
+
     public boolean isPotionActive(StatusEffect potion) {
-        return this.player.getEffectInstance(potion) != null;
+        return this.getActivePotionEffect(potion) != null;
     }
 
     public StatusEffectInstance getActivePotionEffect(StatusEffect potion) {
-        return this.player.getEffectInstance(potion);
+        return this.preview == null ? this.player.getEffectInstance(potion) : this.preview.effects.get(potion.id);
+    }
+
+    public Collection<StatusEffectInstance> getActivePotionEffects() {
+        return this.preview == null
+                ? this.player.getStatusEffects()
+                : Collections.unmodifiableCollection(this.preview.effects.values());
     }
 
     public float getJumpUpwardsMotion() {
@@ -1055,7 +1248,9 @@ public class SimulatedPlayer {
     }
 
     public boolean isMovementBlocked() {
-        return this.player.getHealth() <= 0.0F || this.player.isSleeping();
+        return this.preview == null
+                ? this.player.getHealth() <= 0.0F || this.player.isSleeping()
+                : this.preview.blocked;
     }
 
     public boolean isInLava() {
@@ -1246,7 +1441,10 @@ public class SimulatedPlayer {
     }
 
     private float getAIMoveSpeed() {
-        return (float) this.getEntityAttribute(EntityAttributes.MOVEMENT_SPEED).get();
+        return this.preview != null
+                ? this.preview.speedWhile(this.isSprinting)
+                : (float)
+                        this.getEntityAttribute(EntityAttributes.MOVEMENT_SPEED).get();
     }
 
     private EntityAttributeInstance getEntityAttribute(EntityAttribute iAttribute) {

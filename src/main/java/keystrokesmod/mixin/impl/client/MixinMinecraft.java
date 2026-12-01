@@ -218,6 +218,18 @@ public class MixinMinecraft {
         ForgeEvents.MinecraftForge.EVENT_BUS.post(event);
     }
 
+    @Inject(
+            method = "tick",
+            at =
+                    @At(
+                            value = "FIELD",
+                            target = "Lnet/minecraft/client/Minecraft;screen:Lnet/minecraft/client/gui/screen/Screen;",
+                            opcode = org.objectweb.asm.Opcodes.GETFIELD,
+                            ordinal = 0))
+    private void feral$sampleGui(CallbackInfo ci) {
+        ForgeEvents.MinecraftForge.EVENT_BUS.post(new GuiUpdateEvent.Sample(((Minecraft) (Object) this).screen));
+    }
+
     @Redirect(
             method = "tick",
             at =

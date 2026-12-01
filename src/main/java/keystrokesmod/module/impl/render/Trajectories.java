@@ -11,9 +11,11 @@ import keystrokesmod.module.setting.impl.GroupSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.BlockUtils;
+import keystrokesmod.utility.OverlayEntityScans;
 import keystrokesmod.utility.ProjectileTrajectoryRenderer;
 import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
+import keystrokesmod.utility.WorldEntityScan.Kind;
 import net.minecraft.block.Block;
 import net.minecraft.block.LiquidBlock;
 import net.minecraft.block.material.Material;
@@ -140,7 +142,12 @@ public class Trajectories extends Module {
         }
     }
 
-    private void renderItemTrajectories(float partialTicks) {
+    public boolean showsThrownProjectiles() {
+        return this.fireballThrown.isToggled() || this.pearlThrown.isToggled() || this.arrowThrown.isToggled();
+    }
+
+    private void renderItemTrajectories(ForgeEvents.RenderWorldLastEvent event) {
+        float partialTicks = event.partialTicks;
         this.projectileRenderer.updateWorld();
         this.projectileRenderer.configureTarget(
                 this.target.getInput() == 0.0,
@@ -152,8 +159,8 @@ public class Trajectories extends Module {
             this.projectileRenderer.renderHeld(mc.player, partialTicks);
         }
 
-        if (this.fireballThrown.isToggled() || this.pearlThrown.isToggled() || this.arrowThrown.isToggled()) {
-            for (Entity entity : mc.world.entities) {
+        if (this.showsThrownProjectiles()) {
+            for (Entity entity : OverlayEntityScans.render(event, mc, Kind.THROWN_PROJECTILES)) {
                 if (entity instanceof FireballEntity && this.fireballThrown.isToggled()
                         || entity instanceof EnderPearlEntity && this.pearlThrown.isToggled()
                         || entity instanceof ArrowEntity && this.arrowThrown.isToggled()) {
@@ -516,7 +523,7 @@ public class Trajectories extends Module {
     @ForgeEvents.SubscribeEvent
     public void onRenderWorld(ForgeEvents.RenderWorldLastEvent e) {
         if (Utils.nullCheck() && mc.world != null) {
-            this.renderItemTrajectories(e.partialTicks);
+            this.renderItemTrajectories(e);
             PlayerEntity player = mc.player;
             float partialTicks = e.partialTicks;
             ItemStack heldStack = this.getHeldProjectile(player);

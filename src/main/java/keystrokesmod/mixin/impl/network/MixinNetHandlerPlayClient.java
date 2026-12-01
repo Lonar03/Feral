@@ -3,10 +3,16 @@ package keystrokesmod.mixin.impl.network;
 import keystrokesmod.event.PlayerTeleportEvent;
 import keystrokesmod.event.PreEntityVelocityEvent;
 import keystrokesmod.event.PreExplosionPacketEvent;
+import keystrokesmod.event.ReceivePacketEvent;
 import keystrokesmod.mixin.interfaces.IMixinExplosion;
 import keystrokesmod.module.ModuleManager;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.platform.ornithe.ForgeEvents.LivingEvent.LivingKnockbackEvent;
+import keystrokesmod.utility.SharedBlockHighlightCache;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.client.network.handler.ClientPlayNetworkHandler;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.BlocksUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.BlocksUpdateS2CPacket.BlockUpdate;
@@ -16,8 +22,12 @@ import net.minecraft.network.packet.s2c.play.InventoryMenuConfirmS2CPacket;
 import net.minecraft.network.packet.s2c.play.InventoryMenuContentS2CPacket;
 import net.minecraft.network.packet.s2c.play.InventoryMenuSlotContentS2CPacket;
 import net.minecraft.network.packet.s2c.play.PlayerMoveS2CPacket;
+import net.minecraft.network.packet.s2c.play.WorldChunkS2CPacket;
+import net.minecraft.network.packet.s2c.play.WorldChunksS2CPacket;
 import net.minecraft.world.explosion.Explosion;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.At.Shift;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -26,6 +36,33 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ClientPlayNetworkHandler.class)
 public class MixinNetHandlerPlayClient {
+    @Shadow
+    private boolean started;
+
+    @Shadow
+    private ClientWorld world;
+
+    @Inject(method = "handleWorldChunk", at = @At("RETURN"))
+    private void feral$worldChunkApplied(WorldChunkS2CPacket packet, CallbackInfo ci) {
+        SharedBlockHighlightCache cache = SharedBlockHighlightCache.get();
+        boolean full = packet.isFull();
+        int sections = packet.getSections();
+        if (full && sections == 0) {
+            cache.onChunkUnloaded(this.world, packet.getChunkX(), packet.getChunkZ());
+        } else {
+            cache.onChunkUpdated(this.world, packet.getChunkX(), packet.getChunkZ(), full ? 0xffff : sections, full);
+        }
+    }
+
+    @Inject(method = "handleWorldChunks", at = @At("RETURN"))
+    private void feral$worldChunksApplied(WorldChunksS2CPacket packet, CallbackInfo ci) {
+        SharedBlockHighlightCache cache = SharedBlockHighlightCache.get();
+        for (int i = 0; i < packet.getChunkCount(); i++) {
+            // Bulk entries are full replacements even when their section mask is empty.
+            cache.onChunkUpdated(this.world, packet.getChunkX(i), packet.getChunkZ(i), 0xffff, true);
+        }
+    }
+
     @Inject(
             method = "handleInventoryMenuSlotContent",
             at =
@@ -60,6 +97,11 @@ public class MixinNetHandlerPlayClient {
         if (ModuleManager.inventory != null) {
             ModuleManager.inventory.onMenuContents(packet.getMenuId(), packet.getItems());
         }
+    }
+
+    @Inject(method = "handleInventoryMenuContent", at = @At("RETURN"))
+    private void feral$inventoryContentsApplied(InventoryMenuContentS2CPacket packet, CallbackInfo ci) {
+        ForgeEvents.MinecraftForge.EVENT_BUS.post(new ReceivePacketEvent.InventoryApplied(packet));
     }
 
     @Inject(method = "handleInventoryMenuConfirm", at = @At("RETURN"))
@@ -108,6 +150,18 @@ public class MixinNetHandlerPlayClient {
         }
     }
 
+    @Inject(
+            method = "handlePlayerMove",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/network/PacketUtils;ensureOnSameThread(Lnet/minecraft/network/packet/Packet;Lnet/minecraft/network/handler/PacketHandler;Lnet/minecraft/util/BlockableEventLoop;)V",
+                            shift = Shift.AFTER))
+    private void feral$onApplyingCorrection(PlayerMoveS2CPacket packet, CallbackInfo ci) {
+        ForgeEvents.MinecraftForge.EVENT_BUS.post(new PlayerTeleportEvent.Applying(packet, this.started));
+    }
+
     @Inject(method = "handlePlayerMove", at = @At("RETURN"))
     public void handlePlayerPosLook(PlayerMoveS2CPacket packetIn, CallbackInfo ci) {
         ModuleManager.noRotate.handlePlayerPosLook(packetIn);
@@ -126,8 +180,30 @@ public class MixinNetHandlerPlayClient {
             method = "handleEntityVelocity",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/entity/Entity;lerpVelocity(DDD)V", shift = Shift.AFTER))
     private void onEntityVelocityApplied(EntityVelocityS2CPacket packet, CallbackInfo ci) {
+        LocalClientPlayerEntity player = Minecraft.getInstance().player;
+        if (player != null && packet.getId() == player.getNetworkId()) {
+            feral$notifyKnockback(
+                    player,
+                    packet.getVelocityX() / 8000.0,
+                    packet.getVelocityY() / 8000.0,
+                    packet.getVelocityZ() / 8000.0);
+        }
         if (ModuleManager.velocity != null) {
             ModuleManager.velocity.onEntityVelocityApplied(packet);
+        }
+    }
+
+    @Inject(method = "handleExplosion", at = @At("RETURN"))
+    private void feral$onExplosionVelocity(ExplosionS2CPacket packet, CallbackInfo ci) {
+        LocalClientPlayerEntity player = Minecraft.getInstance().player;
+        feral$notifyKnockback(
+                player, packet.getPlayerVelocityX(), packet.getPlayerVelocityY(), packet.getPlayerVelocityZ());
+    }
+
+    @Unique
+    private static void feral$notifyKnockback(LocalClientPlayerEntity player, double x, double y, double z) {
+        if (player != null && x * x + y * y + z * z >= .005 * .005) {
+            ForgeEvents.MinecraftForge.EVENT_BUS.post(new LivingKnockbackEvent(player));
         }
     }
 

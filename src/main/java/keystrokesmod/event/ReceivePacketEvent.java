@@ -2,6 +2,7 @@ package keystrokesmod.event;
 
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import net.minecraft.network.packet.Packet;
+import net.minecraft.network.packet.s2c.play.InventoryMenuContentS2CPacket;
 
 @ForgeEvents.Cancelable
 public class ReceivePacketEvent extends ForgeEvents.Event {
@@ -13,5 +14,14 @@ public class ReceivePacketEvent extends ForgeEvents.Event {
 
     public Packet<?> getPacket() {
         return this.packet;
+    }
+
+    /** The local inventory is now updated with the accepted window contents. */
+    public static final class InventoryApplied extends ForgeEvents.Event {
+        public final InventoryMenuContentS2CPacket packet;
+
+        public InventoryApplied(InventoryMenuContentS2CPacket packet) {
+            this.packet = packet;
+        }
     }
 }

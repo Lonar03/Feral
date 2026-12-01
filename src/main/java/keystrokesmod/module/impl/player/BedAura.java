@@ -33,6 +33,7 @@ import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.BlockUtils;
 import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.RotationUtils;
+import keystrokesmod.utility.SharedBlockHighlightCache;
 import keystrokesmod.utility.Utils;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.BedBlock.Part;
@@ -95,6 +96,7 @@ public class BedAura extends Module {
     private static final double MOVING_DIAGONAL_PENALTY_TICKS = 2.0;
     private final List<BlockPos> committedRoute = new ArrayList<>();
     private final List<BlockPos[]> bedPairsCache = new ArrayList<>();
+    private final List<BlockPos> bedBlockCandidates = new ArrayList<>();
     private final Set<BlockPos> seenBedFeet = new HashSet<>();
     private final Set<BlockPos> routeDefenseBlocks = new HashSet<>();
     private final List<RouteStep> routeObstructions = new ArrayList<>();
@@ -166,6 +168,7 @@ public class BedAura extends Module {
         this.resetMining();
         this.miningPacketRotations = null;
         this.bedPairsCache.clear();
+        this.bedBlockCandidates.clear();
         this.seenBedFeet.clear();
         this.routeObstructions.clear();
         this.committedRoute.clear();
@@ -746,24 +749,22 @@ public class BedAura extends Module {
 
     private void rebuildBedPairsCache(double searchRange) {
         this.bedPairsCache.clear();
+        this.bedBlockCandidates.clear();
         this.seenBedFeet.clear();
         int ri = (int) Math.ceil(searchRange);
         BlockPos origin = new BlockPos(mc.player);
         float fovDeg = (float) this.fov.getInput();
-        for (int dx = -ri; dx <= ri; ++dx) {
-            for (int dy = -ri; dy <= ri; ++dy) {
-                for (int dz = -ri; dz <= ri; ++dz) {
-                    BlockPos[] pair = this.footHeadPair(origin.add(dx, dy, dz));
-                    if (pair == null
-                            || this.seenBedFeet.contains(pair[0])
-                            || !this.bedInSearchRange(pair, searchRange)
-                            || !this.inFov(this.bedCenter(pair), fovDeg)) {
-                        continue;
-                    }
-                    this.seenBedFeet.add(pair[0]);
-                    this.bedPairsCache.add(pair);
-                }
+        SharedBlockHighlightCache.get().collectBedBlocks(mc.world, origin, ri, this.bedBlockCandidates);
+        for (BlockPos candidate : this.bedBlockCandidates) {
+            BlockPos[] pair = this.footHeadPair(candidate);
+            if (pair == null
+                    || this.seenBedFeet.contains(pair[0])
+                    || !this.bedInSearchRange(pair, searchRange)
+                    || !this.inFov(this.bedCenter(pair), fovDeg)) {
+                continue;
             }
+            this.seenBedFeet.add(pair[0]);
+            this.bedPairsCache.add(pair);
         }
         if (ModuleManager.bedwars != null) {
             ModuleManager.bedwars.removeOwnBedPair(this.bedPairsCache);

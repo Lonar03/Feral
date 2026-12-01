@@ -10,4 +10,15 @@ public class PlayerTeleportEvent extends ForgeEvents.Event {
     public PlayerTeleportEvent(PlayerMoveS2CPacket packetIn) {
         this.packet = packetIn;
     }
+
+    /** The accepted correction on the client thread, before it moves the player. */
+    public static final class Applying extends ForgeEvents.Event {
+        public final PlayerMoveS2CPacket packet;
+        public final boolean terrainReady;
+
+        public Applying(PlayerMoveS2CPacket packet, boolean terrainReady) {
+            this.packet = packet;
+            this.terrainReady = terrainReady;
+        }
+    }
 }

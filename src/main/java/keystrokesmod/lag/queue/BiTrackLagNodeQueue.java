@@ -1,7 +1,12 @@
 package keystrokesmod.lag.queue;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import keystrokesmod.lag.api.EnumLagDirection;
 import keystrokesmod.lag.api.LagRequest;
 import keystrokesmod.lag.handler.AbstractFastTrackProvider;
@@ -70,6 +75,64 @@ public final class BiTrackLagNodeQueue {
         }
     }
 
+    /** Recovery owns the outbound backlog starting at the oldest active request. */
+    public void beginRecovery(LagRequest request) {
+        synchronized (this.outgoingState) {
+            TrackState state = this.outgoingState;
+            state.recovery = request;
+            state.recoveryPackets = Collections.newSetFromMap(new IdentityHashMap<>());
+            boolean eligible = state.currentlyAwaiting != null
+                    && !state.currentlyAwaiting.getTimeout().isTimedOut();
+            for (AbstractLagNode node : state.track) {
+                if (!eligible
+                        && node instanceof AddRequestLagNode
+                        && !((AddRequestLagNode) node).getRequest().getTimeout().isTimedOut()) {
+                    eligible = true;
+                } else if (eligible && node instanceof PacketLagNode) {
+                    state.recoveryPackets.add((PacketLagNode) node);
+                }
+            }
+            state.addRequest(request);
+        }
+    }
+
+    public void finishRecovery(LagRequest request, @Nullable UnaryOperator<Packet<?>> transform) {
+        synchronized (this.outgoingState) {
+            TrackState state = this.outgoingState;
+            if (state.recovery != request) return;
+            if (transform != null) {
+                for (AbstractLagNode node : state.track) {
+                    if (node instanceof PacketLagNode && state.recoveryPackets.contains(node)) {
+                        ((PacketLagNode) node).transformOnRelease(transform);
+                    }
+                }
+            }
+            request.getTimeout().forceTimeOut();
+            state.recovery = null;
+            state.recoveryPackets = null;
+            state.tick(null, null, false);
+        }
+    }
+
+    public boolean holdRecoveryPacket(Packet<?> packet) {
+        synchronized (this.outgoingState) {
+            return this.outgoingState.recovery != null
+                    && this.outgoingState.tick(packet, EnumLagDirection.OUTBOUND, true);
+        }
+    }
+
+    public boolean holdRecoveryDispatch(Packet<?> packet, Consumer<Packet<?>> dispatch) {
+        synchronized (this.outgoingState) {
+            TrackState state = this.outgoingState;
+            if (state.recovery == null) return false;
+            PacketLagNode node = new PacketLagNode(packet, EnumLagDirection.OUTBOUND, true);
+            node.dispatchWith(dispatch);
+            state.recoveryPackets.add(node);
+            state.track.add(node);
+            return true;
+        }
+    }
+
     public void releaseExpiredPackets(@NotNull EnumLagDirection direction, long maxAgeMs) {
         switch (direction) {
             case INBOUND:
@@ -100,6 +163,9 @@ public final class BiTrackLagNodeQueue {
         @Nullable
         private LagRequest currentlyAwaiting = null;
 
+        private LagRequest recovery;
+        private Set<PacketLagNode> recoveryPackets;
+
         private TrackState(@NotNull List<AbstractLagNode> track, @NotNull AbstractFastTrackProvider fastTrackProvider) {
             this.track = track;
             this.fastTrackProvider = fastTrackProvider;
@@ -121,13 +187,22 @@ public final class BiTrackLagNodeQueue {
                     || this.currentlyAwaiting != null
                             && !this.currentlyAwaiting.getTimeout().isTimedOut()) {
                 if (packet != null) {
-                    this.track.add(new PacketLagNode(packet, direction, sendWithoutEvent));
+                    PacketLagNode node = new PacketLagNode(packet, direction, sendWithoutEvent);
+                    if (this.recoveryPackets != null) this.recoveryPackets.add(node);
+                    this.track.add(node);
                 }
 
                 LagRequest awaiting = this.currentlyAwaiting;
 
                 try {
                     while (awaiting == null || awaiting.getTimeout().isTimedOut()) {
+                        if (!this.track.isEmpty()
+                                && this.track.get(0) instanceof PacketLagNode
+                                && ((PacketLagNode) this.track.get(0)).needsClientThread()
+                                && !this.fastTrackProvider.canTransformNow()) {
+                            this.fastTrackProvider.scheduleDrain();
+                            break;
+                        }
                         AbstractLagNode popped = this.pop();
                         if (popped == null) {
                             awaiting = null;
@@ -135,6 +210,7 @@ public final class BiTrackLagNodeQueue {
                         }
 
                         if (popped instanceof PacketLagNode) {
+                            if (this.recoveryPackets != null) this.recoveryPackets.remove(popped);
                             ((PacketLagNode) popped).goThrough(this.fastTrackProvider);
                         } else if (popped instanceof AddRequestLagNode) {
                             awaiting = ((AddRequestLagNode) popped).getRequest();
@@ -153,13 +229,20 @@ public final class BiTrackLagNodeQueue {
         }
 
         private synchronized void releaseExpiredPackets(long maxAgeMs) {
+            if (!this.fastTrackProvider.canTransformNow()
+                    && this.track.stream()
+                            .anyMatch(n -> n instanceof PacketLagNode && ((PacketLagNode) n).needsClientThread())) {
+                this.fastTrackProvider.scheduleRelease(() -> this.releaseExpiredPackets(maxAgeMs));
+                return;
+            }
             long cutoff = System.currentTimeMillis() - maxAgeMs;
             List<PacketLagNode> toRelease = new ArrayList<>();
 
-            for (AbstractLagNode node : new ArrayList<>(this.track)) {
+            for (AbstractLagNode node : this.track) {
                 if (node instanceof PacketLagNode) {
                     PacketLagNode pkt = (PacketLagNode) node;
-                    if (pkt.getQueuedAtMs() <= cutoff) {
+                    if (pkt.getQueuedAtMs() <= cutoff
+                            && (this.recoveryPackets == null || !this.recoveryPackets.contains(node))) {
                         toRelease.add(pkt);
                     }
                 }
@@ -178,7 +261,12 @@ public final class BiTrackLagNodeQueue {
             for (int i = 0; i < this.track.size(); i++) {
                 AbstractLagNode node = this.track.get(i);
                 if (node instanceof PacketLagNode) {
+                    if (this.recoveryPackets != null && this.recoveryPackets.contains(node)) return;
                     PacketLagNode packetLagNode = (PacketLagNode) node;
+                    if (packetLagNode.needsClientThread() && !this.fastTrackProvider.canTransformNow()) {
+                        this.fastTrackProvider.scheduleRelease(this::releaseNextPacket);
+                        return;
+                    }
                     this.track.remove(i);
                     packetLagNode.goThrough(this.fastTrackProvider);
                     return;
@@ -187,6 +275,9 @@ public final class BiTrackLagNodeQueue {
         }
 
         private synchronized void clear() {
+            if (this.recovery != null) this.recovery.getTimeout().forceTimeOut();
+            this.recovery = null;
+            this.recoveryPackets = null;
             this.track.clear();
             this.currentlyAwaiting = null;
         }

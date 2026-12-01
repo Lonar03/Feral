@@ -45,6 +45,7 @@ public class InvMove extends Module {
     private ButtonSetting allowMidair;
     private ButtonSetting allowSprinting;
     private ButtonSetting allowRotating;
+    private final ButtonSetting allowInteractions = new ButtonSetting("Allow interactions", false);
     public int ticks;
     public boolean setMotion;
     private int movementReleaseTicks;
@@ -109,12 +110,21 @@ public class InvMove extends Module {
         this.registerSetting(this.allowMidair = new ButtonSetting("Allow midair", true));
         this.registerSetting(this.allowRotating = new ButtonSetting("Allow rotating", true));
         this.registerSetting(this.allowSprinting = new ButtonSetting("Allow sprinting", true));
+        this.registerSetting(this.allowInteractions);
     }
 
     @Override
     public void guiUpdate() {
         this.interactDelay.setVisible(this.inventory.getInput() == 1.0, this);
         this.delayOpenPacket.setVisible(this.inventory.getInput() == 1.0, this);
+        this.allowInteractions.setVisible(this.inventory.getInput() == 0 && this.chestAndOthers.getInput() == 0, this);
+    }
+
+    public boolean canInteractInServerGui() {
+        return this.isEnabled()
+                && this.allowInteractions.isToggled()
+                && this.inventory.getInput() == 0
+                && this.chestAndOthers.getInput() == 0;
     }
 
     @Override
