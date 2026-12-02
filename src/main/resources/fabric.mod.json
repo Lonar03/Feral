@@ -26,7 +26,7 @@
   "environment": "client",
   "entrypoints": {
     "client": [
-      "keystrokesmod.platform.ornithe.OrnitheEntrypoint"
+      "pool.party.feral.platform.ornithe.OrnitheEntrypoint"
     ]
   },
   "mixins": [

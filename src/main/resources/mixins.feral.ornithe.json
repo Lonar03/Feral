@@ -1,6 +1,6 @@
 {
   "required": true,
-  "package": "keystrokesmod.mixin.impl",
+  "package": "pool.party.feral.mixin.impl",
   "compatibilityLevel": "JAVA_8",
   "mixins": [
     "ornithe.OrnitheClientHooks$Client",
