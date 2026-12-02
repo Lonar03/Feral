@@ -312,6 +312,11 @@ public class SliderSetting extends Setting {
         return this;
     }
 
+    /** For a mode slider: true when option {@code option} (its index in the options) is selected. */
+    public boolean is(int option) {
+        return (int) this.getInput() == option;
+    }
+
     public double getInput() {
         return roundToInterval(this.defaultValue, 4);
     }

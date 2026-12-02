@@ -10,7 +10,6 @@ import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.Utils;
 import net.minecraft.client.Minecraft;
-import net.minecraft.entity.Entity;
 import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.Display;
 
@@ -94,13 +93,13 @@ public class Freelook extends Module {
     private void enterPerspective() {
         perspectiveToggled = true;
         this.previousPerspective = mc.options.perspective;
-        this.applyThirdPersonView(1);
+        Utils.setPerspective(1);
         this.lastFov = mc.options.fov;
     }
 
     public void resetPerspective() {
         perspectiveToggled = false;
-        this.applyThirdPersonView(this.previousPerspective);
+        Utils.setPerspective(this.previousPerspective);
         if (mc.screen == null && mc.focused && !Mouse.isGrabbed()) {
             mc.mouse.lock();
         }
@@ -160,33 +159,12 @@ public class Freelook extends Module {
     public void onDisable() {
         if (perspectiveToggled) {
             perspectiveToggled = false;
-            this.applyThirdPersonView(0);
+            Utils.setPerspective(0);
             if (mc.screen == null && mc.focused && !Mouse.isGrabbed()) {
                 mc.mouse.lock();
             }
 
             mc.options.fov = this.lastFov;
-        }
-    }
-
-    private void applyThirdPersonView(int view) {
-        if (view < 0) {
-            view = 0;
-        } else if (view > 2) {
-            view = 2;
-        }
-
-        mc.options.perspective = view;
-        if (mc.gameRenderer != null) {
-            if (view == 0) {
-                mc.gameRenderer.updateShader(mc.getCamera());
-            } else if (view == 1) {
-                mc.gameRenderer.updateShader((Entity) null);
-            }
-        }
-
-        if (mc.worldRenderer != null) {
-            mc.worldRenderer.onViewChanged();
         }
     }
 }

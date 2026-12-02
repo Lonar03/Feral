@@ -217,9 +217,9 @@ public class PlayerESP extends Module {
             EntityRenderDispatcher renderManager = mc.getEntityRenderDispatcher();
             boolean shadows = renderManager.shouldRenderShadow();
             int matrixMode = GL11.glGetInteger(2976);
-            GL11.glMatrixMode(5889);
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
             GL11.glPushMatrix();
-            GL11.glMatrixMode(5888);
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
             GL11.glPushMatrix();
 
             try {
@@ -275,9 +275,9 @@ public class PlayerESP extends Module {
                 renderingOutlinePass = false;
                 renderManager.setRenderShadow(shadows);
                 mc.getRenderTarget().bindWrite(true);
-                GL11.glMatrixMode(5888);
+                GL11.glMatrixMode(GL11.GL_MODELVIEW);
                 GL11.glPopMatrix();
-                GL11.glMatrixMode(5889);
+                GL11.glMatrixMode(GL11.GL_PROJECTION);
                 GL11.glPopMatrix();
                 GL11.glMatrixMode(matrixMode);
                 GlStateManager.activeTexture(GLX.GL_TEXTURE0);
@@ -435,9 +435,9 @@ public class PlayerESP extends Module {
             int screenHeight,
             float partialTicks) {
         LivingEntity en = renderState.entity;
-        double playerX = en.prevX + (en.x - en.prevX) * partialTicks - renderManager.cameraX;
-        double playerY = en.prevY + (en.y - en.prevY) * partialTicks - renderManager.cameraY;
-        double playerZ = en.prevZ + (en.z - en.prevZ) * partialTicks - renderManager.cameraZ;
+        double playerX = RenderUtils.lerpX(en, partialTicks) - renderManager.cameraX;
+        double playerY = RenderUtils.lerpY(en, partialTicks) - renderManager.cameraY;
+        double playerZ = RenderUtils.lerpZ(en, partialTicks) - renderManager.cameraZ;
         Box bbox = en.getShape().grown(0.1, 0.1, 0.1);
         double minRelX = bbox.minX - en.x + playerX;
         double minRelY = bbox.minY - en.y + playerY;
@@ -486,66 +486,32 @@ public class PlayerESP extends Module {
             maxX = Math.min(screenWidth, maxX);
             maxY = Math.min(screenHeight, maxY);
             if (!(maxX <= minX) && !(maxY <= minY)) {
-                int rgb = renderState.renderColor;
-                float red = (rgb >> 16 & 0xFF) / 255.0F;
-                float green = (rgb >> 8 & 0xFF) / 255.0F;
-                float blue = (rgb & 0xFF) / 255.0F;
-                GL11.glPushMatrix();
-                GL11.glDisable(3553);
-                GL11.glDisable(2929);
-                GL11.glEnable(2848);
-                GL11.glLineWidth(1.0F);
-                GL11.glColor4f(0.0F, 0.0F, 0.0F, 0.4F);
-                GL11.glBegin(2);
-                GL11.glVertex2d(minX, minY);
-                GL11.glVertex2d(maxX, minY);
-                GL11.glVertex2d(maxX, maxY);
-                GL11.glVertex2d(minX, maxY);
-                GL11.glEnd();
-                GL11.glColor4f(0.0F, 0.0F, 0.0F, 0.4F);
-                GL11.glBegin(2);
-                GL11.glVertex2d(minX + 1.0, minY + 1.0);
-                GL11.glVertex2d(maxX - 1.0, minY + 1.0);
-                GL11.glVertex2d(maxX - 1.0, maxY - 1.0);
-                GL11.glVertex2d(minX + 1.0, maxY - 1.0);
-                GL11.glEnd();
-                GL11.glColor4f(red, green, blue, 1.0F);
-                GL11.glBegin(2);
-                GL11.glVertex2d(minX + 0.5, minY + 0.5);
-                GL11.glVertex2d(maxX - 0.5, minY + 0.5);
-                GL11.glVertex2d(maxX - 0.5, maxY - 0.5);
-                GL11.glVertex2d(minX + 0.5, maxY - 0.5);
-                GL11.glEnd();
-                GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-                GL11.glEnable(3553);
-                GL11.glEnable(2929);
-                GL11.glDisable(2848);
-                GL11.glPopMatrix();
+                RenderUtils.draw2DEspBox(minX, minY, maxX, maxY, renderState.renderColor);
             }
         }
     }
 
     public void renderSkeleton(PlayerEntity player, HumanoidModel modelBiped, int color, float partialTicks) {
         GL11.glPushMatrix();
-        GL11.glDisable(2929);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
         double viewerPosX = mc.getEntityRenderDispatcher().cameraX;
         double viewerPosY = mc.getEntityRenderDispatcher().cameraY;
         double viewerPosZ = mc.getEntityRenderDispatcher().cameraZ;
-        double posX = player.prevX + (player.x - player.prevX) * partialTicks - viewerPosX;
-        double posY = player.prevY + (player.y - player.prevY) * partialTicks - viewerPosY;
-        double posZ = player.prevZ + (player.z - player.prevZ) * partialTicks - viewerPosZ;
-        boolean wasBlendEnabled = GL11.glIsEnabled(3042);
+        double posX = RenderUtils.lerpX(player, partialTicks) - viewerPosX;
+        double posY = RenderUtils.lerpY(player, partialTicks) - viewerPosY;
+        double posZ = RenderUtils.lerpZ(player, partialTicks) - viewerPosZ;
+        boolean wasBlendEnabled = GL11.glIsEnabled(GL11.GL_BLEND);
         GL11.glPushMatrix();
-        GL11.glBlendFunc(770, 771);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         if (!wasBlendEnabled) {
-            GL11.glEnable(3042);
+            GL11.glEnable(GL11.GL_BLEND);
         }
 
-        GL11.glBlendFunc(770, 771);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glColor4f((color >> 16 & 0xFF) / 255.0F, (color >> 8 & 0xFF) / 255.0F, (color & 0xFF) / 255.0F, 1.0F);
-        GL11.glDisable(2896);
-        GL11.glEnable(2848);
-        GL11.glDisable(3553);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
         GL11.glTranslated(posX, posY, posZ);
         float distance = mc.player.distanceTo(player);
         float computedLineWidth = 4.0F * ((100.0F - Math.min(distance, 100.0F)) / 100.0F);
@@ -618,20 +584,20 @@ public class PlayerESP extends Module {
         GL11.glRotated(player.pitch, 999.0, 0.0, 0.0);
         GL11.glRotated(-player.yaw, 0.0, 999.0, 0.0);
         if (!wasBlendEnabled) {
-            GL11.glDisable(3042);
+            GL11.glDisable(GL11.GL_BLEND);
         }
 
-        GL11.glEnable(3553);
-        GL11.glDisable(2848);
-        GL11.glEnable(2896);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
+        GL11.glEnable(GL11.GL_LIGHTING);
         GL11.glPopMatrix();
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-        GL11.glEnable(2929);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glPopMatrix();
     }
 
     private void drawLine(double x1, double y1, double z1, double x2, double y2, double z2) {
-        GL11.glBegin(1);
+        GL11.glBegin(GL11.GL_LINES);
         GL11.glVertex3d(x1, y1, z1);
         GL11.glVertex3d(x2, y2, z2);
         GL11.glEnd();

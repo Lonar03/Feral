@@ -14,6 +14,10 @@ import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
 import net.minecraft.util.math.BlockPos;
 
 public class NoFall extends Module {
+    private static final int MODE_SPOOF = 0;
+    private static final int MODE_NOGROUND = 1;
+    private static final int MODE_PACKET_A = 2;
+    private static final int MODE_PACKET_B = 3;
     public SliderSetting mode;
     private SliderSetting minFallDistance;
     private ButtonSetting disableAdventure;
@@ -61,14 +65,14 @@ public class NoFall extends Module {
                 this.dynamic = 5.0;
             }
 
-            if (this.isFalling && this.mode.getInput() == 2.0 && distanceFallen >= this.dynamic) {
+            if (this.isFalling && this.mode.is(MODE_PACKET_A) && distanceFallen >= this.dynamic) {
                 ((IAccessorMinecraft) mc).getTimer().tpsScale =
                         0.7399789F + (float) Utils.randomizeDouble(-0.012, 0.012);
                 mc.getNetworkHandler().sendPacket(new PlayerMoveC2SPacket(true));
                 this.initialY = mc.player.y;
             }
 
-            if (this.isFalling && this.mode.getInput() == 3.0) {
+            if (this.isFalling && this.mode.is(MODE_PACKET_B)) {
                 if (mc.player.ticks % 2 == 0) {
                     ((IAccessorMinecraft) mc).getTimer().tpsScale = (float) Utils.randomizeDouble(0.5, 0.50201);
                 } else {
@@ -86,10 +90,10 @@ public class NoFall extends Module {
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onPreMotion(PreMotionEvent e) {
         switch ((int) this.mode.getInput()) {
-            case 0:
+            case MODE_SPOOF:
                 e.setOnGround(true);
                 break;
-            case 1:
+            case MODE_NOGROUND:
                 e.setOnGround(false);
         }
     }

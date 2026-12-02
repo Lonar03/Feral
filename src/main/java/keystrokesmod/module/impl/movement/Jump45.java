@@ -11,6 +11,7 @@ import keystrokesmod.module.impl.combat.KillAura;
 import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.DescriptionSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.BlockUtils;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.item.BlockItem;
@@ -119,19 +120,7 @@ public class Jump45 extends Module {
         }
 
         Block block = ((BlockItem) stack.getItem()).getBlock();
-        return (block == Blocks.GLASS
-                        || block.isOpaque()
-                                && block != Blocks.GRAVEL
-                                && block != Blocks.SAND
-                                && block != Blocks.SOUL_SAND
-                                && block != Blocks.TNT
-                                && block != Blocks.CRAFTING_TABLE
-                                && block != Blocks.FURNACE
-                                && block != Blocks.DISPENSER
-                                && block != Blocks.DROPPER
-                                && block != Blocks.NOTEBLOCK
-                                && block != Blocks.COMMAND_BLOCK)
-                && block != Blocks.PUMPKIN;
+        return BlockUtils.isNormalBlock(block) && block != Blocks.PUMPKIN;
     }
 
     private boolean isThrowable(ItemStack stack) {

@@ -9,6 +9,7 @@ import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ClientPlatform;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
 import net.minecraft.client.render.world.WorldRenderer;
 import net.minecraft.entity.Entity;
@@ -160,9 +161,9 @@ public class HitBox extends Module {
     private void rh(Entity e, Color c) {
         if (e instanceof LivingEntity) {
             float partialTicks = ((IAccessorMinecraft) mc).getTimer().partialTick;
-            double x = e.prevX + (e.x - e.prevX) * partialTicks - mc.getEntityRenderDispatcher().cameraX;
-            double y = e.prevY + (e.y - e.prevY) * partialTicks - mc.getEntityRenderDispatcher().cameraY;
-            double z = e.prevZ + (e.z - e.prevZ) * partialTicks - mc.getEntityRenderDispatcher().cameraZ;
+            double x = RenderUtils.lerpX(e, partialTicks) - mc.getEntityRenderDispatcher().cameraX;
+            double y = RenderUtils.lerpY(e, partialTicks) - mc.getEntityRenderDispatcher().cameraY;
+            double z = RenderUtils.lerpZ(e, partialTicks) - mc.getEntityRenderDispatcher().cameraZ;
             float ex = (float) (e.getPickRadius() * multiplier.getInput());
             Box bbox = e.getShape().grown(ex, ex, ex);
             Box axis = new Box(
@@ -172,18 +173,18 @@ public class HitBox extends Module {
                     bbox.maxX - e.x + x,
                     bbox.maxY - e.y + y,
                     bbox.maxZ - e.z + z);
-            GL11.glBlendFunc(770, 771);
-            GL11.glEnable(3042);
-            GL11.glDisable(3553);
-            GL11.glDisable(2929);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
             GL11.glLineWidth(2.0F);
             GL11.glColor3d(c.getRed(), c.getGreen(), c.getBlue());
             WorldRenderer.renderOutlineShape(axis);
-            GL11.glEnable(3553);
-            GL11.glEnable(2929);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(true);
-            GL11.glDisable(3042);
+            GL11.glDisable(GL11.GL_BLEND);
         }
     }
 }

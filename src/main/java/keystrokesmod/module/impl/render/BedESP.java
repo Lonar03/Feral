@@ -17,6 +17,7 @@ import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.ColorSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.BlockUtils;
 import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.SharedBlockHighlightCache;
 import keystrokesmod.utility.Theme;
@@ -570,7 +571,7 @@ public class BedESP extends Module {
         this.renderBedBeam(blocks, animatedAlpha);
         if (RenderUtils.isInViewFrustum(bedWorldBounds(blocks[0], blocks[1], height))) {
             List<BlockPos> exposedBlocks = this.getExposedBlocks(blocks);
-            List<Box> mergedExposedBounds = this.mergeExposedBounds(exposedBlocks);
+            List<Box> mergedExposedBounds = BlockUtils.mergeBlockBounds(exposedBlocks);
             int exposedCount = exposedBlocks.size();
             int exposedLimit = (int) this.renderExposedBlocks.getInput();
             boolean exposedRenderingEnabled = exposedLimit != -1;
@@ -583,11 +584,11 @@ public class BedESP extends Module {
             double x = blocks[0].getX() - mc.getEntityRenderDispatcher().cameraX;
             double y = blocks[0].getY() - mc.getEntityRenderDispatcher().cameraY;
             double z = blocks[0].getZ() - mc.getEntityRenderDispatcher().cameraZ;
-            GL11.glBlendFunc(770, 771);
-            GL11.glEnable(3042);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_BLEND);
             GL11.glLineWidth(2.0F);
-            GL11.glDisable(3553);
-            GL11.glDisable(2929);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
             int col = this.getCurrentColor();
             float drawA = animatedAlpha == null ? (col >> 24 & 0xFF) / 255.0F : animatedAlpha;
@@ -615,85 +616,17 @@ public class BedESP extends Module {
 
             if (renderExposedOutline) {
                 int outlineColor = this.exposedOutlineColor.getColor();
-                float outlineA = (outlineColor >> 24 & 0xFF) / 255.0F;
-                float outlineR = (outlineColor >> 16 & 0xFF) / 255.0F;
-                float outlineG = (outlineColor >> 8 & 0xFF) / 255.0F;
-                float outlineB = (outlineColor & 0xFF) / 255.0F;
                 GL11.glLineWidth(3.0F);
-                GL11.glColor4f(outlineR, outlineG, outlineB, outlineA);
+                RenderUtils.glColor(outlineColor, (outlineColor >> 24 & 0xFF) / 255.0F);
                 WorldRenderer.renderOutlineShape(axisAlignedBB);
                 GL11.glLineWidth(2.0F);
             }
 
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GL11.glEnable(3553);
-            GL11.glEnable(2929);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(true);
-            GL11.glDisable(3042);
-        }
-    }
-
-    private List<Box> mergeExposedBounds(List<BlockPos> exposedBlocks) {
-        List<Box> bounds = new ArrayList<>();
-
-        for (BlockPos pos : exposedBlocks) {
-            bounds.add(
-                    new Box(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1.0, pos.getY() + 1.0, pos.getZ() + 1.0));
-        }
-
-        boolean merged;
-        label32:
-        do {
-            merged = false;
-
-            for (int i = 0; i < bounds.size(); i++) {
-                for (int j = i + 1; j < bounds.size(); j++) {
-                    Box combined = this.mergeAdjacentBounds(bounds.get(i), bounds.get(j));
-                    if (combined != null) {
-                        bounds.set(i, combined);
-                        bounds.remove(j);
-                        merged = true;
-                        continue label32;
-                    }
-                }
-            }
-        } while (merged);
-
-        return bounds;
-    }
-
-    private Box mergeAdjacentBounds(Box first, Box second) {
-        boolean sameX = first.minX == second.minX && first.maxX == second.maxX;
-        boolean sameY = first.minY == second.minY && first.maxY == second.maxY;
-        boolean sameZ = first.minZ == second.minZ && first.maxZ == second.maxZ;
-        if (!sameY || !sameZ || first.maxX != second.minX && second.maxX != first.minX) {
-            if (!sameX || !sameZ || first.maxY != second.minY && second.maxY != first.minY) {
-                return !sameX || !sameY || first.maxZ != second.minZ && second.maxZ != first.minZ
-                        ? null
-                        : new Box(
-                                first.minX,
-                                first.minY,
-                                Math.min(first.minZ, second.minZ),
-                                first.maxX,
-                                first.maxY,
-                                Math.max(first.maxZ, second.maxZ));
-            } else {
-                return new Box(
-                        first.minX,
-                        Math.min(first.minY, second.minY),
-                        first.minZ,
-                        first.maxX,
-                        Math.max(first.maxY, second.maxY),
-                        first.maxZ);
-            }
-        } else {
-            return new Box(
-                    Math.min(first.minX, second.minX),
-                    first.minY,
-                    first.minZ,
-                    Math.max(first.maxX, second.maxX),
-                    first.maxY,
-                    first.maxZ);
+            GL11.glDisable(GL11.GL_BLEND);
         }
     }
 
@@ -817,20 +750,20 @@ public class BedESP extends Module {
                     GlStateManager.enableBlend();
                     GlStateManager.blendFuncSeparate(770, 771, 1, 0);
                     this.renderDefenseBackground(backgroundLeft, backgroundTop, backgroundRight, backgroundBottom);
-                    this.applyDefenseOverlayTextState();
+                    RenderUtils.prepareWorldTextState();
 
                     for (int i = 0; i < stacks.size(); i++) {
                         BedESP.DefenseOverlayEntry stackData = stacks.get(i);
                         int iconX = left + i * 18;
                         this.renderDefenseEntry(stackData, iconX, iconY);
-                        this.applyDefenseOverlayTextState();
+                        RenderUtils.prepareWorldTextState();
                         if (!this.showDefenseTools.isToggled()
                                 && this.showDefenseCounts.isToggled()
                                 && stackData.count > 1) {
                             String countText = String.valueOf(stackData.getCount());
                             fontRenderer.drawWithShadow(
                                     countText, iconX + 17 - fontRenderer.getWidth(countText), iconY + 9, 16777215);
-                            this.applyDefenseOverlayTextState();
+                            RenderUtils.prepareWorldTextState();
                         }
                     }
                 } finally {
@@ -842,7 +775,7 @@ public class BedESP extends Module {
                     GlStateManager.enableAlphaTest();
                     GlStateManager.enableTexture();
                     GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-                    GL11.glTexEnvi(8960, 8704, 8448);
+                    GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL11.GL_TEXTURE_ENV_MODE, GL11.GL_MODULATE);
                     GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
                     GlStateManager.popMatrix();
                 }
@@ -895,19 +828,6 @@ public class BedESP extends Module {
     private void renderDefenseBackground(int left, int top, int right, int bottom) {
         RenderUtils.drawRoundedGradientOutlinedRectangle(
                 left, top, right, bottom, 8.0F, 1929379840, -1778384896, -1778384896);
-    }
-
-    private void applyDefenseOverlayTextState() {
-        GlStateManager.disableLighting();
-        GlStateManager.disableDepthTest();
-        GlStateManager.depthMask(false);
-        GlStateManager.enableTexture();
-        GlStateManager.enableAlphaTest();
-        GlStateManager.alphaFunc(516, 0.1F);
-        GlStateManager.enableBlend();
-        GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-        GL11.glTexEnvi(8960, 8704, 8448);
-        GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
     }
 
     private BedESP.DefenseOverlaySnapshot computeDefenseSnapshot(BlockPos foot, BlockPos head) {

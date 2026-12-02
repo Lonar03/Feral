@@ -270,7 +270,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
         GlStateManager.enableBlend();
         GlStateManager.blendFuncSeparate(770, 771, 1, 0);
         GlStateManager.enableTexture();
-        GL11.glTexEnvi(8960, 8704, 8448);
+        GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL11.GL_TEXTURE_ENV_MODE, GL11.GL_MODULATE);
         GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.scalef(this.drawScale, this.drawScale, 1.0F);
     }
@@ -296,7 +296,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
         float green = (color >>> 8 & 0xFF) / 255.0F;
         float blue = (color & 0xFF) / 255.0F;
         GlStateManager.color4f(red, green, blue, alpha);
-        GL11.glBegin(7);
+        GL11.glBegin(GL11.GL_QUADS);
         GL11.glTexCoord2f(0.0F, 0.0F);
         GL11.glVertex2f(x, y);
         GL11.glTexCoord2f(0.0F, 1.0F);
@@ -409,8 +409,8 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
 
         ((Buffer) byteBuffer).flip();
         GlStateManager.bindTexture(textureId);
-        GL11.glTexParameteri(3553, 10241, 9729);
-        GL11.glTexParameteri(3553, 10240, 9729);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
         GL11.glTexImage2D(3553, 0, 6408, width, height, 0, 6408, 5121, byteBuffer);
         return textureId;
     }

@@ -371,10 +371,10 @@ public class AutoBlockin extends Module {
         float y = resolution.getHeight() / 2.0F + 12.0F;
         int color = Utils.mergeAlpha(ratio >= 0.999F ? 65280 : 16777215, alpha);
         GL11.glPushMatrix();
-        GL11.glEnable(3042);
-        GL11.glBlendFunc(770, 771);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         mc.textRenderer.drawWithShadow(text, x, y, color);
-        GL11.glDisable(3042);
+        GL11.glDisable(GL11.GL_BLEND);
         GL11.glPopMatrix();
     }
 

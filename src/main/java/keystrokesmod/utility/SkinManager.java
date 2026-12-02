@@ -99,22 +99,4 @@ public final class SkinManager {
             SKIN_DIRECTORY.mkdirs();
         }
     }
-
-    public static final class ReloadResult {
-        private final int loaded;
-        private final int failed;
-
-        private ReloadResult(int loaded, int failed) {
-            this.loaded = loaded;
-            this.failed = failed;
-        }
-
-        public int getLoaded() {
-            return this.loaded;
-        }
-
-        public int getFailed() {
-            return this.failed;
-        }
-    }
 }

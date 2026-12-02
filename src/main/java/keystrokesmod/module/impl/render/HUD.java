@@ -497,12 +497,7 @@ public class HUD extends Module {
     }
 
     public static String getSelectedFontName() {
-        if (font == null) {
-            return FontManager.getDefaultFontName();
-        }
-
-        int index = (int) Math.max(0.0, Math.min(font.getOptions().length - 1, font.getInput()));
-        return font.getOptions()[index];
+        return FontManager.getSelectedFont(font);
     }
 
     public static float getSelectedFontScale() {

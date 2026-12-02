@@ -21,6 +21,7 @@ import java.util.Random;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.function.ToDoubleFunction;
 import java.util.stream.IntStream;
 import keystrokesmod.Feral;
 import keystrokesmod.helper.MouseHelper;
@@ -148,6 +149,75 @@ public class Utils implements IMinecraftInstance {
             }
         }
         return -1;
+    }
+
+    /** True when any hotbar slot matches. The predicate also receives empty slots. */
+    public static boolean hotbarContains(Predicate<ItemStack> matches) {
+        return findHotbarSlot(matches) != -1;
+    }
+
+    /** Total stack size of the matching hotbar stacks. The predicate also receives empty slots. */
+    public static int countHotbar(Predicate<ItemStack> matches) {
+        int count = 0;
+        for (int slot = 0; slot < PlayerInventory.getHotbarSize(); slot++) {
+            ItemStack stack = mc.player.inventory.getItem(slot);
+            if (matches.test(stack) && stack != null) {
+                count += stack.size;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * The matching hotbar slot with the highest score, or -1. On a tie the first slot wins. Only non-empty stacks are
+     * tested.
+     */
+    public static int bestHotbarSlot(Predicate<ItemStack> matches, ToDoubleFunction<ItemStack> score) {
+        int best = -1;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        for (int slot = 0; slot < PlayerInventory.getHotbarSize(); slot++) {
+            ItemStack stack = mc.player.inventory.getItem(slot);
+            if (stack != null && matches.test(stack)) {
+                double value = score.applyAsDouble(stack);
+                if (value > bestScore) {
+                    best = slot;
+                    bestScore = value;
+                }
+            }
+        }
+        return best;
+    }
+
+    /** Milliseconds as client ticks (50 ms each), rounded up. 0 for 0 or less. */
+    public static int msToTicks(double ms) {
+        return ms <= 0.0 ? 0 : (int) Math.ceil(ms / 50.0);
+    }
+
+    /** Forward/back from the movement keys: 1, 0 or -1. Unlike {@code player.input}, ignores sneak scaling. */
+    public static float forwardInput() {
+        return (mc.options.forwardKey.isPressed() ? 1.0F : 0.0F) - (mc.options.backKey.isPressed() ? 1.0F : 0.0F);
+    }
+
+    /** Left/right from the movement keys: 1 (left), 0 or -1 (right). */
+    public static float strafeInput() {
+        return (mc.options.leftKey.isPressed() ? 1.0F : 0.0F) - (mc.options.rightKey.isPressed() ? 1.0F : 0.0F);
+    }
+
+    /** Switches the camera perspective (0 first person, 1 back, 2 front) and refreshes what depends on it. */
+    public static void setPerspective(int view) {
+        view = Math.max(0, Math.min(2, view));
+        mc.options.perspective = view;
+        if (mc.gameRenderer != null) {
+            if (view == 0) {
+                mc.gameRenderer.updateShader(mc.getCamera());
+            } else if (view == 1) {
+                mc.gameRenderer.updateShader((Entity) null);
+            }
+        }
+
+        if (mc.worldRenderer != null) {
+            mc.worldRenderer.onViewChanged();
+        }
     }
 
     public static PlayerInfo info(PlayerEntity p) {
@@ -824,12 +894,9 @@ public class Utils implements IMinecraftInstance {
         return wrapAngleTo180_double > 0.0 ? wrapAngleTo180_double < fov : wrapAngleTo180_double > -fov;
     }
 
+    /** Unit look vector. Note the argument order: yaw first, unlike {@link RotationUtils#getVectorForRotation}. */
     public static Vec3d getLookVec(float yaw, float pitch) {
-        float f = MathHelper.cos(-yaw * (float) (Math.PI / 180.0) - (float) Math.PI);
-        float f1 = MathHelper.sin(-yaw * (float) (Math.PI / 180.0) - (float) Math.PI);
-        float f2 = -MathHelper.cos(-pitch * (float) (Math.PI / 180.0));
-        float f3 = MathHelper.sin(-pitch * (float) (Math.PI / 180.0));
-        return new Vec3d(f1 * f2, f3, f * f2);
+        return RotationUtils.getVectorForRotation(pitch, yaw);
     }
 
     public static boolean holdingBow() {

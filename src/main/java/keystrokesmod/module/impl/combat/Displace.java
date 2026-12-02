@@ -28,6 +28,7 @@ import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.CombatTargeting;
 import keystrokesmod.utility.ModuleUtils;
 import keystrokesmod.utility.PacketUtils;
+import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.RotationUtils;
 import keystrokesmod.utility.Utils;
 import keystrokesmod.utility.displace.VoidDisplacePlanner;
@@ -199,10 +200,6 @@ public class Displace extends Module {
             this.resetOverrideAttackState();
             this.releaseBlinkNextGameTick = false;
         }
-    }
-
-    private static int msToTicks(double ms) {
-        return ms <= 0.0 ? 0 : (int) Math.ceil(ms / 50.0);
     }
 
     private boolean anyMovementKey() {
@@ -424,7 +421,7 @@ public class Displace extends Module {
         }
 
         int targetId = target.getNetworkId();
-        int delayTicks = msToTicks(this.delay.getInput());
+        int delayTicks = Utils.msToTicks(this.delay.getInput());
         int windowTicks = Math.max(10, delayTicks + 1);
         Integer windowStartTick = this.targetWindowStartTicks.get(targetId);
         if (windowStartTick != null && currentTick - windowStartTick < windowTicks) {
@@ -880,12 +877,12 @@ public class Displace extends Module {
                 double viewerY = mc.getEntityRenderDispatcher().cameraY;
                 double viewerZ = mc.getEntityRenderDispatcher().cameraZ;
                 GL11.glPushMatrix();
-                GL11.glPushAttrib(1048575);
-                GL11.glEnable(3042);
-                GL11.glBlendFunc(770, 771);
-                GL11.glDisable(3553);
-                GL11.glDisable(2896);
-                GL11.glDisable(2929);
+                GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+                GL11.glEnable(GL11.GL_BLEND);
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GL11.glDisable(GL11.GL_TEXTURE_2D);
+                GL11.glDisable(GL11.GL_LIGHTING);
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
                 GL11.glDepthMask(false);
 
                 for (VoidDisplacePlanner.Candidate candidate : scan.result.candidates) {
@@ -913,7 +910,7 @@ public class Displace extends Module {
 
                     GL11.glLineWidth(1.25F);
                     GL11.glColor4f(1.0F, 0.2F, 0.2F, 0.65F);
-                    GL11.glBegin(1);
+                    GL11.glBegin(GL11.GL_LINES);
 
                     for (VoidDisplacePlanner.SurfaceProbe probe : best.nominal.surfaces) {
                         this.voidDebugVertex(probe.eye.x, probe.eye.y, probe.eye.z, viewerX, viewerY, viewerZ);
@@ -953,7 +950,7 @@ public class Displace extends Module {
     }
 
     private void drawVoidTrace(VoidDisplacePlanner.Trace trace, double viewerX, double viewerY, double viewerZ) {
-        GL11.glBegin(3);
+        GL11.glBegin(GL11.GL_LINE_STRIP);
 
         for (Vec3d point : trace.points) {
             this.voidDebugVertex(point.x, point.y + 0.05, point.z, viewerX, viewerY, viewerZ);
@@ -990,9 +987,9 @@ public class Displace extends Module {
     }
 
     private void drawArrow(PlayerEntity player, float yaw, float partialTicks, float alpha, double nudgeOffset) {
-        double x = player.prevX + (player.x - player.prevX) * partialTicks;
-        double y = player.prevY + (player.y - player.prevY) * partialTicks + player.height * 0.5;
-        double z = player.prevZ + (player.z - player.prevZ) * partialTicks;
+        double x = RenderUtils.lerpX(player, partialTicks);
+        double y = RenderUtils.lerpY(player, partialTicks) + player.height * 0.5;
+        double z = RenderUtils.lerpZ(player, partialTicks);
         double radians = Math.toRadians(yaw);
         double forwardX = -Math.sin(radians);
         double forwardZ = Math.cos(radians);
@@ -1009,17 +1006,17 @@ public class Displace extends Module {
         double viewerY = mc.getEntityRenderDispatcher().cameraY;
         double viewerZ = mc.getEntityRenderDispatcher().cameraZ;
         GL11.glPushMatrix();
-        GL11.glPushAttrib(1048575);
-        GL11.glEnable(3042);
-        GL11.glBlendFunc(770, 771);
-        GL11.glDisable(3553);
-        GL11.glDisable(2896);
-        GL11.glDisable(2929);
-        GL11.glDisable(2884);
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_LIGHTING);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_CULL_FACE);
         GL11.glDepthMask(false);
-        GL11.glEnable(2848);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 0.82F * alpha);
-        GL11.glBegin(4);
+        GL11.glBegin(GL11.GL_TRIANGLES);
         this.vertex(startX, y, startZ, 0.0, viewerX, viewerY, viewerZ);
         this.vertex(bodyX, y, bodyZ, -0.08, viewerX, viewerY, viewerZ);
         this.vertex(bodyX, y, bodyZ, 0.08, viewerX, viewerY, viewerZ);
@@ -1035,7 +1032,7 @@ public class Displace extends Module {
         GL11.glEnd();
         GL11.glLineWidth(2.0F);
         GL11.glColor4f(0.0F, 0.0F, 0.0F, 0.95F * alpha);
-        GL11.glBegin(2);
+        GL11.glBegin(GL11.GL_LINE_LOOP);
         this.vertex(startX, y, startZ, 0.0, viewerX, viewerY, viewerZ);
         this.vertex(bodyX, y, bodyZ, -0.08, viewerX, viewerY, viewerZ);
         this.vertex(headBaseX, y, headBaseZ, -0.3, viewerX, viewerY, viewerZ);

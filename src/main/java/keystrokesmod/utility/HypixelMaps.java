@@ -18,9 +18,11 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -38,6 +40,10 @@ import net.minecraft.client.Minecraft;
 public class HypixelMaps {
     private static final String URL = "https://data.polyfrost.org/hlm/trans-rights-are-human-rights.json";
     private static final String BUNDLED = "/assets/feral/hypixel_maps.json";
+    /** Meowtils' Bed Wars height table, trimmed to the maps Polyfrost doesn't have (or has without a max height). */
+    private static final String BEDWARS_FALLBACK = "/assets/feral/bedwars_map_heights.json";
+
+    private static volatile Map<String, Integer> bedWarsFallback;
     private static final File CACHE =
             new File(new File(Minecraft.getInstance().gameDir, "keystrokes"), "hypixel_maps.json");
     private static final long MAX_AGE_MS = 183L * 24L * 60L * 60L * 1000L;
@@ -171,6 +177,50 @@ public class HypixelMaps {
             }
         }
         return noType != null ? noType : gameType == null ? any : null;
+    }
+
+    /**
+     * Max build height of a map: Polyfrost's data first, then (for Bed Wars) the bundled fallback table. -1 when
+     * unknown.
+     */
+    public static int maxBuild(String mapName, String gameType) {
+        MapInfo info = get(mapName, gameType);
+        if (info != null && info.maxBuild > 0) {
+            return info.maxBuild;
+        }
+
+        if (mapName == null || gameType == null || !gameType.equalsIgnoreCase("BEDWARS")) {
+            return -1;
+        }
+
+        Integer height = bedWarsFallback().get(mapName.trim().toLowerCase(Locale.ROOT));
+        return height != null ? height : -1;
+    }
+
+    private static Map<String, Integer> bedWarsFallback() {
+        Map<String, Integer> heights = bedWarsFallback;
+        if (heights != null) {
+            return heights;
+        }
+
+        heights = new HashMap<>();
+        try (InputStream stream = HypixelMaps.class.getResourceAsStream(BEDWARS_FALLBACK)) {
+            if (stream != null) {
+                JsonElement root = new JsonParser().parse(new InputStreamReader(stream, StandardCharsets.UTF_8));
+                if (root.isJsonObject()) {
+                    for (Map.Entry<String, JsonElement> entry :
+                            root.getAsJsonObject().entrySet()) {
+                        heights.put(
+                                entry.getKey().toLowerCase(Locale.ROOT),
+                                entry.getValue().getAsInt());
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        bedWarsFallback = heights;
+        return heights;
     }
 
     /** Longest known map name that appears as a whole word in {@code text}, or null. */

@@ -4,7 +4,6 @@ import keystrokesmod.module.Module;
 import keystrokesmod.module.setting.impl.KeySetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.Utils;
-import net.minecraft.entity.Entity;
 
 public class Holdlook extends Module {
     private final KeySetting rearCamKey;
@@ -24,7 +23,7 @@ public class Holdlook extends Module {
         if (e.phase == ForgeEvents.TickEvent.Phase.START && Utils.nullCheck()) {
             if (mc.screen != null) {
                 if (this.rearActive || this.frontActive) {
-                    this.applyThirdPersonView(0);
+                    Utils.setPerspective(0);
                     this.rearActive = false;
                     this.frontActive = false;
                 }
@@ -33,10 +32,10 @@ public class Holdlook extends Module {
                 boolean frontDown = this.frontCamKey.isPressed();
                 if (rearDown && !this.rearActive) {
                     this.savedPerspective = mc.options.perspective;
-                    this.applyThirdPersonView(1);
+                    Utils.setPerspective(1);
                     this.rearActive = true;
                 } else if (!rearDown && this.rearActive) {
-                    this.applyThirdPersonView(this.frontActive ? 2 : 0);
+                    Utils.setPerspective(this.frontActive ? 2 : 0);
                     this.rearActive = false;
                 }
 
@@ -45,10 +44,10 @@ public class Holdlook extends Module {
                         this.savedPerspective = mc.options.perspective;
                     }
 
-                    this.applyThirdPersonView(2);
+                    Utils.setPerspective(2);
                     this.frontActive = true;
                 } else if (!frontDown && this.frontActive) {
-                    this.applyThirdPersonView(this.rearActive ? 1 : 0);
+                    Utils.setPerspective(this.rearActive ? 1 : 0);
                     this.frontActive = false;
                 }
             }
@@ -58,30 +57,9 @@ public class Holdlook extends Module {
     @Override
     public void onDisable() {
         if (this.rearActive || this.frontActive) {
-            this.applyThirdPersonView(0);
+            Utils.setPerspective(0);
             this.rearActive = false;
             this.frontActive = false;
-        }
-    }
-
-    private void applyThirdPersonView(int view) {
-        if (view < 0) {
-            view = 0;
-        } else if (view > 2) {
-            view = 2;
-        }
-
-        mc.options.perspective = view;
-        if (mc.gameRenderer != null) {
-            if (view == 0) {
-                mc.gameRenderer.updateShader(mc.getCamera());
-            } else if (view == 1) {
-                mc.gameRenderer.updateShader((Entity) null);
-            }
-        }
-
-        if (mc.worldRenderer != null) {
-            mc.worldRenderer.onViewChanged();
         }
     }
 }

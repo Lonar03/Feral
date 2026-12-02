@@ -325,7 +325,7 @@ public class LagRange extends Module {
                             GlStateManager.disableTexture();
                             GlStateManager.disableDepthTest();
                             GlStateManager.depthMask(false);
-                            GL11.glBlendFunc(770, 771);
+                            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
                             if (this.indicatorFilled.isToggled()) {
                                 RenderUtils.drawBoundingBox(box, r, g, b, a);
                             }

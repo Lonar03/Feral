@@ -1,5 +1,7 @@
 package keystrokesmod.utility;
 
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.block.AbstractPressurePlateBlock;
 import net.minecraft.block.AnvilBlock;
 import net.minecraft.block.BedBlock;
@@ -597,5 +599,71 @@ public class BlockUtils implements IMinecraftInstance {
         Block block = getBlock(pos);
         boolean isBed = block instanceof BedBlock;
         return wantBed && isBed ? true : wantAdjacent && !isBed && isAdjacentToBed(pos);
+    }
+
+    /**
+     * One box per block, then boxes that share a full face are merged until none do. Used to outline groups of
+     * blocks (e.g. the blocks around a bed) with as few boxes as possible.
+     */
+    public static List<Box> mergeBlockBounds(List<BlockPos> blocks) {
+        List<Box> bounds = new ArrayList<>();
+        for (BlockPos pos : blocks) {
+            bounds.add(
+                    new Box(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1.0, pos.getY() + 1.0, pos.getZ() + 1.0));
+        }
+
+        boolean merged;
+        do {
+            merged = false;
+            search:
+            for (int i = 0; i < bounds.size(); i++) {
+                for (int j = i + 1; j < bounds.size(); j++) {
+                    Box combined = mergeAdjacentBoxes(bounds.get(i), bounds.get(j));
+                    if (combined != null) {
+                        bounds.set(i, combined);
+                        bounds.remove(j);
+                        merged = true;
+                        break search;
+                    }
+                }
+            }
+        } while (merged);
+
+        return bounds;
+    }
+
+    /** The union of two boxes that touch with a full shared face, or null when they don't. */
+    public static Box mergeAdjacentBoxes(Box first, Box second) {
+        boolean sameX = first.minX == second.minX && first.maxX == second.maxX;
+        boolean sameY = first.minY == second.minY && first.maxY == second.maxY;
+        boolean sameZ = first.minZ == second.minZ && first.maxZ == second.maxZ;
+        if (sameY && sameZ && (first.maxX == second.minX || second.maxX == first.minX)) {
+            return new Box(
+                    Math.min(first.minX, second.minX),
+                    first.minY,
+                    first.minZ,
+                    Math.max(first.maxX, second.maxX),
+                    first.maxY,
+                    first.maxZ);
+        }
+        if (sameX && sameZ && (first.maxY == second.minY || second.maxY == first.minY)) {
+            return new Box(
+                    first.minX,
+                    Math.min(first.minY, second.minY),
+                    first.minZ,
+                    first.maxX,
+                    Math.max(first.maxY, second.maxY),
+                    first.maxZ);
+        }
+        if (sameX && sameY && (first.maxZ == second.minZ || second.maxZ == first.minZ)) {
+            return new Box(
+                    first.minX,
+                    first.minY,
+                    Math.min(first.minZ, second.minZ),
+                    first.maxX,
+                    first.maxY,
+                    Math.max(first.maxZ, second.maxZ));
+        }
+        return null;
     }
 }

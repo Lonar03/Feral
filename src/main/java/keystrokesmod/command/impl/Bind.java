@@ -6,7 +6,6 @@ import java.util.List;
 import keystrokesmod.command.Command;
 import keystrokesmod.command.CommandInput;
 import keystrokesmod.module.Module;
-import keystrokesmod.module.ModuleManager;
 import org.lwjgl.input.Keyboard;
 
 public class Bind extends Command {
@@ -28,10 +27,10 @@ public class Bind extends Command {
             } else {
                 if ("remove".equalsIgnoreCase(action)) {
                     String removeQuery = input.joinArguments(1);
-                    Module module = this.findModule(removeQuery);
+                    Module module = CommandValues.findModule(removeQuery);
                     if (module == null && input.argumentCount() > 2) {
                         removeQuery = this.joinArguments(input.getArguments(), 1, input.argumentCount() - 1);
-                        module = this.findModule(removeQuery);
+                        module = CommandValues.findModule(removeQuery);
                     }
 
                     if (module == null) {
@@ -53,7 +52,7 @@ public class Bind extends Command {
                 moduleQuery = this.joinArguments(input.getArguments(), 1, input.argumentCount() - 1);
             }
 
-            Module module = this.findModule(moduleQuery);
+            Module module = CommandValues.findModule(moduleQuery);
             if (module == null) {
                 this.replyWithHeader("&cModule not found.");
             } else {
@@ -72,14 +71,15 @@ public class Bind extends Command {
     public List<String> suggest(CommandInput input) {
         if (input.argumentCount() <= 1) {
             List<String> suggestions = new ArrayList<>(Arrays.asList("add", "remove"));
-            suggestions.addAll(this.moduleSuggestions(input.argumentCount() == 0 ? "" : input.joinArguments(0)));
+            suggestions.addAll(
+                    CommandValues.matchingModuleNames(input.argumentCount() == 0 ? "" : input.joinArguments(0)));
             return this.filterSuggestions(input, suggestions);
         }
 
         String first = input.getArgument(0);
         if ("add".equalsIgnoreCase(first)) {
             if (input.argumentCount() == 2) {
-                return this.moduleSuggestions(input.getArgument(1));
+                return CommandValues.matchingModuleNames(input.getArgument(1));
             }
 
             if (input.argumentCount() >= 3) {
@@ -87,7 +87,7 @@ public class Bind extends Command {
             }
         } else {
             if ("remove".equalsIgnoreCase(first)) {
-                return this.moduleSuggestions(input.joinArguments(1));
+                return CommandValues.matchingModuleNames(input.joinArguments(1));
             }
 
             if (input.argumentCount() >= 2) {
@@ -103,32 +103,6 @@ public class Bind extends Command {
         return Math.max(0, input.argumentCount() - 1);
     }
 
-    private Module findModule(String query) {
-        String normalizedQuery = this.normalize(query);
-
-        for (Module module : ModuleManager.modules) {
-            if (this.normalize(module.getName()).equals(normalizedQuery)) {
-                return module;
-            }
-        }
-
-        return null;
-    }
-
-    private List<String> moduleSuggestions(String query) {
-        List<String> completions = new ArrayList<>();
-        String normalized = this.normalize(query);
-
-        for (Module module : ModuleManager.modules) {
-            String moduleName = module.getName();
-            if (this.normalize(moduleName).startsWith(normalized)) {
-                completions.add(moduleName);
-            }
-        }
-
-        return completions;
-    }
-
     private int parseKey(String keyName) {
         if (keyName == null) {
             return 0;
@@ -141,10 +115,6 @@ public class Bind extends Command {
 
     private String keyName(int keycode) {
         return keycode == 0 ? "NONE" : Keyboard.getKeyName(keycode);
-    }
-
-    private String normalize(String value) {
-        return value == null ? "" : value.replace(" ", "").toLowerCase();
     }
 
     private String joinArguments(String[] values, int startInclusive, int endExclusive) {

@@ -7,6 +7,7 @@ import com.google.gson.JsonPrimitive;
 import java.util.ArrayList;
 import java.util.List;
 import keystrokesmod.module.setting.Setting;
+import keystrokesmod.utility.BlockSearchIndex;
 
 public class BlockListSetting extends Setting {
     private final List<String> blocks = new ArrayList<>();
@@ -51,28 +52,13 @@ public class BlockListSetting extends Setting {
             return true;
         }
 
-        String registryId = extractRegistryId(storageId);
+        String registryId = BlockSearchIndex.getRegistryId(storageId);
         return registryId != null && this.blocks.contains(registryId + ":*");
     }
 
     @Override
     public String getProfileKey() {
         return this.group == null ? this.getName() : this.group.getName() + "." + this.getName();
-    }
-
-    private static String extractRegistryId(String storageId) {
-        if (storageId == null || storageId.isEmpty()) {
-            return null;
-        } else if (storageId.endsWith(":*")) {
-            return storageId.substring(0, storageId.length() - 2);
-        } else {
-            String[] p = storageId.split(":");
-            if (p.length >= 3) {
-                return p[0] + ":" + p[1];
-            } else {
-                return p.length == 2 ? storageId : null;
-            }
-        }
     }
 
     @Override

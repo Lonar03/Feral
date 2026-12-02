@@ -31,7 +31,9 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 
 public class LongJump extends Module {
-    private static final int LAUNCH_MODE = 2;
+    private static final int MODE_FLOAT = 0;
+    private static final int MODE_BOOST = 1;
+    private static final int MODE_LAUNCH = 2;
     private SliderSetting mode;
     private SliderSetting boostSetting;
     private SliderSetting verticalMotion;
@@ -112,9 +114,9 @@ public class LongJump extends Module {
         this.invertYaw.setVisible(!launch, this);
         this.launchVerticalTicks.setVisible(launch, this);
         this.launchHorizontalTicks.setVisible(launch, this);
-        this.verticalMotion.setVisible(this.mode.getInput() == 0.0, this);
-        this.motionDecay.setVisible(this.mode.getInput() == 0.0, this);
-        this.temporaryFlightKey.setVisible(this.mode.getInput() == 0.0, this);
+        this.verticalMotion.setVisible(this.mode.is(MODE_FLOAT), this);
+        this.motionDecay.setVisible(this.mode.is(MODE_FLOAT), this);
+        this.temporaryFlightKey.setVisible(this.mode.is(MODE_FLOAT), this);
     }
 
     @Override
@@ -245,7 +247,7 @@ public class LongJump extends Module {
                     this.disabled();
                 } else {
                     if (this.boostTicks > 0) {
-                        if (this.mode.getInput() == 0.0) {
+                        if (this.mode.is(MODE_FLOAT)) {
                             this.modifyVertical();
                         }
 
@@ -311,7 +313,7 @@ public class LongJump extends Module {
 
                     this.modifyHorizontal();
                     stopVelocity = false;
-                    if (!this.manual.isToggled() && !this.allowStrafe.isToggled() && this.mode.getInput() == 1.0) {
+                    if (!this.manual.isToggled() && !this.allowStrafe.isToggled() && this.mode.is(MODE_BOOST)) {
                         this.disabled();
                     }
                 }
@@ -435,7 +437,7 @@ public class LongJump extends Module {
     }
 
     private boolean isLaunchMode() {
-        return this.mode.getInput() == 2.0;
+        return this.mode.is(MODE_LAUNCH);
     }
 
     private void beginLaunch() {

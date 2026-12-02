@@ -84,21 +84,21 @@ public class GroupComponent extends Component {
 
     private void drawChevron(float size) {
         float half = size / 2.0F;
-        GL11.glEnable(3042);
-        GL11.glBlendFunc(770, 771);
-        GL11.glEnable(2848);
-        GL11.glDisable(3553);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glLineWidth(1.5F);
-        GL11.glBegin(3);
+        GL11.glBegin(GL11.GL_LINE_STRIP);
         GL11.glVertex2f(-half, -half);
         GL11.glVertex2f(half, 0.0F);
         GL11.glVertex2f(-half, half);
         GL11.glEnd();
         GL11.glLineWidth(1.0F);
-        GL11.glEnable(3553);
-        GL11.glDisable(2848);
-        GL11.glDisable(3042);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
+        GL11.glDisable(GL11.GL_BLEND);
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
     }
 

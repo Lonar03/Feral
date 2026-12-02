@@ -56,7 +56,7 @@ public class KnockbackDelay extends Module {
 
     @Override
     public void onEnable() {
-        if (blinksInbound()) {
+        if (Blink.isDelayingInbound()) {
             Utils.sendMessage(
                     "&cKnockback Delay conflicts with Blink inbound / both. Disable Blink or use outbound-only.");
             this.disable();
@@ -162,10 +162,5 @@ public class KnockbackDelay extends Module {
         }
 
         return null;
-    }
-
-    private static boolean blinksInbound() {
-        Blink blink = ModuleManager.blink;
-        return blink != null && blink.isEnabled() && blink.delaysInboundPackets();
     }
 }

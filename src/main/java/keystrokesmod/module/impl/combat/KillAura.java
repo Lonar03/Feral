@@ -53,6 +53,13 @@ import net.minecraft.world.HitResult.Type;
 import org.lwjgl.input.Mouse;
 
 public class KillAura extends Module {
+    private static final int ROTATION_MODE_SILENT = 0;
+    private static final int ROTATION_MODE_LOCK_VIEW = 1;
+    private static final int ROTATION_MODE_NONE = 2;
+    private static final int SORT_MODE_DISTANCE = 0;
+    private static final int SORT_MODE_HEALTH = 1;
+    private static final int SORT_MODE_HURT_TIME = 2;
+    private static final int SORT_MODE_YAW = 3;
     private SliderSetting targetCPS;
     private SliderSetting fov;
     private SliderSetting attackRange;
@@ -132,7 +139,7 @@ public class KillAura extends Module {
 
     @Override
     public String getInfo() {
-        return this.rotationMode.getInput() == 2.0
+        return this.rotationMode.is(ROTATION_MODE_NONE)
                 ? (int) this.fov.getInput() + this.fov.getSuffix()
                 : this.rotationModes[(int) this.rotationMode.getInput()];
     }
@@ -164,7 +171,7 @@ public class KillAura extends Module {
             if (target != null) {
                 this.targetDistance = RotationUtils.distanceFromEyeToClosestOnAABB(target);
                 attackingEntity = this.targetDistance <= this.attackRange.getInput() ? target : null;
-                if (this.rotationMode.getInput() == 0.0) {
+                if (this.rotationMode.is(ROTATION_MODE_SILENT)) {
                     float baseYaw = e.yaw != null ? e.yaw : RotationUtils.serverRotations[0];
                     float basePitch = e.pitch != null ? e.pitch : RotationUtils.serverRotations[1];
                     float[] rot = this.getTargetRotations(baseYaw, basePitch);
@@ -172,7 +179,7 @@ public class KillAura extends Module {
                         e.yaw = rot[0];
                         e.pitch = rot[1];
                     }
-                } else if (this.rotationMode.getInput() == 1.0) {
+                } else if (this.rotationMode.is(ROTATION_MODE_LOCK_VIEW)) {
                     float baseYaw = mc.player.yaw;
                     float basePitch = mc.player.pitch;
                     float[] rot = this.getTargetRotations(baseYaw, basePitch);
@@ -600,14 +607,14 @@ public class KillAura extends Module {
 
     private Comparator<KillAura.KillAuraTarget> getTargetComparator() {
         switch ((int) this.sortMode.getInput()) {
-            case 0:
+            case SORT_MODE_DISTANCE:
             default:
                 return Comparator.comparingDouble(target -> target.distance);
-            case 1:
+            case SORT_MODE_HEALTH:
                 return Comparator.comparingDouble(target -> target.health);
-            case 2:
+            case SORT_MODE_HURT_TIME:
                 return Comparator.comparingInt(target -> target.hurttime);
-            case 3:
+            case SORT_MODE_YAW:
                 return Comparator.comparingDouble(target -> target.yawDelta);
         }
     }

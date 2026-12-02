@@ -4,11 +4,6 @@ import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
 import java.net.URI;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.List;
 import keystrokesmod.Feral;
 import keystrokesmod.module.Module;
 import keystrokesmod.module.setting.impl.ButtonSetting;
@@ -17,6 +12,7 @@ import keystrokesmod.module.setting.impl.TextSetting;
 import keystrokesmod.script.model.Entity;
 import keystrokesmod.script.model.Image;
 import keystrokesmod.script.model.NetworkPlayer;
+import keystrokesmod.utility.KeyValueFile;
 import keystrokesmod.utility.Utils;
 import org.lwjgl.Sys;
 
@@ -25,7 +21,8 @@ public class Manager extends Module {
     public static ButtonSetting enableWebSockets;
     private final TextSetting createScriptName;
     public final String DOCUMENTATION_URL = "https://blowsy.gitbook.io/raven";
-    private final String CONFIG_DIR = mc.gameDir + File.separator + "keystrokes" + File.separator + "settings.txt";
+    private final KeyValueFile config =
+            new KeyValueFile(mc.gameDir + File.separator + "keystrokes" + File.separator + "settings.txt");
     private final String SEPARATOR = ":";
     private final String SEPARATOR_FULL = ": ";
     private long lastLoad = 0L;
@@ -78,8 +75,8 @@ public class Manager extends Module {
     }
 
     private boolean updateSettingFile() {
-        return this.set("enable-http-requests", String.valueOf(enableHttpRequests.isToggled()))
-                & this.set("enable-websockets", String.valueOf(enableWebSockets.isToggled()));
+        return this.config.set("enable-http-requests", String.valueOf(enableHttpRequests.isToggled()))
+                & this.config.set("enable-websockets", String.valueOf(enableWebSockets.isToggled()));
     }
 
     public void loadScripts(long ms) {
@@ -106,51 +103,9 @@ public class Manager extends Module {
         }
     }
 
-    private void ensureConfigFileExists() throws IOException {
-        Path configPath = Paths.get(this.CONFIG_DIR);
-        if (Files.notExists(configPath)) {
-            Files.createDirectories(configPath.getParent());
-            Files.createFile(configPath);
-        }
-    }
-
-    private boolean set(String key, String value) {
-        if (key != null && !key.isEmpty()) {
-            key = key.replace(":", "");
-            String entry = key + ": " + value;
-
-            try {
-                this.ensureConfigFileExists();
-                Path configPath = new File(this.CONFIG_DIR).toPath();
-                List<String> lines = new ArrayList<>(Files.readAllLines(configPath));
-                boolean keyExists = false;
-
-                for (int i = 0; i < lines.size(); i++) {
-                    String line = lines.get(i);
-                    if (line.startsWith(key + ": ")) {
-                        lines.set(i, entry);
-                        keyExists = true;
-                        break;
-                    }
-                }
-
-                if (!keyExists) {
-                    lines.add(entry);
-                }
-
-                Files.write(configPath, lines);
-                return true;
-            } catch (IOException ex) {
-                return false;
-            }
-        } else {
-            return false;
-        }
-    }
-
     private void retrieveSettings() {
-        String requestState = this.retrieveSetting("enable-http-requests");
-        String webSocketsState = this.retrieveSetting("enable-websockets");
+        String requestState = this.config.get("enable-http-requests");
+        String webSocketsState = this.config.get("enable-websockets");
         if (requestState != null) {
             enableHttpRequests.setEnabled(this.parseBoolean(requestState, true));
         }
@@ -166,22 +121,6 @@ public class Manager extends Module {
         } catch (Exception e) {
             return defaultVal;
         }
-    }
-
-    private String retrieveSetting(String key) {
-        try {
-            this.ensureConfigFileExists();
-            Path configPath = new File(this.CONFIG_DIR).toPath();
-
-            for (String line : Files.readAllLines(configPath)) {
-                if (line.startsWith(key + ": ")) {
-                    return line.substring((key + ": ").length());
-                }
-            }
-        } catch (IOException var6) {
-        }
-
-        return null;
     }
 
     private void createScript() {

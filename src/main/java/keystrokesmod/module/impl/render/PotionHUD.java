@@ -12,6 +12,7 @@ import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.PotionListSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.HudPosition;
 import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
 import keystrokesmod.utility.font.FeralFontRenderer;
@@ -27,8 +28,6 @@ public class PotionHUD extends Module {
     private static final String[] SORT_DIRECTION_OPTIONS = new String[] {"Descending", "Ascending"};
     private static final String[] ALIGNMENT_OPTIONS = new String[] {"Left", "Center", "Right"};
     private static final String[] VERTICAL_ALIGNMENT_OPTIONS = new String[] {"Top", "Center", "Bottom"};
-    private static final float DEFAULT_RELATIVE_X = 0.5F;
-    private static final float DEFAULT_RELATIVE_Y = 0.5F;
     private static final int TIMER_COLOR = -5592406;
     private static final int EDIT_OUTLINE_COLOR = -1;
     private static final int BACKGROUND_COLOR = new Color(0, 0, 0, 110).getRGB();
@@ -44,10 +43,7 @@ public class PotionHUD extends Module {
     private final ButtonSetting drawBackground;
     private final ButtonSetting textShadow;
     private final PotionListSetting potionBlacklist;
-    private float posX = Float.NaN;
-    private float posY = Float.NaN;
-    private float relativePosX = Float.NaN;
-    private float relativePosY = Float.NaN;
+    private final HudPosition position = HudPosition.relative(0.5F, 0.5F);
 
     public PotionHUD() {
         super("Potion HUD", Module.category.render);
@@ -80,42 +76,36 @@ public class PotionHUD extends Module {
     }
 
     public float getPosX() {
-        this.syncPositionToResolution();
-        return this.posX;
+        return this.position.getX();
     }
 
     public float getPosY() {
-        this.syncPositionToResolution();
-        return this.posY;
+        return this.position.getY();
     }
 
     public float getRelativePosX() {
-        this.syncPositionToResolution();
-        return this.relativePosX;
+        return this.position.getRelativeX();
     }
 
     public float getRelativePosY() {
-        this.syncPositionToResolution();
-        return this.relativePosY;
+        return this.position.getRelativeY();
     }
 
     public void setRelativePosition(float normalizedX, float normalizedY) {
-        this.relativePosX = normalizedX;
-        this.relativePosY = normalizedY;
-        this.syncPositionToResolution();
+        this.position.setRelative(normalizedX, normalizedY);
     }
 
     public void setAbsolutePosition(float absoluteX, float absoluteY) {
-        this.setAbsolutePosition(absoluteX, absoluteY, new Window(mc));
+        this.position.setAbsolute(absoluteX, absoluteY);
     }
 
     public void resetPosition() {
-        this.setRelativePosition(0.5F, 0.5F);
+        this.position.reset();
     }
 
     private void render(boolean editing) {
         Window resolution = new Window(mc);
-        this.syncPositionToResolution(resolution);
+        this.position.sync(resolution);
         PotionHUD.RenderState state = this.buildRenderState(editing);
         if (!state.entries.isEmpty()) {
             this.adjustAnchorForLayoutChanges(resolution, state);
@@ -202,10 +192,12 @@ public class PotionHUD extends Module {
     private PotionHUD.Bounds renderState(PotionHUD.RenderState state) {
         int horizontalAlignMode = (int) this.horizontalAlignment.getInput();
         int verticalAlignMode = (int) this.verticalAlignment.getInput();
+        float posX = this.position.getX();
+        float posY = this.position.getY();
         float stackHeight = state.entries.size() * state.metrics.rowHeight;
         float firstRowTop = verticalAlignMode == 0
-                ? this.posY
-                : (verticalAlignMode == 1 ? this.posY - stackHeight / 2.0F : this.posY - stackHeight);
+                ? posY
+                : (verticalAlignMode == 1 ? posY - stackHeight / 2.0F : posY - stackHeight);
         float minX = Float.MAX_VALUE;
         float minY = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE;
@@ -215,8 +207,8 @@ public class PotionHUD extends Module {
             PotionHUD.PotionEntry entry = state.entries.get(i);
             float rowTop = firstRowTop + i * state.metrics.rowHeight;
             float rowLeft = horizontalAlignMode == 0
-                    ? this.posX
-                    : (horizontalAlignMode == 2 ? this.posX - entry.totalWidth : this.posX - entry.totalWidth / 2.0F);
+                    ? posX
+                    : (horizontalAlignMode == 2 ? posX - entry.totalWidth : posX - entry.totalWidth / 2.0F);
             float backgroundLeft = rowLeft - state.metrics.horizontalTextPadding;
             float backgroundRight = rowLeft + entry.totalWidth + state.metrics.horizontalTextPadding;
             float backgroundBottom = rowTop + state.metrics.rowHeight;
@@ -252,46 +244,11 @@ public class PotionHUD extends Module {
     }
 
     private void adjustAnchorForLayoutChanges(Window resolution, PotionHUD.RenderState state) {
-        this.syncPositionToResolution(resolution);
-    }
-
-    private void syncPositionToResolution() {
-        this.syncPositionToResolution(new Window(mc));
-    }
-
-    private void syncPositionToResolution(Window resolution) {
-        int scaledWidth = Math.max(1, resolution.getWidth());
-        int scaledHeight = Math.max(1, resolution.getHeight());
-        if (Float.isNaN(this.relativePosX) || Float.isNaN(this.relativePosY)) {
-            if (!Float.isNaN(this.posX) && !Float.isNaN(this.posY)) {
-                this.relativePosX = this.posX / scaledWidth;
-                this.relativePosY = this.posY / scaledHeight;
-            } else {
-                this.relativePosX = 0.5F;
-                this.relativePosY = 0.5F;
-            }
-        }
-
-        this.posX = this.relativePosX * scaledWidth;
-        this.posY = this.relativePosY * scaledHeight;
-    }
-
-    private void setAbsolutePosition(float absoluteX, float absoluteY, Window resolution) {
-        this.posX = absoluteX;
-        this.posY = absoluteY;
-        int scaledWidth = Math.max(1, resolution.getWidth());
-        int scaledHeight = Math.max(1, resolution.getHeight());
-        this.relativePosX = absoluteX / scaledWidth;
-        this.relativePosY = absoluteY / scaledHeight;
+        this.position.sync(resolution);
     }
 
     private FeralFontRenderer getFontRenderer() {
-        return FontManager.getHudRenderer(this.getSelectedFontName(), this.getSelectedScale());
-    }
-
-    private String getSelectedFontName() {
-        int index = (int) Math.max(0.0, Math.min(this.font.getOptions().length - 1, this.font.getInput()));
-        return this.font.getOptions()[index];
+        return FontManager.getHudRenderer(FontManager.getSelectedFont(this.font), this.getSelectedScale());
     }
 
     private float getSelectedScale() {
@@ -370,22 +327,22 @@ public class PotionHUD extends Module {
 
         @Override
         protected void syncAnchor(Window window) {
-            PotionHUD.this.syncPositionToResolution(window);
+            PotionHUD.this.position.sync(window);
         }
 
         @Override
         protected float anchorX() {
-            return PotionHUD.this.posX;
+            return PotionHUD.this.position.getX();
         }
 
         @Override
         protected float anchorY() {
-            return PotionHUD.this.posY;
+            return PotionHUD.this.position.getY();
         }
 
         @Override
         protected void drawPreview(float x, float y, Window window) {
-            PotionHUD.this.setAbsolutePosition(x, y, window);
+            PotionHUD.this.position.setAbsolute(x, y, window);
             PotionHUD.RenderState state = PotionHUD.this.buildRenderState(true);
             PotionHUD.this.adjustAnchorForLayoutChanges(window, state);
             PotionHUD.Bounds bounds = PotionHUD.this.renderState(state);

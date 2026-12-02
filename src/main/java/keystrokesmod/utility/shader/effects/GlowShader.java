@@ -96,25 +96,13 @@ public class GlowShader {
         }
     }
 
-    private RenderTarget resize(RenderTarget fb, boolean depth) {
-        if (fb != null && fb.viewWidth == mc.width && fb.viewHeight == mc.height) {
-            return fb;
-        }
-
-        if (fb != null) {
-            fb.destroyBuffers();
-        }
-
-        return new RenderTarget(mc.width, mc.height, depth);
-    }
-
     private void setup(float f) {
         for (RenderTarget fb : this.buffers) {
             fb.destroyBuffers();
         }
 
         this.buffers.clear();
-        this.first = this.resize(null, true);
+        this.first = RenderUtils.createFrameBuffer(null, true);
         this.buffers.add(this.first);
 
         for (int n = 1; n <= f; n++) {
@@ -144,7 +132,7 @@ public class GlowShader {
     }
 
     public void startCapture() {
-        this.capture = this.resize(this.capture, false);
+        this.capture = RenderUtils.createFrameBuffer(this.capture, false);
         this.capture.clear();
         this.capture.bindWrite(false);
     }

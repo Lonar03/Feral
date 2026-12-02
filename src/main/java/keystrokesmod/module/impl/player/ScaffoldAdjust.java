@@ -74,6 +74,11 @@ import net.minecraft.world.HitResult;
 import net.minecraft.world.WorldSettings;
 
 public class ScaffoldAdjust extends Module {
+    private static final int ROTATION_MODE_LINEAR = 0;
+    private static final int ROTATION_MODE_DISTRIBUTED = 1;
+    private static final int ROTATION_MODE_STEP = 2;
+    private static final int ROTATION_MODE_ORGANIC = 3;
+    private static final int ROTATION_MODE_INSTANT = 4;
     private static final String[] MODES = new String[] {"Normal", "Hypixel"};
     private static final String[] NO_ASCEND_MODES = new String[] {"Flat", "Buffer"};
     private static final String[] ROTATION_MODES = new String[] {"Linear", "Distributed", "Step", "Organic", "Instant"};
@@ -257,8 +262,8 @@ public class ScaffoldAdjust extends Module {
         if (mc.player != null) {
             this.originalSlot = mc.player.inventory.selectedSlot;
             float yaw = mc.player.yaw;
-            float forward = this.forwardInput();
-            float strafe = this.strafeInput();
+            float forward = Utils.forwardInput();
+            float strafe = Utils.strafeInput();
             float angle = forward < 0.0F ? -45.0F : forward > 0.0F ? 45.0F : 90.0F;
             if (forward < 0.0F) {
                 yaw += 180.0F;
@@ -761,20 +766,12 @@ public class ScaffoldAdjust extends Module {
     }
 
     private boolean isMoving() {
-        return this.forwardInput() != 0.0F || this.strafeInput() != 0.0F;
-    }
-
-    private float forwardInput() {
-        return (mc.options.forwardKey.isPressed() ? 1.0F : 0.0F) - (mc.options.backKey.isPressed() ? 1.0F : 0.0F);
-    }
-
-    private float strafeInput() {
-        return (mc.options.leftKey.isPressed() ? 1.0F : 0.0F) - (mc.options.rightKey.isPressed() ? 1.0F : 0.0F);
+        return Utils.forwardInput() != 0.0F || Utils.strafeInput() != 0.0F;
     }
 
     private float getMovementDirection(float yaw) {
-        float forward = this.forwardInput();
-        float strafe = this.strafeInput();
+        float forward = Utils.forwardInput();
+        float strafe = Utils.strafeInput();
         if (forward < 0.0F) {
             yaw += 180.0F;
         }
@@ -1145,15 +1142,7 @@ public class ScaffoldAdjust extends Module {
         if (!this.changeSlot.isToggled() || !force) {
             return false;
         }
-        int best = -1;
-        int bestCount = 0;
-        for (int i = 0; i < 9; i++) {
-            ItemStack stack = player.inventory.getItem(i);
-            if (this.isUsableBlock(stack) && stack.size > bestCount) {
-                best = i;
-                bestCount = stack.size;
-            }
-        }
+        int best = Utils.bestHotbarSlot(this::isUsableBlock, stack -> stack.size);
         if (best == -1) {
             return false;
         }
@@ -1174,14 +1163,7 @@ public class ScaffoldAdjust extends Module {
     }
 
     private int getBlockCount() {
-        int count = 0;
-        for (int i = 0; i < 9; i++) {
-            ItemStack stack = mc.player.inventory.getItem(i);
-            if (this.isUsableBlock(stack)) {
-                count += stack.size;
-            }
-        }
-        return count;
+        return Utils.countHotbar(this::isUsableBlock);
     }
 
     // ================================================================ safe walk (SafeWalkHelper)
@@ -2192,13 +2174,13 @@ public class ScaffoldAdjust extends Module {
     private RotModel createSettingModel() {
         double max = this.maxAngle.getInput();
         switch ((int) this.rotationMode.getInput()) {
-            case 0:
+            case ROTATION_MODE_LINEAR:
                 return new LinearAngle(max + randomFloat(0.01F, 0.05F));
-            case 1:
+            case ROTATION_MODE_DISTRIBUTED:
                 return Distributed.INSTANCE;
-            case 2:
+            case ROTATION_MODE_STEP:
                 return new Step(max, Math.min(Math.max(max - 5.0, 5.0), this.stepAngle.getInput()));
-            case 3:
+            case ROTATION_MODE_ORGANIC:
                 return new Organic(max, this.driftIntensity.getInput(), this.jitterIntensity.getInput());
             default:
                 return Instant.INSTANCE;

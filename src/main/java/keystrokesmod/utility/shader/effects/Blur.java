@@ -38,7 +38,7 @@ public class Blur {
         }
 
         this.buffers.clear();
-        this.first = this.resize(null, false);
+        this.first = RenderUtils.createFrameBuffer(null, false);
         this.buffers.add(this.first);
 
         for (int i = 1; i <= n; i++) {
@@ -51,18 +51,6 @@ public class Blur {
             GlStateManager.bindTexture(0);
             this.buffers.add(fb);
         }
-    }
-
-    public RenderTarget resize(RenderTarget fb, boolean depth) {
-        if (fb != null && fb.viewWidth == mc.width && fb.viewHeight == mc.height) {
-            return fb;
-        }
-
-        if (fb != null) {
-            fb.destroyBuffers();
-        }
-
-        return new RenderTarget(mc.width, mc.height, depth);
     }
 
     public void pass(RenderTarget fb, int texture, Shader shader, float offset) {
@@ -81,7 +69,7 @@ public class Blur {
 
     public void startStencil() {
         this.destinationFramebuffer = this.currentFramebuffer();
-        this.stencil = this.resize(this.stencil, false);
+        this.stencil = RenderUtils.createFrameBuffer(this.stencil, false);
         this.stencil.clear();
         this.stencil.bindWrite(false);
     }

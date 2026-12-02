@@ -60,7 +60,8 @@ public class ScrollOffsetAnimation {
         return this.to;
     }
 
-    private static float expoOut(float t) {
+    /** Exponential ease-out: fast start, slow finish. {@code t} is clamped to 0-1. */
+    public static float expoOut(float t) {
         if (t <= 0.0F) {
             return 0.0F;
         } else {

@@ -7,6 +7,7 @@ import keystrokesmod.module.impl.world.AntiBot;
 import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.HudPosition;
 import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
 import net.minecraft.client.render.Window;
@@ -23,10 +24,18 @@ public class Radar extends Module {
     private final SliderSetting range;
     private final SliderSetting radarScale;
     private final ButtonSetting tracerLines;
-    private float posX = Float.NaN;
-    private float posY = Float.NaN;
-    private float relativePosX = Float.NaN;
-    private float relativePosY = Float.NaN;
+    private final HudPosition position =
+            new HudPosition((width, height) -> new float[] {DEFAULT_POS_X, DEFAULT_POS_Y}, new HudPosition.Size() {
+                @Override
+                public float width() {
+                    return Radar.this.getRadarSize();
+                }
+
+                @Override
+                public float height() {
+                    return Radar.this.getRadarSize();
+                }
+            });
 
     public Radar() {
         super("Radar", Module.category.render);
@@ -46,55 +55,44 @@ public class Radar extends Module {
     }
 
     public float getPosX() {
-        this.syncPositionToResolution();
-        return this.posX;
+        return this.position.getX();
     }
 
     public float getPosY() {
-        this.syncPositionToResolution();
-        return this.posY;
+        return this.position.getY();
     }
 
     public float getRelativePosX() {
-        this.syncPositionToResolution();
-        return this.relativePosX;
+        return this.position.getRelativeX();
     }
 
     public float getRelativePosY() {
-        this.syncPositionToResolution();
-        return this.relativePosY;
+        return this.position.getRelativeY();
     }
 
     public void setRelativePosition(float normalizedX, float normalizedY) {
-        this.relativePosX = normalizedX;
-        this.relativePosY = normalizedY;
-        this.syncPositionToResolution();
+        this.position.setRelative(normalizedX, normalizedY);
     }
 
     public void setAbsolutePosition(float absoluteX, float absoluteY) {
-        this.setAbsolutePosition(absoluteX, absoluteY, new Window(mc));
+        this.position.setAbsolute(absoluteX, absoluteY);
     }
 
     public void resetPosition() {
-        this.setAbsolutePosition(5.0F, 70.0F);
+        this.position.reset();
     }
 
     private void renderRadar(boolean editing) {
         Window resolution = new Window(mc);
-        this.syncPositionToResolution(resolution);
+        this.position.sync(resolution);
+        float x = this.position.getX();
+        float y = this.position.getY();
         float size = this.getRadarSize();
-        float centerX = this.posX + size / 2.0F;
-        float centerY = this.posY + size / 2.0F;
+        float centerX = x + size / 2.0F;
+        float centerY = y + size / 2.0F;
         float visualScale = this.getRadarScale();
         RenderUtils.drawRoundedGradientOutlinedRectangle(
-                this.posX,
-                this.posY,
-                this.posX + size,
-                this.posY + size,
-                8.0F * visualScale,
-                BACKGROUND_COLOR,
-                OUTLINE_COLOR,
-                OUTLINE_COLOR);
+                x, y, x + size, y + size, 8.0F * visualScale, BACKGROUND_COLOR, OUTLINE_COLOR, OUTLINE_COLOR);
         RenderUtils.drawPolygon(centerX, centerY + 2.0F * visualScale, 5.0F * visualScale, 3, Color.WHITE.getRGB());
         double selectedRange = this.range.getInput();
         double selectedRangeSquared = selectedRange * selectedRange;
@@ -124,15 +122,15 @@ public class Radar extends Module {
 
     private void drawTracer(double startX, double startY, double endX, double endY) {
         GL11.glPushMatrix();
-        GL11.glPushAttrib(1048575);
-        GL11.glEnable(3042);
-        GL11.glEnable(2848);
-        GL11.glDisable(2929);
-        GL11.glDisable(3553);
-        GL11.glBlendFunc(770, 771);
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glLineWidth(0.5F);
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-        GL11.glBegin(1);
+        GL11.glBegin(GL11.GL_LINES);
         GL11.glVertex2d(startX, startY);
         GL11.glVertex2d(endX, endY);
         GL11.glEnd();
@@ -148,47 +146,6 @@ public class Radar extends Module {
         return 100.0F * this.getRadarScale();
     }
 
-    private void syncPositionToResolution() {
-        this.syncPositionToResolution(new Window(mc));
-    }
-
-    private void syncPositionToResolution(Window resolution) {
-        int scaledWidth = Math.max(1, resolution.getWidth());
-        int scaledHeight = Math.max(1, resolution.getHeight());
-        if (Float.isNaN(this.relativePosX) || Float.isNaN(this.relativePosY)) {
-            if (!Float.isNaN(this.posX) && !Float.isNaN(this.posY)) {
-                this.relativePosX = this.posX / scaledWidth;
-                this.relativePosY = this.posY / scaledHeight;
-            } else {
-                this.relativePosX = 5.0F / scaledWidth;
-                this.relativePosY = 70.0F / scaledHeight;
-            }
-        }
-
-        this.posX = this.relativePosX * scaledWidth;
-        this.posY = this.relativePosY * scaledHeight;
-        this.clampPosition(resolution);
-    }
-
-    private void setAbsolutePosition(float absoluteX, float absoluteY, Window resolution) {
-        this.posX = absoluteX;
-        this.posY = absoluteY;
-        this.clampPosition(resolution);
-        this.updateRelativePosition(resolution);
-    }
-
-    private void clampPosition(Window resolution) {
-        float maxX = Math.max(0.0F, resolution.getWidth() - this.getRadarSize());
-        float maxY = Math.max(0.0F, resolution.getHeight() - this.getRadarSize());
-        this.posX = Math.max(0.0F, Math.min(maxX, this.posX));
-        this.posY = Math.max(0.0F, Math.min(maxY, this.posY));
-    }
-
-    private void updateRelativePosition(Window resolution) {
-        this.relativePosX = this.posX / Math.max(1, resolution.getWidth());
-        this.relativePosY = this.posY / Math.max(1, resolution.getHeight());
-    }
-
     private class EditScreen extends HudPositionEditor {
         private EditScreen() {
             super("Drag the radar to reposition it.", 10);
@@ -196,32 +153,32 @@ public class Radar extends Module {
 
         @Override
         protected void syncAnchor(Window window) {
-            Radar.this.syncPositionToResolution(window);
+            Radar.this.position.sync(window);
         }
 
         @Override
         protected float anchorX() {
-            return Radar.this.posX;
+            return Radar.this.position.getX();
         }
 
         @Override
         protected float anchorY() {
-            return Radar.this.posY;
+            return Radar.this.position.getY();
         }
 
         @Override
         protected void drawPreview(float x, float y, Window window) {
-            Radar.this.setAbsolutePosition(x, y, window);
+            Radar.this.position.setAbsolute(x, y, window);
             Radar.this.renderRadar(true);
         }
 
         @Override
         protected boolean hitsPreview(int mouseX, int mouseY) {
             float size = Radar.this.getRadarSize();
-            return mouseX >= Radar.this.posX
-                    && mouseX <= Radar.this.posX + size
-                    && mouseY >= Radar.this.posY
-                    && mouseY <= Radar.this.posY + size;
+            return mouseX >= Radar.this.position.getX()
+                    && mouseX <= Radar.this.position.getX() + size
+                    && mouseY >= Radar.this.position.getY()
+                    && mouseY <= Radar.this.position.getY() + size;
         }
 
         @Override

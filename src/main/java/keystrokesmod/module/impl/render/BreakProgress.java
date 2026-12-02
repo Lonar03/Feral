@@ -14,6 +14,9 @@ import net.minecraft.world.HitResult.Type;
 import org.lwjgl.opengl.GL11;
 
 public class BreakProgress extends Module {
+    private static final int MODE_PERCENTAGE = 0;
+    private static final int MODE_SECOND = 1;
+    private static final int MODE_DECIMAL = 2;
     private SliderSetting mode;
     private ButtonSetting manual;
     private ButtonSetting bedAura;
@@ -49,7 +52,7 @@ public class BreakProgress extends Module {
             GlStateManager.scalef(-0.02266667F, -0.02266667F, -0.02266667F);
             GlStateManager.depthMask(false);
             GlStateManager.disableDepthTest();
-            GL11.glEnable(3042);
+            GL11.glEnable(GL11.GL_BLEND);
             int colorAlpha = Utils.mergeAlpha(-1, Math.max(10, (int) (255.0F * this.progress)));
             mc.textRenderer.draw(
                     this.progressStr,
@@ -57,7 +60,7 @@ public class BreakProgress extends Module {
                     -3.0F,
                     this.fadeIn.isToggled() ? colorAlpha : -1,
                     true);
-            GL11.glDisable(3042);
+            GL11.glDisable(GL11.GL_BLEND);
             GlStateManager.enableDepthTest();
             GlStateManager.depthMask(true);
             GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
@@ -67,10 +70,10 @@ public class BreakProgress extends Module {
 
     private void setProgress() {
         switch ((int) this.mode.getInput()) {
-            case 0:
+            case MODE_PERCENTAGE:
                 this.progressStr = (int) (100.0 * (this.progress / 1.0)) + "%";
                 break;
-            case 1:
+            case MODE_SECOND:
                 double timeLeft = Utils.round(
                         (1.0F - this.progress)
                                 / BlockUtils.getBlockHardness(
@@ -79,7 +82,7 @@ public class BreakProgress extends Module {
                         1);
                 this.progressStr = timeLeft == 0.0 ? "0" : timeLeft + "s";
                 break;
-            case 2:
+            case MODE_DECIMAL:
                 this.progressStr = String.valueOf(Utils.round(this.progress, 2));
         }
     }

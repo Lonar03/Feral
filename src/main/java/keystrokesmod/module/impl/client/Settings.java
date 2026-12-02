@@ -8,6 +8,7 @@ import keystrokesmod.module.setting.impl.DescriptionSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.utility.CapeManager;
 import keystrokesmod.utility.HypixelMaps;
+import keystrokesmod.utility.ReloadResult;
 import keystrokesmod.utility.Theme;
 import keystrokesmod.utility.Utils;
 import keystrokesmod.utility.font.FontManager;
@@ -96,7 +97,7 @@ public class Settings extends Module {
     }
 
     private static void loadFonts() {
-        FontManager.ReloadResult result = FontManager.reloadCustomFonts();
+        ReloadResult result = FontManager.reloadCustomFonts();
         if (ModuleManager.hud != null) {
             ModuleManager.sort();
         }
@@ -112,7 +113,7 @@ public class Settings extends Module {
     }
 
     private static void loadCapes() {
-        CapeManager.ReloadResult result = CapeManager.reloadCustomCapes();
+        ReloadResult result = CapeManager.reloadCustomCapes();
         customCapes.setOptions(CapeManager.getCapeOptions());
         sendReloadMessage("cape", result.getLoaded(), result.getFailed());
     }

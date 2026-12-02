@@ -45,6 +45,18 @@ final class CommandValues {
         return out;
     }
 
+    /** Module names that start with {@code query}, ignoring case and spaces. */
+    static List<String> matchingModuleNames(String query) {
+        List<String> out = new ArrayList<>();
+        String normalized = normalize(query);
+        for (Module module : ModuleManager.modules) {
+            if (normalize(module.getName()).startsWith(normalized)) {
+                out.add(module.getName());
+            }
+        }
+        return out;
+    }
+
     private static String normalize(String value) {
         return value == null ? "" : value.replace(" ", "").toLowerCase();
     }

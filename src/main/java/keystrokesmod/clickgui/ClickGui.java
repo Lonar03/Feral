@@ -252,7 +252,7 @@ public class ClickGui extends Screen {
         float var31;
         float startX = cx - (var31 = width - spacing * scale) / 2.0F;
         float bob = (float) Math.sin(now * 0.0021) * 1.2F;
-        GL11.glEnable(3042);
+        GL11.glEnable(GL11.GL_BLEND);
         GlStateManager.blendFuncSeparate(770, 771, 1, 0);
         this.drawSparkles(cx, cy + 3.0F, var31 * 0.58F, 20.0F, intro, now);
         float px = startX;
@@ -295,7 +295,7 @@ public class ClickGui extends Screen {
         }
 
         RenderUtils.resetColor();
-        GL11.glDisable(3042);
+        GL11.glDisable(GL11.GL_BLEND);
     }
 
     public void drawSparkles(float cx, float cy, float rx, float ry, float intro, long now) {

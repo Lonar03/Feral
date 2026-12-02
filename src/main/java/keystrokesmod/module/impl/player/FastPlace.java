@@ -302,21 +302,13 @@ public class FastPlace extends Module {
     }
 
     public int getTotalBlocks() {
-        int totalBlocks = 0;
-        if (mc.player != null && mc.player.inventory != null) {
-            for (int i = 0; i < 9; i++) {
-                ItemStack stack = mc.player.inventory.items[i];
-                if (stack != null
-                        && stack.getItem() instanceof BlockItem
-                        && Utils.canBePlaced((BlockItem) stack.getItem())
-                        && stack.size > 0) {
-                    totalBlocks += stack.size;
-                }
-            }
-
-            return totalBlocks;
-        } else {
+        if (mc.player == null || mc.player.inventory == null) {
             return 0;
         }
+
+        return Utils.countHotbar(stack -> stack != null
+                && stack.getItem() instanceof BlockItem
+                && Utils.canBePlaced((BlockItem) stack.getItem())
+                && stack.size > 0);
     }
 }

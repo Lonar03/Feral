@@ -327,7 +327,7 @@ public class ScriptEvents {
         GlStateManager.alphaFunc(516, 0.1F);
         GlStateManager.blendFuncSeparate(770, 771, 1, 0);
         GL11.glLineWidth(1.0F);
-        GL11.glDisable(2848);
-        GL11.glDisable(3089);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
+        GL11.glDisable(GL11.GL_SCISSOR_TEST);
     }
 }

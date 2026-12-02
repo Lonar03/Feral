@@ -17,6 +17,10 @@ import net.minecraft.world.HitResult.Type;
 import org.lwjgl.input.Mouse;
 
 public class SumoFences extends Module {
+    private static final int BLOCK_TYPE_OAK_FENCE = 0;
+    private static final int BLOCK_TYPE_LEAVES = 1;
+    private static final int BLOCK_TYPE_GLASS = 2;
+    private static final int BLOCK_TYPE_BARRIER = 3;
     public SliderSetting fenceHeight;
     public SliderSetting blockType;
     private Timer timer;
@@ -189,16 +193,16 @@ public class SumoFences extends Module {
     @Override
     public void guiUpdate() {
         switch ((int) this.blockType.getInput()) {
-            case 0:
+            case BLOCK_TYPE_OAK_FENCE:
                 this.fenceState = Blocks.FENCE.defaultState();
                 break;
-            case 1:
+            case BLOCK_TYPE_LEAVES:
                 this.fenceState = Blocks.LEAVES.defaultState();
                 break;
-            case 2:
+            case BLOCK_TYPE_GLASS:
                 this.fenceState = Blocks.GLASS.defaultState();
                 break;
-            case 3:
+            case BLOCK_TYPE_BARRIER:
                 this.fenceState = Blocks.BARRIER.defaultState();
         }
     }

@@ -13,7 +13,6 @@ import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.ArmorStandEntity;
 import net.minecraft.entity.living.player.PlayerEntity;
 import net.minecraft.item.BlockItem;
-import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.BlockPos;
 
 public class BridgeInfo extends Module {
@@ -80,18 +79,9 @@ public class BridgeInfo extends Module {
                 }
             }
 
-            int blc2 = 0;
-
-            for (int i = 0; i < 9; i++) {
-                ItemStack stack = mc.player.inventory.getItem(i);
-                if (stack != null
-                        && stack.getItem() instanceof BlockItem
-                        && ((BlockItem) stack.getItem()).block.equals(Blocks.STAINED_HARDENED_CLAY)) {
-                    blc2 += stack.size;
-                }
-            }
-
-            this.blc = blc2;
+            this.blc = Utils.countHotbar(stack -> stack != null
+                    && stack.getItem() instanceof BlockItem
+                    && ((BlockItem) stack.getItem()).block.equals(Blocks.STAINED_HARDENED_CLAY));
         }
     }
 

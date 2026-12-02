@@ -161,9 +161,9 @@ public final class ProjectileTrajectoryRenderer {
                             -MathHelper.sin(pitch),
                             MathHelper.cos(yaw) * MathHelper.cos(pitch))
                     .normalize();
-            double posX = player.prevX + (player.x - player.prevX) * partialTicks;
-            double posY = player.prevY + (player.y - player.prevY) * partialTicks + player.getEyeHeight();
-            double posZ = player.prevZ + (player.z - player.prevZ) * partialTicks;
+            double posX = RenderUtils.lerpX(player, partialTicks);
+            double posY = RenderUtils.lerpY(player, partialTicks) + player.getEyeHeight();
+            double posZ = RenderUtils.lerpZ(player, partialTicks);
             posX -= MathHelper.cos(yaw) * 0.16F;
             posY -= 0.1F;
             posZ -= MathHelper.sin(yaw) * 0.16F;
@@ -222,9 +222,9 @@ public final class ProjectileTrajectoryRenderer {
             double viewerX = mc.getEntityRenderDispatcher().cameraX;
             double viewerY = mc.getEntityRenderDispatcher().cameraY;
             double viewerZ = mc.getEntityRenderDispatcher().cameraZ;
-            double startX = fireball.prevX + (fireball.x - fireball.prevX) * partialTicks;
-            double startY = fireball.prevY + (fireball.y - fireball.prevY) * partialTicks + fireball.height * 0.5;
-            double startZ = fireball.prevZ + (fireball.z - fireball.prevZ) * partialTicks;
+            double startX = RenderUtils.lerpX(fireball, partialTicks);
+            double startY = RenderUtils.lerpY(fireball, partialTicks) + fireball.height * 0.5;
+            double startZ = RenderUtils.lerpZ(fireball, partialTicks);
             Vec3d targetPosition = this.crossTarget && result.hitBlock()
                     ? result.getHitPosition()
                     : impactPosition.add(0.0, fireball.height * 0.5, 0.0);
@@ -245,15 +245,15 @@ public final class ProjectileTrajectoryRenderer {
             float green = fireballColor.getGreen() / 255.0F;
             float blue = fireballColor.getBlue() / 255.0F;
             GL11.glPushMatrix();
-            GL11.glEnable(3042);
-            GL11.glBlendFunc(770, 771);
-            GL11.glEnable(2848);
-            GL11.glDisable(3553);
-            GL11.glDisable(2929);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_LINE_SMOOTH);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
             GL11.glLineWidth(2.0F);
             GL11.glColor4f(red, green, blue, 1.0F);
-            GL11.glBegin(1);
+            GL11.glBegin(GL11.GL_LINES);
             GL11.glVertex3d(startX - viewerX, startY - viewerY, startZ - viewerZ);
             GL11.glVertex3d(targetPosition.x - viewerX, targetPosition.y - viewerY, targetPosition.z - viewerZ);
             GL11.glEnd();
@@ -279,10 +279,10 @@ public final class ProjectileTrajectoryRenderer {
             GL11.glLineWidth(1.0F);
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
             GL11.glDepthMask(true);
-            GL11.glEnable(2929);
-            GL11.glEnable(3553);
-            GL11.glDisable(2848);
-            GL11.glDisable(3042);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_LINE_SMOOTH);
+            GL11.glDisable(GL11.GL_BLEND);
             GL11.glPopMatrix();
         }
     }
@@ -456,27 +456,27 @@ public final class ProjectileTrajectoryRenderer {
             double viewerX = mc.getEntityRenderDispatcher().cameraX;
             double viewerY = mc.getEntityRenderDispatcher().cameraY;
             double viewerZ = mc.getEntityRenderDispatcher().cameraZ;
-            double startX = projectile.prevX + (projectile.x - projectile.prevX) * partialTicks;
-            double startY = projectile.prevY + (projectile.y - projectile.prevY) * partialTicks;
-            double startZ = projectile.prevZ + (projectile.z - projectile.prevZ) * partialTicks;
+            double startX = RenderUtils.lerpX(projectile, partialTicks);
+            double startY = RenderUtils.lerpY(projectile, partialTicks);
+            double startZ = RenderUtils.lerpZ(projectile, partialTicks);
             float red = color.getRed() / 255.0F;
             float green = color.getGreen() / 255.0F;
             float blue = color.getBlue() / 255.0F;
             GL11.glPushMatrix();
-            GL11.glEnable(3042);
-            GL11.glBlendFunc(770, 771);
-            GL11.glEnable(2848);
-            GL11.glDisable(3553);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_LINE_SMOOTH);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
             if (this.bowDepth && projectile == this.arrowPreview) {
-                GL11.glEnable(2929);
+                GL11.glEnable(GL11.GL_DEPTH_TEST);
             } else {
-                GL11.glDisable(2929);
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
             }
 
             GL11.glDepthMask(false);
             GL11.glLineWidth(2.0F);
             GL11.glColor4f(red, green, blue, 1.0F);
-            GL11.glBegin(3);
+            GL11.glBegin(GL11.GL_LINE_STRIP);
             GL11.glVertex3d(startX - viewerX, startY - viewerY, startZ - viewerZ);
 
             for (int i = 1; i < prediction.points.size(); i++) {
@@ -524,10 +524,10 @@ public final class ProjectileTrajectoryRenderer {
             GL11.glLineWidth(1.0F);
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
             GL11.glDepthMask(true);
-            GL11.glEnable(2929);
-            GL11.glEnable(3553);
-            GL11.glDisable(2848);
-            GL11.glDisable(3042);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_LINE_SMOOTH);
+            GL11.glDisable(GL11.GL_BLEND);
             GL11.glPopMatrix();
         }
     }
@@ -550,7 +550,7 @@ public final class ProjectileTrajectoryRenderer {
         double z = hitPos.z - camZ;
         GL11.glLineWidth(lineWidth);
         GL11.glColor4f(r, g, b, 1.0F);
-        GL11.glBegin(1);
+        GL11.glBegin(GL11.GL_LINES);
         switch (hitFace != null ? hitFace : Direction.UP) {
             case WEST:
             case EAST:
@@ -606,7 +606,7 @@ public final class ProjectileTrajectoryRenderer {
                     Vec3d rotatedArmAxisB = this.rotateMarkerAxis(armAxisB, armAxisA, cosine, -sine);
                     GL11.glLineWidth(2.0F);
                     GL11.glColor4f(red, green, blue, 1.0F);
-                    GL11.glBegin(1);
+                    GL11.glBegin(GL11.GL_LINES);
                     this.addMarkerSegment(
                             centerX, centerY, centerZ, rotatedArmAxisA, direction, viewerX, viewerY, viewerZ);
                     this.addMarkerSegment(

@@ -1,10 +1,6 @@
 package keystrokesmod.script;
 
 import java.io.File;
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -55,6 +51,7 @@ import keystrokesmod.script.packet.clientbound.SPacket;
 import keystrokesmod.script.packet.serverbound.CPacket;
 import keystrokesmod.script.packet.serverbound.PacketHandler;
 import keystrokesmod.utility.BlockUtils;
+import keystrokesmod.utility.KeyValueFile;
 import keystrokesmod.utility.PacketUtils;
 import keystrokesmod.utility.ReflectionUtils;
 import keystrokesmod.utility.RenderUtils;
@@ -697,71 +694,15 @@ public class ScriptDefaults {
     }
 
     public static class config {
-        private static String CONFIG_DIR =
-                ScriptDefaults.mc.gameDir + File.separator + "keystrokes" + File.separator + "script_config.txt";
-        private static String SEPARATOR = ":";
-        private static String SEPARATOR_FULL = SEPARATOR + " ";
-
-        private static void ensureConfigFileExists() throws IOException {
-            Path configPath = Paths.get(CONFIG_DIR);
-            if (Files.notExists(configPath)) {
-                Files.createDirectories(configPath.getParent());
-                Files.createFile(configPath);
-            }
-        }
+        private static final KeyValueFile FILE = new KeyValueFile(
+                ScriptDefaults.mc.gameDir + File.separator + "keystrokes" + File.separator + "script_config.txt");
 
         public static boolean set(String key, String value) {
-            if (key != null && !key.isEmpty()) {
-                key = key.replace(SEPARATOR, "");
-                String entry = key + SEPARATOR_FULL + value;
-
-                try {
-                    ensureConfigFileExists();
-                    Path configPath = new File(CONFIG_DIR).toPath();
-                    List<String> lines = new ArrayList<>(Files.readAllLines(configPath));
-                    boolean keyExists = false;
-
-                    for (int i = 0; i < lines.size(); i++) {
-                        String line = lines.get(i);
-                        if (line.startsWith(key + SEPARATOR_FULL)) {
-                            lines.set(i, entry);
-                            keyExists = true;
-                            break;
-                        }
-                    }
-
-                    if (!keyExists) {
-                        lines.add(entry);
-                    }
-
-                    Files.write(configPath, lines);
-                    return true;
-                } catch (IOException ex) {
-                    return false;
-                }
-            } else {
-                return false;
-            }
+            return FILE.set(key, value);
         }
 
         public static String get(String key) {
-            if (key != null && !key.isEmpty()) {
-                try {
-                    ensureConfigFileExists();
-                    Path configPath = new File(CONFIG_DIR).toPath();
-
-                    for (String line : Files.readAllLines(configPath)) {
-                        if (line.startsWith(key + SEPARATOR_FULL)) {
-                            return line.substring((key + SEPARATOR_FULL).length());
-                        }
-                    }
-                } catch (IOException var5) {
-                }
-
-                return null;
-            } else {
-                return null;
-            }
+            return FILE.get(key);
         }
     }
 
@@ -1618,9 +1559,9 @@ public class ScriptDefaults {
 
         public static void entity(Entity en, int color, float partialTicks, boolean outline, boolean shade) {
             net.minecraft.entity.Entity e = en.entity;
-            double x = e.prevX + (e.x - e.prevX) * partialTicks - ScriptDefaults.mc.getEntityRenderDispatcher().cameraX;
-            double y = e.prevY + (e.y - e.prevY) * partialTicks - ScriptDefaults.mc.getEntityRenderDispatcher().cameraY;
-            double z = e.prevZ + (e.z - e.prevZ) * partialTicks - ScriptDefaults.mc.getEntityRenderDispatcher().cameraZ;
+            double x = RenderUtils.lerpX(e, partialTicks) - ScriptDefaults.mc.getEntityRenderDispatcher().cameraX;
+            double y = RenderUtils.lerpY(e, partialTicks) - ScriptDefaults.mc.getEntityRenderDispatcher().cameraY;
+            double z = RenderUtils.lerpZ(e, partialTicks) - ScriptDefaults.mc.getEntityRenderDispatcher().cameraZ;
             Box bbox = e.getShape().grown(0.1, 0.1, 0.1);
             Box axis = new Box(
                     bbox.minX - e.x + x,
@@ -1630,10 +1571,10 @@ public class ScriptDefaults {
                     bbox.maxY - e.y + y,
                     bbox.maxZ - e.z + z);
             GL11.glPushMatrix();
-            GL11.glBlendFunc(770, 771);
-            GL11.glEnable(3042);
-            GL11.glDisable(3553);
-            GL11.glDisable(2929);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
             GL11.glLineWidth(2.0F);
             float a = (color >> 24 & 0xFF) / 255.0F;
@@ -1649,10 +1590,10 @@ public class ScriptDefaults {
                 RenderUtils.drawBoundingBox(axis, r, g, b);
             }
 
-            GL11.glEnable(3553);
-            GL11.glEnable(2929);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(true);
-            GL11.glDisable(3042);
+            GL11.glDisable(GL11.GL_BLEND);
             GL11.glPopMatrix();
         }
 
@@ -1700,7 +1641,7 @@ public class ScriptDefaults {
             if (image != null && image.isLoaded()) {
                 if (image.textureId == -1) {
                     DynamicTexture dynamicTexture = new DynamicTexture(image.bufferedImage);
-                    GL11.glTexParameteri(3553, 10240, 9728);
+                    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
                     dynamicTexture.upload();
                     image.textureId = dynamicTexture.getGlId();
                 }
@@ -1709,7 +1650,7 @@ public class ScriptDefaults {
                 GlStateManager.enableTexture();
                 GlStateManager.bindTexture(image.textureId);
                 GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
-                GL11.glTexParameteri(3553, 10240, 9728);
+                GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
                 Tesselator tessellator = Tesselator.getInstance();
                 BufferBuilder worldrenderer = tessellator.getBuffer();
                 worldrenderer.begin(7, DefaultVertexFormat.POSITION_TEX_COLOR);
@@ -1937,18 +1878,18 @@ public class ScriptDefaults {
 
         public static void line2D(double startX, double startY, double endX, double endY, float lineWidth, int color) {
             GL11.glPushMatrix();
-            GL11.glEnable(2848);
-            GL11.glDisable(3553);
-            GL11.glEnable(3042);
+            GL11.glEnable(GL11.GL_LINE_SMOOTH);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_BLEND);
             RenderUtils.glColor(color);
             GL11.glLineWidth(lineWidth);
-            GL11.glBegin(1);
+            GL11.glBegin(GL11.GL_LINES);
             GL11.glVertex2d(startX, startY);
             GL11.glVertex2d(endX, endY);
             GL11.glEnd();
-            GL11.glDisable(3042);
-            GL11.glEnable(3553);
-            GL11.glDisable(2848);
+            GL11.glDisable(GL11.GL_BLEND);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_LINE_SMOOTH);
             GL11.glPopMatrix();
         }
 
@@ -1979,22 +1920,22 @@ public class ScriptDefaults {
             float g = (color >> 8 & 0xFF) / 255.0F;
             float b = (color & 0xFF) / 255.0F;
             GL11.glPushMatrix();
-            GL11.glEnable(3042);
-            GL11.glEnable(2848);
-            GL11.glDisable(2929);
-            GL11.glDisable(3553);
-            GL11.glBlendFunc(770, 771);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glEnable(GL11.GL_LINE_SMOOTH);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glLineWidth(lineWidth);
             GlStateManager.color4f(r, g, b, a);
-            GL11.glBegin(2);
+            GL11.glBegin(GL11.GL_LINE_LOOP);
             GL11.glVertex3d(sx, sy, sz);
             GL11.glVertex3d(endX, endY, endZ);
             GL11.glEnd();
             GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GL11.glEnable(3553);
-            GL11.glEnable(2929);
-            GL11.glDisable(2848);
-            GL11.glDisable(3042);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
+            GL11.glDisable(GL11.GL_LINE_SMOOTH);
+            GL11.glDisable(GL11.GL_BLEND);
             GL11.glPopMatrix();
         }
 

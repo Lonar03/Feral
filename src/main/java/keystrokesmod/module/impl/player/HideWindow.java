@@ -9,6 +9,7 @@ import keystrokesmod.module.setting.impl.ColorSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.module.setting.impl.StringListSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.HudPosition;
 import keystrokesmod.utility.RenderUtils;
 import net.minecraft.client.gui.screen.game.inventory.InventoryMenuScreen;
 import net.minecraft.client.gui.screen.game.inventory.SurvivalInventoryScreen;
@@ -29,10 +30,7 @@ public class HideWindow extends Module {
     private final ButtonSetting whitelist;
     private final StringListSetting whitelistEntries;
     private InventoryMenuScreen hiddenGui;
-    private float posX = Float.NaN;
-    private float posY = Float.NaN;
-    private float relativePosX = Float.NaN;
-    private float relativePosY = Float.NaN;
+    private final HudPosition position = HudPosition.relative(0.5F, 0.05F);
 
     public HideWindow() {
         super("Hide Window", Module.category.player);
@@ -112,47 +110,41 @@ public class HideWindow extends Module {
     }
 
     public float getPosX() {
-        this.syncPosition();
-        return this.posX;
+        return this.position.getX();
     }
 
     public float getPosY() {
-        this.syncPosition();
-        return this.posY;
+        return this.position.getY();
     }
 
     public float getRelativePosX() {
-        this.syncPosition();
-        return this.relativePosX;
+        return this.position.getRelativeX();
     }
 
     public float getRelativePosY() {
-        this.syncPosition();
-        return this.relativePosY;
+        return this.position.getRelativeY();
     }
 
     public void setRelativePosition(float normalizedX, float normalizedY) {
-        this.relativePosX = normalizedX;
-        this.relativePosY = normalizedY;
-        this.syncPosition();
+        this.position.setRelative(normalizedX, normalizedY);
     }
 
     public void setAbsolutePosition(float absoluteX, float absoluteY) {
-        this.setAbsolutePosition(absoluteX, absoluteY, new Window(mc));
+        this.position.setAbsolute(absoluteX, absoluteY);
     }
 
     public void resetPosition() {
-        this.setRelativePosition(0.5F, 0.05F);
+        this.position.reset();
     }
 
     private void renderIcon(boolean editing) {
-        this.syncPosition();
+        this.position.sync();
         Identifier icon = RenderUtils.getIcon("/assets/keystrokesmod/textures/gui/tv_off.png");
         if (icon != null) {
             float scale = (float) this.iconScale.getInput();
             int size = Math.round(16.0F * scale);
-            float drawX = this.posX - size / 2.0F;
-            float drawY = this.posY - size / 2.0F;
+            float drawX = this.position.getX() - size / 2.0F;
+            float drawY = this.position.getY() - size / 2.0F;
             RenderUtils.drawIcon(icon, drawX, drawY, size, 0xFF000000 | this.iconColor.getRGB());
             if (editing) {
                 float outLeft = drawX - 2.0F;
@@ -165,36 +157,6 @@ public class HideWindow extends Module {
                 RenderUtils.drawRect(outRight - 1.0F, outTop, outRight, outBottom, -1);
             }
         }
-    }
-
-    private void syncPosition() {
-        this.syncPosition(new Window(mc));
-    }
-
-    private void syncPosition(Window resolution) {
-        int w = Math.max(1, resolution.getWidth());
-        int h = Math.max(1, resolution.getHeight());
-        if (Float.isNaN(this.relativePosX) || Float.isNaN(this.relativePosY)) {
-            if (!Float.isNaN(this.posX) && !Float.isNaN(this.posY)) {
-                this.relativePosX = this.posX / w;
-                this.relativePosY = this.posY / h;
-            } else {
-                this.relativePosX = 0.5F;
-                this.relativePosY = 0.05F;
-            }
-        }
-
-        this.posX = this.relativePosX * w;
-        this.posY = this.relativePosY * h;
-    }
-
-    private void setAbsolutePosition(float absoluteX, float absoluteY, Window resolution) {
-        this.posX = absoluteX;
-        this.posY = absoluteY;
-        int w = Math.max(1, resolution.getWidth());
-        int h = Math.max(1, resolution.getHeight());
-        this.relativePosX = absoluteX / w;
-        this.relativePosY = absoluteY / h;
     }
 
     private boolean matchesWhitelist(InventoryMenuScreen gui) {
@@ -232,22 +194,22 @@ public class HideWindow extends Module {
 
         @Override
         protected void syncAnchor(Window window) {
-            HideWindow.this.syncPosition(window);
+            HideWindow.this.position.sync(window);
         }
 
         @Override
         protected float anchorX() {
-            return HideWindow.this.posX;
+            return HideWindow.this.position.getX();
         }
 
         @Override
         protected float anchorY() {
-            return HideWindow.this.posY;
+            return HideWindow.this.position.getY();
         }
 
         @Override
         protected void drawPreview(float x, float y, Window window) {
-            HideWindow.this.setAbsolutePosition(x, y, window);
+            HideWindow.this.position.setAbsolute(x, y, window);
             HideWindow.this.renderIcon(true);
         }
 
@@ -255,10 +217,10 @@ public class HideWindow extends Module {
         protected boolean hitsPreview(int mouseX, int mouseY) {
             float scale = (float) HideWindow.this.iconScale.getInput();
             int size = Math.round(16.0F * scale);
-            float minX = HideWindow.this.posX - size / 2.0F - 2.0F;
-            float minY = HideWindow.this.posY - size / 2.0F - 2.0F;
-            float maxX = HideWindow.this.posX + size / 2.0F + 2.0F;
-            float maxY = HideWindow.this.posY + size / 2.0F + 2.0F;
+            float minX = HideWindow.this.position.getX() - size / 2.0F - 2.0F;
+            float minY = HideWindow.this.position.getY() - size / 2.0F - 2.0F;
+            float maxX = HideWindow.this.position.getX() + size / 2.0F + 2.0F;
+            float maxY = HideWindow.this.position.getY() + size / 2.0F + 2.0F;
             return mouseX >= minX && mouseX <= maxX && mouseY >= minY && mouseY <= maxY;
         }
 

@@ -178,13 +178,13 @@ public class BlockOverlay extends Module {
                 GlStateManager.disableDepthTest();
             }
 
-            GL11.glEnable(2848);
-            GL11.glHint(3154, 4354);
+            GL11.glEnable(GL11.GL_LINE_SMOOTH);
+            GL11.glHint(GL11.GL_LINE_SMOOTH_HINT, GL11.GL_NICEST);
             if (showOutline) {
                 GL11.glLineWidth((float) this.thickness.getInput());
             }
 
-            GL11.glShadeModel(7425);
+            GL11.glShadeModel(GL11.GL_SMOOTH);
 
             try {
                 drawOverlayGeometry(
@@ -202,9 +202,9 @@ public class BlockOverlay extends Module {
                         showOverlay,
                         showOutline);
             } finally {
-                GL11.glShadeModel(7424);
+                GL11.glShadeModel(GL11.GL_FLAT);
                 GL11.glLineWidth(2.0F);
-                GL11.glDisable(2848);
+                GL11.glDisable(GL11.GL_LINE_SMOOTH);
                 if (depthDisabled) {
                     GlStateManager.enableDepthTest();
                 }
@@ -238,18 +238,18 @@ public class BlockOverlay extends Module {
                     GlStateManager.disableDepthTest();
                 }
 
-                GL11.glEnable(2848);
-                GL11.glHint(3154, 4354);
+                GL11.glEnable(GL11.GL_LINE_SMOOTH);
+                GL11.glHint(GL11.GL_LINE_SMOOTH_HINT, GL11.GL_NICEST);
                 GL11.glLineWidth(lineWidth);
-                GL11.glShadeModel(7425);
+                GL11.glShadeModel(GL11.GL_SMOOTH);
 
                 try {
                     drawOverlayGeometry(
                             m, pos, box, null, vx, vy, vz, 0, 0, outlineArgbStart, outlineArgbEnd, false, true);
                 } finally {
-                    GL11.glShadeModel(7424);
+                    GL11.glShadeModel(GL11.GL_FLAT);
                     GL11.glLineWidth(2.0F);
-                    GL11.glDisable(2848);
+                    GL11.glDisable(GL11.GL_LINE_SMOOTH);
                     if (depthless) {
                         GlStateManager.enableDepthTest();
                     }

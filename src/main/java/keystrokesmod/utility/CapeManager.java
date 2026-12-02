@@ -64,7 +64,7 @@ public final class CapeManager {
         return textureIndex >= 0 && textureIndex < currentTextures.size() ? currentTextures.get(textureIndex) : null;
     }
 
-    public static synchronized CapeManager.ReloadResult reloadCustomCapes() {
+    public static synchronized ReloadResult reloadCustomCapes() {
         ensureCapeDirectory();
         deleteOldCustomTextures();
         List<String> optionNames = new ArrayList<>();
@@ -112,7 +112,7 @@ public final class CapeManager {
         capeTextures = Collections.unmodifiableList(textures);
         customCapeTextures = Collections.unmodifiableList(dynamicTextures);
         capeOptions = optionNames.toArray(new String[optionNames.size()]);
-        return new CapeManager.ReloadResult(loaded, failed);
+        return new ReloadResult(loaded, failed);
     }
 
     private static boolean isValidCape(BufferedImage image) {
@@ -174,24 +174,6 @@ public final class CapeManager {
         private BundledCape(String displayName, String fileName) {
             this.displayName = displayName;
             this.fileName = fileName;
-        }
-    }
-
-    public static final class ReloadResult {
-        private final int loaded;
-        private final int failed;
-
-        private ReloadResult(int loaded, int failed) {
-            this.loaded = loaded;
-            this.failed = failed;
-        }
-
-        public int getLoaded() {
-            return this.loaded;
-        }
-
-        public int getFailed() {
-            return this.failed;
         }
     }
 }

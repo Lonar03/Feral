@@ -152,7 +152,7 @@ public class ShaderUtils {
         Window sr = new Window(Minecraft.getInstance());
         float width = (float) sr.getScaledWidth();
         float height = (float) sr.getScaledHeight();
-        GL11.glBegin(7);
+        GL11.glBegin(GL11.GL_QUADS);
         GL11.glTexCoord2f(0.0F, 1.0F);
         GL11.glVertex2f(0.0F, 0.0F);
         GL11.glTexCoord2f(0.0F, 0.0F);
@@ -165,7 +165,7 @@ public class ShaderUtils {
     }
 
     public static void drawQuads(float x, float y, float width, float height) {
-        GL11.glBegin(7);
+        GL11.glBegin(GL11.GL_QUADS);
         GL11.glTexCoord2f(0.0F, 0.0F);
         GL11.glVertex2f(x, y);
         GL11.glTexCoord2f(0.0F, 1.0F);

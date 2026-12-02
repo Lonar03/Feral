@@ -7,6 +7,7 @@ import keystrokesmod.module.Module;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.OverlayEntityScans;
+import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
 import keystrokesmod.utility.WorldEntityScan.Kind;
 import net.minecraft.client.render.TextRenderer;
@@ -54,9 +55,9 @@ public class TNTTimer extends Module {
                 if (tnt != null && !tnt.removed) {
                     int fuse = bedwars ? tnt.fuseTimer - 28 : tnt.fuseTimer;
                     if (fuse >= 1) {
-                        double x = tnt.prevX + (tnt.x - tnt.prevX) * partialTicks - rm.cameraX;
-                        double y = tnt.prevY + (tnt.y - tnt.prevY) * partialTicks - rm.cameraY;
-                        double z = tnt.prevZ + (tnt.z - tnt.prevZ) * partialTicks - rm.cameraZ;
+                        double x = RenderUtils.lerpX(tnt, partialTicks) - rm.cameraX;
+                        double y = RenderUtils.lerpY(tnt, partialTicks) - rm.cameraY;
+                        double z = RenderUtils.lerpZ(tnt, partialTicks) - rm.cameraZ;
                         this.renderTimer(fr, rm, tnt, x, y, z, fuse, partialTicks, bedwars);
                     }
                 }

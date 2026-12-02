@@ -190,13 +190,12 @@ public class MurderMystery extends Module {
                         if (entityItem.getItem().size != 0) {
                             Item getItem = entityItem.getItem().getItem();
                             if (getItem != null && getItem == Items.GOLD_INGOT) {
-                                double n5 = entity.prevX + (entity.x - entity.prevX) * renderPartialTicks;
-                                double n6 = entity.prevY + (entity.y - entity.prevY) * renderPartialTicks;
-                                double n7 = entity.prevZ + (entity.z - entity.prevZ) * renderPartialTicks;
-                                double n8 = mc.player.prevX + (mc.player.x - mc.player.prevX) * renderPartialTicks - n5;
-                                double n9 = mc.player.prevY + (mc.player.y - mc.player.prevY) * renderPartialTicks - n6;
-                                double n10 =
-                                        mc.player.prevZ + (mc.player.z - mc.player.prevZ) * renderPartialTicks - n7;
+                                double n5 = RenderUtils.lerpX(entity, renderPartialTicks);
+                                double n6 = RenderUtils.lerpY(entity, renderPartialTicks);
+                                double n7 = RenderUtils.lerpZ(entity, renderPartialTicks);
+                                double n8 = RenderUtils.lerpX(mc.player, renderPartialTicks) - n5;
+                                double n9 = RenderUtils.lerpY(mc.player, renderPartialTicks) - n6;
+                                double n10 = RenderUtils.lerpZ(mc.player, renderPartialTicks) - n7;
                                 GlStateManager.pushMatrix();
                                 this.drawBox(n4, n5, n6, n7, MathHelper.sqrt(n8 * n8 + n9 * n9 + n10 * n10));
                                 GlStateManager.popMatrix();
@@ -231,11 +230,11 @@ public class MurderMystery extends Module {
         n5 -= mc.getEntityRenderDispatcher().cameraY;
         n6 -= mc.getEntityRenderDispatcher().cameraZ;
         GL11.glPushMatrix();
-        GL11.glBlendFunc(770, 771);
-        GL11.glEnable(3042);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_BLEND);
         GL11.glLineWidth(2.0F);
-        GL11.glDisable(3553);
-        GL11.glDisable(2929);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glDepthMask(false);
         float n8 = (n >> 16 & 0xFF) / 255.0F;
         float n9 = (n >> 8 & 0xFF) / 255.0F;
@@ -243,10 +242,10 @@ public class MurderMystery extends Module {
         float min = Math.min(Math.max(0.2F, (float) (0.01F * n7)), 0.4F);
         RenderUtils.drawBoundingBox(
                 new Box(n4 - min, n5, n6 - min, n4 + min, n5 + min * 2.0F, n6 + min), n8, n9, n10, 0.35F);
-        GL11.glEnable(3553);
-        GL11.glEnable(2929);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glDepthMask(true);
-        GL11.glDisable(3042);
+        GL11.glDisable(GL11.GL_BLEND);
         GL11.glPopMatrix();
     }
 

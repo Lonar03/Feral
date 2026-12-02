@@ -1044,6 +1044,7 @@ public class RotationUtils implements IMinecraftInstance {
         }
     }
 
+    /** Unit look vector for a rotation. Note the argument order: pitch first. */
     public static Vec3d getVectorForRotation(float pitch, float yaw) {
         float f = MathHelper.cos(-yaw * (float) (Math.PI / 180.0) - (float) Math.PI);
         float f1 = MathHelper.sin(-yaw * (float) (Math.PI / 180.0) - (float) Math.PI);

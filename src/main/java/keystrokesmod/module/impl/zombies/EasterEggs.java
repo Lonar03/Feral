@@ -121,7 +121,7 @@ public class EasterEggs extends Module {
         float g = this.color.getGreen() / 255.0F;
         float b = this.color.getBlue() / 255.0F;
         GL11.glPushMatrix();
-        GL11.glBlendFunc(770, 771);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GL11.glEnable(GL11.GL_BLEND);
         GL11.glLineWidth(2.0F);
         GL11.glDisable(GL11.GL_TEXTURE_2D);

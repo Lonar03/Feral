@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import keystrokesmod.clickgui.animation.ScrollOffsetAnimation;
 import keystrokesmod.event.ReceivePacketEvent;
 import keystrokesmod.module.Module;
 import keystrokesmod.module.setting.impl.ButtonSetting;
@@ -264,7 +265,7 @@ public class DamageTags extends Module {
             float bgOpacitySlider) {
         float progress = this.getProgress(tag, now);
         if (!(progress >= 1.0F)) {
-            float rise = this.expoOut(progress);
+            float rise = ScrollOffsetAnimation.expoOut(progress);
             float alpha = this.getAlpha(progress);
             if (!(alpha <= 0.0F)) {
                 double x = tag.x - viewerX;
@@ -436,25 +437,8 @@ public class DamageTags extends Module {
         return fracPart == 0 ? String.valueOf(intPart) : intPart + "." + fracPart;
     }
 
-    private float expoOut(float t) {
-        if (t <= 0.0F) {
-            return 0.0F;
-        } else {
-            return t >= 1.0F ? 1.0F : 1.0F - (float) Math.pow(2.0, -10.0 * t);
-        }
-    }
-
-    private String getSelectedFontName() {
-        if (this.font == null) {
-            return FontManager.getDefaultFontName();
-        }
-
-        int index = (int) Math.max(0.0, Math.min(this.font.getOptions().length - 1, this.font.getInput()));
-        return this.font.getOptions()[index];
-    }
-
     private FeralFontRenderer getDamageTagFontRenderer() {
-        return FontManager.getNametagRenderer(this.getSelectedFontName());
+        return FontManager.getNametagRenderer(FontManager.getSelectedFont(this.font));
     }
 
     private void resetState() {

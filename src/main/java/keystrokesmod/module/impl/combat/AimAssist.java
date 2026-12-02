@@ -19,6 +19,12 @@ import net.minecraft.entity.living.player.PlayerEntity;
 import org.lwjgl.input.Mouse;
 
 public class AimAssist extends Module {
+    private static final int MODE_NORMAL = 0;
+    private static final int MODE_SILENT = 1;
+    private static final int SORT_MODE_HEALTH = 0;
+    private static final int SORT_MODE_ANGLE = 1;
+    private static final int SORT_MODE_HURT_TIME = 2;
+    private static final int SORT_MODE_DISTANCE = 3;
     private SliderSetting mode;
     private SliderSetting aimAxis;
     private SliderSetting speed;
@@ -81,7 +87,7 @@ public class AimAssist extends Module {
 
     @Override
     public void guiUpdate() {
-        boolean normalMode = this.mode.getInput() == 0.0;
+        boolean normalMode = this.mode.is(MODE_NORMAL);
         this.ignoreManualAim.setVisible(normalMode, this);
         if (!normalMode) {
             this.stopNormalAim();
@@ -164,7 +170,7 @@ public class AimAssist extends Module {
     private boolean shouldIgnoreManualAim() {
         return this.isEnabled()
                 && this.normalAimRunning
-                && this.mode.getInput() == 0.0
+                && this.mode.is(MODE_NORMAL)
                 && this.ignoreManualAim.isToggled();
     }
 
@@ -197,7 +203,7 @@ public class AimAssist extends Module {
             if (ModuleManager.killAura != null && ModuleManager.killAura.isEnabled() && KillAura.target != null) {
                 return null;
             } else {
-                return !this.conditionsMet() ? null : this.getEnemy(this.mode.getInput() == 1.0);
+                return !this.conditionsMet() ? null : this.getEnemy(this.mode.is(MODE_SILENT));
             }
         } else {
             return null;
@@ -208,7 +214,7 @@ public class AimAssist extends Module {
     public void onClientRotation(ClientRotationEvent e) {
         if (ModuleManager.bedAura == null || !ModuleManager.bedAura.shouldOverrideMouseOver()) {
             if (ModuleManager.killAura == null || !ModuleManager.killAura.isEnabled() || KillAura.target == null) {
-                if (this.mode.getInput() != 0.0 && this.conditionsMet()) {
+                if (!this.mode.is(MODE_NORMAL) && this.conditionsMet()) {
                     Entity en = this.getEnemy(true);
                     if (en != null) {
                         int speedVal = (int) this.speed.getInput();
@@ -249,7 +255,7 @@ public class AimAssist extends Module {
     public void onUpdate() {
         if (ModuleManager.killAura != null && ModuleManager.killAura.isEnabled() && KillAura.target != null) {
             this.stopNormalAim();
-        } else if (this.mode.getInput() != 1.0 && this.conditionsMet()) {
+        } else if (!this.mode.is(MODE_SILENT) && this.conditionsMet()) {
             Entity en = this.getEnemy(false);
             if (en == null) {
                 this.stopNormalAim();
@@ -327,20 +333,20 @@ public class AimAssist extends Module {
 
         Comparator<PlayerEntity> primary;
         switch ((int) this.sortMode.getInput()) {
-            case 0:
+            case SORT_MODE_HEALTH:
                 primary = Comparator.comparingDouble(p -> p.getHealth() + p.getAbsorption());
                 break;
-            case 1:
+            case SORT_MODE_ANGLE:
                 primary = Comparator.comparingDouble(p -> {
                     double yawDelta = Math.abs(Utils.aimDifference(p, false));
                     double pitchDelta = Math.abs(Utils.pitchDifference(p, false));
                     return yawDelta + pitchDelta;
                 });
                 break;
-            case 2:
+            case SORT_MODE_HURT_TIME:
                 primary = Comparator.comparingInt(p -> p.damagedTimer);
                 break;
-            case 3:
+            case SORT_MODE_DISTANCE:
                 primary = Comparator.comparingDouble(p -> mc.player.squaredDistanceTo(p));
                 break;
             default:

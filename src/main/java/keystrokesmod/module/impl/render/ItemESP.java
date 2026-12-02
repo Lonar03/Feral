@@ -223,9 +223,9 @@ public class ItemESP extends Module {
             if (showLabels && names && (type.name == null || stack.hasCustomHoverName())) {
                 type.name = StringUtils.stripFormatting(stack.getHoverName());
             }
-            double x = entity.prevX + (entity.x - entity.prevX) * partial;
-            double y = entity.prevY + (entity.y - entity.prevY) * partial;
-            double z = entity.prevZ + (entity.z - entity.prevZ) * partial;
+            double x = RenderUtils.lerpX(entity, partial);
+            double y = RenderUtils.lerpY(entity, partial);
+            double z = RenderUtils.lerpZ(entity, partial);
             long key = this.block
                     .set(MathHelper.floor(x), MathHelper.floor(y), MathHelper.floor(z))
                     .toLong();

@@ -31,10 +31,10 @@ public final class GhostHandRenderState {
             ((Buffer) previousColor).clear();
             GL11.glGetFloat(32773, previousBlendColor);
             GL11.glGetFloat(2816, previousColor);
-            blendEnabled = GL11.glIsEnabled(3042);
-            cullEnabled = GL11.glIsEnabled(2884);
+            blendEnabled = GL11.glIsEnabled(GL11.GL_BLEND);
+            cullEnabled = GL11.glIsEnabled(GL11.GL_CULL_FACE);
             cullFace = GL11.glGetInteger(2885);
-            depthMask = GL11.glGetBoolean(2930);
+            depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
             depthFunction = GL11.glGetInteger(2932);
             sourceRgb = GL11.glGetInteger(32969);
             destinationRgb = GL11.glGetInteger(32968);

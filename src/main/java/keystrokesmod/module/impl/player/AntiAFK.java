@@ -12,6 +12,15 @@ import net.minecraft.client.gui.screen.game.ChatScreen;
 import net.minecraft.client.options.KeyBinding;
 
 public class AntiAFK extends Module {
+    private static final int AFK_NONE = 0;
+    private static final int AFK_WANDER = 1;
+    private static final int AFK_LATERAL_SHUFFLE = 2;
+    private static final int AFK_FORWARD = 3;
+    private static final int AFK_BACKWARD = 4;
+    private static final int SPIN_NONE = 0;
+    private static final int SPIN_RANDOM = 1;
+    private static final int SPIN_RIGHT = 2;
+    private static final int SPIN_LEFT = 3;
     private SliderSetting afk;
     private ButtonSetting jump;
     private ButtonSetting jumpWhenCollided;
@@ -55,7 +64,7 @@ public class AntiAFK extends Module {
             if (mc.screen == null || mc.screen instanceof ChatScreen) {
                 this.ticks--;
                 switch ((int) this.afk.getInput()) {
-                    case 1:
+                    case AFK_WANDER:
                         if (this.random) {
                             KeyBinding.set(
                                     mc.options.forwardKey.getKeyCode(),
@@ -72,27 +81,27 @@ public class AntiAFK extends Module {
                                     Utils.getRandom().nextBoolean());
                         }
                         break;
-                    case 2:
+                    case AFK_LATERAL_SHUFFLE:
                         KeyBinding.set(mc.options.rightKey.getKeyCode(), this.random);
                         KeyBinding.set(mc.options.leftKey.getKeyCode(), !this.random);
                         break;
-                    case 3:
+                    case AFK_FORWARD:
                         KeyBinding.set(mc.options.forwardKey.getKeyCode(), true);
                         break;
-                    case 4:
+                    case AFK_BACKWARD:
                         KeyBinding.set(mc.options.backKey.getKeyCode(), true);
                 }
 
                 switch ((int) this.spin.getInput()) {
-                    case 1:
+                    case SPIN_RANDOM:
                         mc.player.yaw = (float) (mc.player.yaw + this.c(this.random));
                         this.d();
                         break;
-                    case 2:
+                    case SPIN_RIGHT:
                         mc.player.yaw = (float) (mc.player.yaw + this.c(true));
                         this.d();
                         break;
-                    case 3:
+                    case SPIN_LEFT:
                         mc.player.yaw = (float) (mc.player.yaw + this.c(false));
                         this.d();
                 }

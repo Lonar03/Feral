@@ -6,6 +6,7 @@ import keystrokesmod.platform.ornithe.ForgeEvents.EventPriority;
 import keystrokesmod.platform.ornithe.ForgeEvents.RenderLivingEvent.Specials.Pre;
 import keystrokesmod.platform.ornithe.ForgeEvents.SubscribeEvent;
 import keystrokesmod.utility.OverlayEntityScans;
+import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
 import keystrokesmod.utility.WorldEntityScan.Kind;
 import net.minecraft.client.Minecraft;
@@ -48,9 +49,9 @@ public class HoloVis extends Module {
                 continue;
             }
 
-            double x = entity.prevX + (entity.x - entity.prevX) * partialTicks - rm.cameraX;
-            double y = entity.prevY + (entity.y - entity.prevY) * partialTicks - rm.cameraY;
-            double z = entity.prevZ + (entity.z - entity.prevZ) * partialTicks - rm.cameraZ;
+            double x = RenderUtils.lerpX(entity, partialTicks) - rm.cameraX;
+            double y = RenderUtils.lerpY(entity, partialTicks) - rm.cameraY;
+            double z = RenderUtils.lerpZ(entity, partialTicks) - rm.cameraZ;
             if (x * x + y * y + z * z <= MAX_DISTANCE_SQ) {
                 this.renderBrightName((ArmorStandEntity) entity, x, y, z);
             }

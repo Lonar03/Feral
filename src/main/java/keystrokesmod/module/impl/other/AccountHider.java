@@ -22,6 +22,7 @@ import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.GroupSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.module.setting.impl.TextSetting;
+import keystrokesmod.utility.ReloadResult;
 import keystrokesmod.utility.SkinManager;
 import keystrokesmod.utility.TextUtils;
 import keystrokesmod.utility.Utils;
@@ -121,7 +122,7 @@ public class AccountHider extends Module {
     }
 
     private static void loadSkins() {
-        SkinManager.ReloadResult result = SkinManager.reloadSkins();
+        ReloadResult result = SkinManager.reloadSkins();
         skin.setOptions(SkinManager.getSkinOptions());
         String message =
                 "&7Loaded &b" + result.getLoaded() + " &7custom skin" + (result.getLoaded() == 1 ? "" : "s") + ".";

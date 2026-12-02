@@ -95,18 +95,7 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         }
 
         public static boolean isPlaceable(Block block) {
-            return block == Blocks.GLASS
-                    || block.isOpaque()
-                            && block != Blocks.GRAVEL
-                            && block != Blocks.SAND
-                            && block != Blocks.SOUL_SAND
-                            && block != Blocks.TNT
-                            && block != Blocks.CRAFTING_TABLE
-                            && block != Blocks.FURNACE
-                            && block != Blocks.DISPENSER
-                            && block != Blocks.DROPPER
-                            && block != Blocks.NOTEBLOCK
-                            && block != Blocks.COMMAND_BLOCK;
+            return keystrokesmod.utility.BlockUtils.isNormalBlock(block);
         }
 
         public static boolean isBlockItem(ItemStack itemStack) {
@@ -351,29 +340,11 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         }
 
         public static float forwardInput() {
-            float f = 0.0F;
-            if (IMinecraftInstance.mc.options.forwardKey.isPressed()) {
-                f++;
-            }
-
-            if (IMinecraftInstance.mc.options.backKey.isPressed()) {
-                f--;
-            }
-
-            return f;
+            return keystrokesmod.utility.Utils.forwardInput();
         }
 
         public static float strafeInput() {
-            float f = 0.0F;
-            if (IMinecraftInstance.mc.options.leftKey.isPressed()) {
-                f++;
-            }
-
-            if (IMinecraftInstance.mc.options.rightKey.isPressed()) {
-                f--;
-            }
-
-            return f;
+            return keystrokesmod.utility.Utils.strafeInput();
         }
 
         public static boolean isMoving() {
@@ -594,13 +565,7 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         }
 
         public static Vec3d getVectorForRotation(float yaw, float pitch) {
-            float var6;
-            float f3 = MathHelper.cos((var6 = yaw * (float) (-Math.PI / 180.0)) - (float) Math.PI);
-            float f4 = MathHelper.sin(var6 - (float) Math.PI);
-            float var7;
-            float f5 = -MathHelper.cos(var7 = pitch * (float) (-Math.PI / 180.0));
-            float f6 = MathHelper.sin(var7);
-            return new Vec3d(f4 * f5, f6, f3 * f5);
+            return keystrokesmod.utility.RotationUtils.getVectorForRotation(pitch, yaw);
         }
 
         public static float[] searchBlockRotation(

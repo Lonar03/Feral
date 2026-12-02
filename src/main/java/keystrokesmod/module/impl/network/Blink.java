@@ -8,6 +8,7 @@ import keystrokesmod.lag.api.EnumLagDirection;
 import keystrokesmod.lag.api.LagRequest;
 import keystrokesmod.lag.timeout.ModuleBackedTimeout;
 import keystrokesmod.module.Module;
+import keystrokesmod.module.ModuleManager;
 import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.DescriptionSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
@@ -58,6 +59,12 @@ public class Blink extends Module {
 
     private Set<EnumLagDirection> lagDirectionsForMode() {
         return EnumLagDirection.forMode((int) this.mode.getInput());
+    }
+
+    /** True when Blink is on and holding back incoming packets. */
+    public static boolean isDelayingInbound() {
+        Blink blink = ModuleManager.blink;
+        return blink != null && blink.isEnabled() && blink.delaysInboundPackets();
     }
 
     public boolean delaysInboundPackets() {

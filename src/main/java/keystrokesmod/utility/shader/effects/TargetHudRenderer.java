@@ -117,10 +117,10 @@ public final class TargetHudRenderer {
 
             RenderUtils.roundedRectGradient(
                     bx1, by, (float) (bx2 + (bx1 - bx2) * (1.0 - d)), by + 5, 4.0F, c1, c1, c2, c2);
-            GL11.glEnable(3042);
+            GL11.glEnable(GL11.GL_BLEND);
             GlStateManager.blendFuncSeparate(770, 771, 1, 0);
             mc.textRenderer.draw(s, x, y, RenderUtils.withAlpha(TEXT, RenderUtils.clampAlpha(a)), true);
-            GL11.glDisable(3042);
+            GL11.glDisable(GL11.GL_BLEND);
             RenderUtils.resetColor();
         }
     }
@@ -216,10 +216,10 @@ public final class TargetHudRenderer {
                         bx1, y2, (float) (bx2 + (bx1 - bx2) * (1.0 - target)), y2 + 5, 4.0F, c1, c1, c2, c2);
             }
 
-            GL11.glEnable(3042);
+            GL11.glEnable(GL11.GL_BLEND);
             GlStateManager.blendFuncSeparate(770, 771, 1, 0);
             mc.textRenderer.draw(s, x, y, RenderUtils.withAlpha(TEXT, RenderUtils.clampAlpha(a)), true);
-            GL11.glDisable(3042);
+            GL11.glDisable(GL11.GL_BLEND);
         }
     }
 

@@ -57,9 +57,9 @@ public final class Render3D {
     public static void entityBox(Entity entity, int n, int n2, float f) {
         if (entity instanceof LivingEntity) {
             EntityRenderDispatcher rm = mc.getEntityRenderDispatcher();
-            double d4 = entity.prevX + (entity.x - entity.prevX) * f - rm.cameraX;
-            double d5 = entity.prevY + (entity.y - entity.prevY) * f - rm.cameraY;
-            double d6 = entity.prevZ + (entity.z - entity.prevZ) * f - rm.cameraZ;
+            double d4 = RenderUtils.lerpX(entity, f) - rm.cameraX;
+            double d5 = RenderUtils.lerpY(entity, f) - rm.cameraY;
+            double d6 = RenderUtils.lerpZ(entity, f) - rm.cameraZ;
             GlStateManager.pushMatrix();
             if (n == 3) {
                 GL11.glTranslated(d4, d5 - 0.2, d6);
@@ -110,26 +110,26 @@ public final class Render3D {
                         bb.maxX - entity.x + d4,
                         bb.maxY - entity.y + d5,
                         bb.maxZ - entity.z + d6);
-                GL11.glBlendFunc(770, 771);
-                GL11.glEnable(3042);
-                GL11.glDisable(3553);
-                GL11.glDisable(2929);
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GL11.glEnable(GL11.GL_BLEND);
+                GL11.glDisable(GL11.GL_TEXTURE_2D);
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
                 GL11.glDepthMask(false);
                 if (n == 1) {
                     GlStateManager.color4f(r, g, b, a);
-                    GL11.glEnable(2848);
+                    GL11.glEnable(GL11.GL_LINE_SMOOTH);
                     GL11.glLineWidth(2.0F);
                     WorldRenderer.renderOutlineShape(bb2);
-                    GL11.glDisable(2848);
+                    GL11.glDisable(GL11.GL_LINE_SMOOTH);
                 } else if (n == 2) {
                     filledBox(bb2, r, g, b, 0.37F);
                 }
 
                 RenderUtils.resetColor();
-                GL11.glEnable(3553);
-                GL11.glEnable(2929);
+                GL11.glEnable(GL11.GL_TEXTURE_2D);
+                GL11.glEnable(GL11.GL_DEPTH_TEST);
                 GL11.glDepthMask(true);
-                GL11.glDisable(3042);
+                GL11.glDisable(GL11.GL_BLEND);
             }
 
             GlStateManager.popMatrix();

@@ -6,18 +6,16 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import keystrokesmod.mixin.impl.accessor.IAccessorEntityArrow;
-import keystrokesmod.mixin.impl.accessor.IAccessorEntityRenderer;
-import keystrokesmod.mixin.impl.accessor.IAccessorMinecraft;
 import keystrokesmod.module.Module;
 import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.GroupSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.DirectionalArrowRenderer;
 import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
 import keystrokesmod.utility.font.FeralFontRenderer;
 import keystrokesmod.utility.font.FontManager;
-import net.minecraft.client.render.Window;
 import net.minecraft.client.render.platform.GlStateManager;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.projectile.ArrowEntity;
@@ -29,7 +27,6 @@ import net.minecraft.entity.projectile.SnowballEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.util.math.Vec3d;
-import org.lwjgl.opengl.GL11;
 
 public class Indicators extends Module {
     private GroupSetting items;
@@ -38,7 +35,7 @@ public class Indicators extends Module {
     private ButtonSetting renderFireballs;
     private ButtonSetting renderEggs;
     private ButtonSetting renderSnowballs;
-    private final RenderUtils.DirectionalGeometry geometry = new RenderUtils.DirectionalGeometry();
+    private final DirectionalArrowRenderer arrowRenderer = new DirectionalArrowRenderer();
     private SliderSetting arrow;
     private SliderSetting radius;
     private SliderSetting scale;
@@ -58,9 +55,7 @@ public class Indicators extends Module {
     public Indicators() {
         super("Indicators", Module.category.render);
         this.liteModule = true;
-        this.registerSetting(
-                this.arrow =
-                        new SliderSetting("Arrow", 0, new String[] {"Chevron", "Caret", "Greater than", "Triangle"}));
+        this.registerSetting(this.arrow = new SliderSetting("Arrow", 0, DirectionalArrowRenderer.STYLES));
         this.registerSetting(this.radius = new SliderSetting("Circle radius", 50.0, 30.0, 200.0, 5.0));
         this.registerSetting(this.scale = new SliderSetting("Sscale", 1.0, 0.5, 3.0, 0.1));
         this.registerSetting(this.font = FontManager.createFontSetting("Font"));
@@ -180,123 +175,42 @@ public class Indicators extends Module {
     }
 
     private void renderIndicatorFor(Entity en, ItemStack itemStack, float partialTicks) {
-        if (this.canRender(en)) {
-            if (this.shouldRender(en, itemStack)) {
-                if (!this.renderOnlyOffScreen.isToggled() || !RenderUtils.isInViewFrustum(en)) {
-                    Color colorForStack = this.getColorForItem(itemStack);
-                    int color = this.itemColors.isToggled() ? colorForStack.getRGB() : -1;
-                    RenderUtils.DirectionalGeometry geometry = this.geometry;
-                    geometry.interpolate(en, partialTicks);
-                    Window scaledResolution = new Window(mc);
-                    boolean render3D = this.tiltArrow.isToggled();
-                    Vec3d vec = null;
-                    if (!render3D) {
-                        ((IAccessorEntityRenderer) mc.gameRenderer)
-                                .callSetupCameraTransform(((IAccessorMinecraft) mc).getTimer().partialTick, 0);
-                        vec = RenderUtils.convertTo2D(scaledResolution.getScale(), geometry.x, geometry.y, geometry.z);
-                    }
+        if (!this.canRender(en) || this.renderOnlyOffScreen.isToggled() && RenderUtils.isInViewFrustum(en)) {
+            return;
+        }
 
-                    if (render3D || vec != null) {
-                        mc.gameRenderer.setupGuiState();
-                        Window res = new Window(mc);
-                        geometry.direction(
-                                render3D,
-                                vec,
-                                res.getWidth(),
-                                res.getHeight(),
-                                render3D ? mc.getEntityRenderDispatcher().cameraYaw : 0.0F);
-                        double radiusInput = this.radius.getInput();
-                        double scaleInput = this.scale.getInput();
-                        if (this.renderItem.isToggled()) {
-                            radiusInput += 20.0;
-                        }
+        int color =
+                this.itemColors.isToggled() ? this.getColorForItem(itemStack).getRGB() : -1;
+        double radiusInput = this.radius.getInput();
+        double scaleInput = this.scale.getInput();
+        if (this.renderItem.isToggled()) {
+            radiusInput += 20.0;
+        }
 
-                        if (geometry.inFrustum && geometry.hypotenuse < radiusInput + 15.0 * scaleInput) {
-                            return;
-                        }
-
-                        geometry.preparePlacement(res.getWidth(), res.getHeight());
-                        float tilt = RenderUtils.DirectionalGeometry.tilt(
-                                render3D, render3D ? mc.getEntityRenderDispatcher().cameraPitch : 0.0F);
-                        double verticalScale = Math.cos(Math.toRadians(tilt));
-                        double renderX = geometry.x(radiusInput);
-                        double renderY = geometry.y(radiusInput, verticalScale);
-                        GlStateManager.pushMatrix();
-                        GlStateManager.translated(renderX, renderY, 0.0);
-                        GlStateManager.rotatef(tilt, 1.0F, 0.0F, 0.0F);
-                        GlStateManager.rotatef((float) geometry.rotation, 0.0F, 0.0F, 1.0F);
-                        GlStateManager.scaled(scaleInput, scaleInput, scaleInput);
-                        int arrowInput = (int) this.arrow.getInput();
-                        if (arrowInput == 0) {
-                            if (color == -1) {
-                                GL11.glColor3d(1.0, 1.0, 1.0);
-                            } else {
-                                GL11.glColor3d(
-                                        colorForStack.getRed(), colorForStack.getGreen(), colorForStack.getBlue());
-                            }
-
-                            GL11.glEnable(3042);
-                            GL11.glDisable(3553);
-                            GL11.glBlendFunc(770, 771);
-                            GL11.glEnable(2848);
-                            double halfAngle = 0.61086524F;
-                            double size = 9.0;
-                            double offsetY = 5.0;
-                            GL11.glLineWidth((float) (3.0 * scaleInput));
-                            GL11.glBegin(3);
-                            GL11.glVertex2d(Math.sin(-halfAngle) * size, Math.cos(-halfAngle) * size - offsetY);
-                            GL11.glVertex2d(0.0, -offsetY);
-                            GL11.glVertex2d(Math.sin(halfAngle) * size, Math.cos(halfAngle) * size - offsetY);
-                            GL11.glEnd();
-                            GL11.glEnable(3553);
-                            GL11.glDisable(3042);
-                            GL11.glDisable(2848);
-                        } else if (arrowInput == 1) {
-                            RenderUtils.drawFilledCaret(10.0 / scaledResolution.getScale(), color);
-                        } else if (arrowInput == 2) {
-                            GlStateManager.rotatef(-90.0F, 0.0F, 0.0F, 1.0F);
-                            GlStateManager.scaled(1.5, 1.5, 1.5);
-                            FeralFontRenderer fr = this.getIndicatorFontRenderer();
-                            fr.drawString(">", -2.0F, -4.0F, color, false);
-                        } else if (arrowInput == 3) {
-                            RenderUtils.draw2DPolygon(0.0, 0.0, 5.0, 3, Utils.mergeAlpha(color, 255));
-                        }
-
-                        GlStateManager.popMatrix();
-                        renderX = geometry.x(radiusInput - 13.0 * scaleInput);
-                        renderY = geometry.y(radiusInput - 13.0 * scaleInput, verticalScale);
-                        GlStateManager.pushMatrix();
-                        GlStateManager.translated(renderX, renderY, 0.0);
-                        GlStateManager.scaled(0.8 * scaleInput, 0.8 * scaleInput, 0.8 * scaleInput);
-                        if (this.renderDistance.isToggled()) {
-                            String text = (int) mc.player.distanceTo(en) + "m";
-                            FeralFontRenderer fr = this.getIndicatorFontRenderer();
-                            fr.drawString(text, -fr.getStringWidth(text) / 2, -4.0F, -1, true);
-                        }
-
-                        GlStateManager.popMatrix();
-                        if (this.renderItem.isToggled() && itemStack != null) {
-                            GlStateManager.pushMatrix();
-                            if (itemStack.getItem() == Items.ARROW) {
-                                renderX = geometry.x(radiusInput - 26.0 * Math.max(1.0, scaleInput));
-                                renderY = geometry.y(radiusInput - 26.0 * Math.max(1.0, scaleInput), verticalScale);
-                                GlStateManager.translated(renderX, renderY, 0.0);
-                                GlStateManager.scalef(1.0F, 1.0F, 1.0F);
-                                GlStateManager.rotatef((float) geometry.rotation - 45.0F, 0.0F, 0.0F, 1.0F);
-                                mc.getItemRenderer().renderGuiItemModel(itemStack, -12, -4);
-                            } else {
-                                renderX = geometry.x(radiusInput - 29.0 * Math.max(1.0, scaleInput));
-                                renderY = geometry.y(radiusInput - 29.0 * Math.max(1.0, scaleInput), verticalScale);
-                                GlStateManager.translated(renderX, renderY, 0.0);
-                                GlStateManager.scalef(1.0F, 1.0F, 1.0F);
-                                mc.getItemRenderer().renderGuiItemModel(itemStack, -8, -9);
-                            }
-
-                            GlStateManager.popMatrix();
-                        }
-                    }
-                }
+        boolean rendered = this.arrowRenderer.render(
+                en,
+                partialTicks,
+                (int) this.arrow.getInput(),
+                radiusInput,
+                scaleInput,
+                this.tiltArrow.isToggled(),
+                color,
+                this.renderDistance.isToggled(),
+                this.getIndicatorFontRenderer());
+        if (rendered && this.renderItem.isToggled() && itemStack != null) {
+            GlStateManager.pushMatrix();
+            if (itemStack.getItem() == Items.ARROW) {
+                double itemRadius = radiusInput - 26.0 * Math.max(1.0, scaleInput);
+                GlStateManager.translated(this.arrowRenderer.x(itemRadius), this.arrowRenderer.y(itemRadius), 0.0);
+                GlStateManager.rotatef((float) this.arrowRenderer.rotation() - 45.0F, 0.0F, 0.0F, 1.0F);
+                mc.getItemRenderer().renderGuiItemModel(itemStack, -12, -4);
+            } else {
+                double itemRadius = radiusInput - 29.0 * Math.max(1.0, scaleInput);
+                GlStateManager.translated(this.arrowRenderer.x(itemRadius), this.arrowRenderer.y(itemRadius), 0.0);
+                mc.getItemRenderer().renderGuiItemModel(itemStack, -8, -9);
             }
+
+            GlStateManager.popMatrix();
         }
     }
 
@@ -312,20 +226,7 @@ public class Indicators extends Module {
         }
     }
 
-    private boolean shouldRender(Entity en, ItemStack stack) {
-        return true;
-    }
-
-    private String getSelectedFontName() {
-        if (this.font == null) {
-            return FontManager.getDefaultFontName();
-        }
-
-        int index = (int) Math.max(0.0, Math.min(this.font.getOptions().length - 1, this.font.getInput()));
-        return this.font.getOptions()[index];
-    }
-
     private FeralFontRenderer getIndicatorFontRenderer() {
-        return FontManager.getNametagRenderer(this.getSelectedFontName());
+        return FontManager.getNametagRenderer(FontManager.getSelectedFont(this.font));
     }
 }

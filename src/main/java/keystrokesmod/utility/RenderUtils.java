@@ -1295,6 +1295,71 @@ public class RenderUtils implements IMinecraftInstance {
         setColor(n);
     }
 
+    /**
+     * {@code GL11.glColor4f} with the RGB of {@code rgb} and the given alpha (the int's own alpha is ignored). Calls GL
+     * directly like the code it replaces, so it doesn't go through GlStateManager's color cache.
+     */
+    public static void glColor(int rgb, float alpha) {
+        GL11.glColor4f((rgb >> 16 & 0xFF) / 255.0F, (rgb >> 8 & 0xFF) / 255.0F, (rgb & 0xFF) / 255.0F, alpha);
+    }
+
+    /** GL state for text drawn in the world (nametags, overlays): no lighting or depth, blended, white. */
+    public static void prepareWorldTextState() {
+        GlStateManager.disableLighting();
+        GlStateManager.disableDepthTest();
+        GlStateManager.depthMask(false);
+        GlStateManager.enableTexture();
+        GlStateManager.enableAlphaTest();
+        GlStateManager.alphaFunc(GL11.GL_GREATER, 0.1F);
+        GlStateManager.enableBlend();
+        GlStateManager.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+        GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL11.GL_TEXTURE_ENV_MODE, GL11.GL_MODULATE);
+        GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+    }
+
+    /** Entity x between the last two ticks, where it's drawn this frame. */
+    public static double lerpX(Entity entity, double partialTicks) {
+        return entity.prevX + (entity.x - entity.prevX) * partialTicks;
+    }
+
+    /** Entity y between the last two ticks, where it's drawn this frame. */
+    public static double lerpY(Entity entity, double partialTicks) {
+        return entity.prevY + (entity.y - entity.prevY) * partialTicks;
+    }
+
+    /** Entity z between the last two ticks, where it's drawn this frame. */
+    public static double lerpZ(Entity entity, double partialTicks) {
+        return entity.prevZ + (entity.z - entity.prevZ) * partialTicks;
+    }
+
+    /** The 2D ESP box: two dark outlines with a {@code rgb} colored one between them, in screen coordinates. */
+    public static void draw2DEspBox(double minX, double minY, double maxX, double maxY, int rgb) {
+        GL11.glPushMatrix();
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glLineWidth(1.0F);
+        GL11.glColor4f(0.0F, 0.0F, 0.0F, 0.4F);
+        drawLineLoopRect(minX, minY, maxX, maxY, 0.0);
+        drawLineLoopRect(minX, minY, maxX, maxY, 1.0);
+        glColor(rgb, 1.0F);
+        drawLineLoopRect(minX, minY, maxX, maxY, 0.5);
+        GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
+        GL11.glPopMatrix();
+    }
+
+    private static void drawLineLoopRect(double minX, double minY, double maxX, double maxY, double inset) {
+        GL11.glBegin(GL11.GL_LINE_LOOP);
+        GL11.glVertex2d(minX + inset, minY + inset);
+        GL11.glVertex2d(maxX - inset, minY + inset);
+        GL11.glVertex2d(maxX - inset, maxY - inset);
+        GL11.glVertex2d(minX + inset, maxY - inset);
+        GL11.glEnd();
+    }
+
     public static void drawRoundedGradientOutlinedRectangle(
             float x, float y, float x2, float y2, float radius, int n6, int n7, int n8) {
         roundedRectBorder(x, y, x2, y2, radius, n6, n7, n8);

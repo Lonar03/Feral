@@ -17,7 +17,7 @@ public class Toggle extends Command {
         if (input.argumentCount() == 0) {
             this.syntaxError();
         } else {
-            Module module = this.findModule(input.joinArguments(0));
+            Module module = CommandValues.findModule(input.joinArguments(0));
             if (module == null) {
                 this.replyWithHeader("&cModule not found.");
             } else if (!module.canBeEnabled()) {
@@ -47,21 +47,5 @@ public class Toggle extends Command {
     @Override
     public int getSuggestionArgumentStart(CommandInput input) {
         return 0;
-    }
-
-    private Module findModule(String query) {
-        String normalizedQuery = this.normalize(query);
-
-        for (Module module : ModuleManager.modules) {
-            if (this.normalize(module.getName()).equals(normalizedQuery)) {
-                return module;
-            }
-        }
-
-        return null;
-    }
-
-    private String normalize(String value) {
-        return value == null ? "" : value.replace(" ", "").toLowerCase();
     }
 }

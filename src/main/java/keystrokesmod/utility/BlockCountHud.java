@@ -11,80 +11,37 @@ import net.minecraft.client.render.platform.GlStateManager;
 public final class BlockCountHud {
     private final Minecraft mc;
     private final IntSupplier count;
-    private float posX = Float.NaN;
-    private float posY = Float.NaN;
-    private float relativePosX = Float.NaN;
-    private float relativePosY = Float.NaN;
+    private final HudPosition position;
 
     public BlockCountHud(Minecraft mc, IntSupplier count) {
         this.mc = mc;
         this.count = count;
+        this.position = new HudPosition((width, height) ->
+                new float[] {width / 2.0F + 9.0F, height / 2.0F - mc.textRenderer.fontHeight / 2.0F + 1.0F});
     }
 
     public float getPosX() {
-        syncPosition();
-        return posX;
+        return position.getX();
     }
 
     public float getPosY() {
-        syncPosition();
-        return posY;
+        return position.getY();
     }
 
     public float getRelativePosX() {
-        syncPosition();
-        return relativePosX;
+        return position.getRelativeX();
     }
 
     public float getRelativePosY() {
-        syncPosition();
-        return relativePosY;
+        return position.getRelativeY();
     }
 
     public void setRelativePosition(float normalizedX, float normalizedY) {
-        relativePosX = normalizedX;
-        relativePosY = normalizedY;
-        syncPosition();
+        position.setRelative(normalizedX, normalizedY);
     }
 
     public void setAbsolutePosition(float absoluteX, float absoluteY) {
-        setAbsolutePosition(absoluteX, absoluteY, new Window(mc));
-    }
-
-    private void setAbsolutePosition(float absoluteX, float absoluteY, Window resolution) {
-        posX = absoluteX;
-        posY = absoluteY;
-        int w = Math.max(1, resolution.getWidth());
-        int h = Math.max(1, resolution.getHeight());
-        relativePosX = absoluteX / w;
-        relativePosY = absoluteY / h;
-    }
-
-    private void resetPosition() {
-        relativePosX = Float.NaN;
-        relativePosY = Float.NaN;
-        posX = Float.NaN;
-        posY = Float.NaN;
-        syncPosition();
-    }
-
-    private void syncPosition() {
-        syncPosition(new Window(mc));
-    }
-
-    private void syncPosition(Window resolution) {
-        int w = Math.max(1, resolution.getWidth());
-        int h = Math.max(1, resolution.getHeight());
-        if (Float.isNaN(relativePosX) || Float.isNaN(relativePosY)) {
-            if (Float.isNaN(posX) || Float.isNaN(posY)) {
-                posX = w / 2.0F + 9.0F;
-                posY = h / 2.0F - mc.textRenderer.fontHeight / 2.0F + 1.0F;
-            }
-            relativePosX = posX / w;
-            relativePosY = posY / h;
-        }
-        posX = relativePosX * w;
-        posY = relativePosY * h;
+        position.setAbsolute(absoluteX, absoluteY);
     }
 
     public void render(int alpha) {
@@ -108,11 +65,12 @@ public final class BlockCountHud {
         }
         int colorAlpha = Utils.mergeAlpha(-1, alpha);
         Window scaledResolution = new Window(mc);
-        syncPosition(scaledResolution);
+        position.sync(scaledResolution);
         GlStateManager.pushMatrix();
         GlStateManager.enableBlend();
         GlStateManager.blendFunc(770, 771);
-        mc.textRenderer.drawWithShadow(color + blocks + " §rblock" + (blocks == 1 ? "" : "s"), posX, posY, colorAlpha);
+        mc.textRenderer.drawWithShadow(
+                color + blocks + " §rblock" + (blocks == 1 ? "" : "s"), position.getX(), position.getY(), colorAlpha);
         GlStateManager.disableBlend();
         GlStateManager.popMatrix();
     }
@@ -128,22 +86,22 @@ public final class BlockCountHud {
 
         @Override
         protected void syncAnchor(Window window) {
-            syncPosition(window);
+            position.sync(window);
         }
 
         @Override
         protected float anchorX() {
-            return posX;
+            return position.getX();
         }
 
         @Override
         protected float anchorY() {
-            return posY;
+            return position.getY();
         }
 
         @Override
         protected void drawPreview(float x, float y, Window window) {
-            setAbsolutePosition(x, y, window);
+            position.setAbsolute(x, y, window);
             BlockCountHud.this.render(255, true);
         }
 
@@ -156,16 +114,16 @@ public final class BlockCountHud {
             String text = blocks + " block" + (blocks == 1 ? "" : "s");
             int textWidth = this.textRenderer.getWidth(text);
             int textHeight = this.textRenderer.fontHeight;
-            float minX = posX - 2.0F;
-            float minY = posY - 2.0F;
-            float maxX = posX + textWidth + 2.0F;
-            float maxY = posY + textHeight + 2.0F;
+            float minX = position.getX() - 2.0F;
+            float minY = position.getY() - 2.0F;
+            float maxX = position.getX() + textWidth + 2.0F;
+            float maxY = position.getY() + textHeight + 2.0F;
             return mouseX >= minX && mouseX <= maxX && mouseY >= minY && mouseY <= maxY;
         }
 
         @Override
         protected void resetAnchor() {
-            resetPosition();
+            position.reset();
         }
     }
 }

@@ -429,7 +429,7 @@ public class CategoryComponent {
         float scissorBottom = extra - 1.0F;
         float moduleAreaHeight = Math.max(0.0F, scissorBottom - moduleAreaTop);
         if (this.opened || this.smoothTimer != null) {
-            GL11.glEnable(3089);
+            GL11.glEnable(GL11.GL_SCISSOR_TEST);
             RenderUtils.scissor(0.0, moduleAreaTop, this.x + this.width + 4.0F, moduleAreaHeight);
             float scrollOffset = this.moduleY - this.y;
             GL11.glPushMatrix();
@@ -440,7 +440,7 @@ public class CategoryComponent {
             }
 
             GL11.glPopMatrix();
-            GL11.glDisable(3089);
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
         }
 
         GL11.glPopMatrix();

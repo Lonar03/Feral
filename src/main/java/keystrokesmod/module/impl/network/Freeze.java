@@ -98,7 +98,7 @@ public class Freeze extends Module {
         } else if (mc.isSingleplayer()) {
             Utils.sendMessage("&cCan't enable Freeze in singleplayer.");
             this.disable();
-        } else if (blinksInbound()) {
+        } else if (Blink.isDelayingInbound()) {
             Utils.sendMessage("&cConflicted modules, disable blink or use outbound-only.");
             this.disable();
         } else {
@@ -366,10 +366,10 @@ public class Freeze extends Module {
             if (drawArrow || drawText) {
                 Window resolution = new Window(mc);
                 int themeColor = Theme.getGradient(Theme.DEFAULT_THEME_INDEX, 0.0);
-                boolean blend = GL11.glIsEnabled(3042);
-                boolean texture = GL11.glIsEnabled(3553);
-                boolean alphaTest = GL11.glIsEnabled(3008);
-                boolean lineSmooth = GL11.glIsEnabled(2848);
+                boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
+                boolean texture = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
+                boolean alphaTest = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
+                boolean lineSmooth = GL11.glIsEnabled(GL11.GL_LINE_SMOOTH);
                 float lineWidth = GL11.glGetFloat(2849);
                 int sourceRGB = GL11.glGetInteger(32969);
                 int destinationRGB = GL11.glGetInteger(32968);
@@ -398,9 +398,9 @@ public class Freeze extends Module {
                 } finally {
                     GL11.glLineWidth(lineWidth);
                     if (lineSmooth) {
-                        GL11.glEnable(2848);
+                        GL11.glEnable(GL11.GL_LINE_SMOOTH);
                     } else {
-                        GL11.glDisable(2848);
+                        GL11.glDisable(GL11.GL_LINE_SMOOTH);
                     }
 
                     if (texture) {
@@ -445,7 +445,7 @@ public class Freeze extends Module {
         float y4 = y2 - cos * 3.0F - sin * 1.95F;
         GlStateManager.disableTexture();
         GlStateManager.disableAlphaTest();
-        GL11.glEnable(2848);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
         GL11.glLineWidth(3.5F);
         GlStateManager.color4f(0.0F, 0.0F, 0.0F, 0.6901961F);
         this.drawArrowLines(x1, y1, x2, y2, x3, y3, x4, y4);
@@ -456,7 +456,7 @@ public class Freeze extends Module {
                 (themeColor & 0xFF) / 255.0F,
                 1.0F);
         this.drawArrowLines(x1, y1, x2, y2, x3, y3, x4, y4);
-        GL11.glBegin(7);
+        GL11.glBegin(GL11.GL_QUADS);
         GL11.glVertex2f(centerX - 1.75F, centerY - 1.75F);
         GL11.glVertex2f(centerX + 1.75F, centerY - 1.75F);
         GL11.glVertex2f(centerX + 1.75F, centerY + 1.75F);
@@ -465,7 +465,7 @@ public class Freeze extends Module {
     }
 
     private void drawArrowLines(float x1, float y1, float x2, float y2, float x3, float y3, float x4, float y4) {
-        GL11.glBegin(1);
+        GL11.glBegin(GL11.GL_LINES);
         GL11.glVertex2f(x1, y1);
         GL11.glVertex2f(x2, y2);
         GL11.glVertex2f(x2, y2);
@@ -473,11 +473,6 @@ public class Freeze extends Module {
         GL11.glVertex2f(x2, y2);
         GL11.glVertex2f(x4, y4);
         GL11.glEnd();
-    }
-
-    private static boolean blinksInbound() {
-        Blink blink = ModuleManager.blink;
-        return blink != null && blink.isEnabled() && blink.delaysInboundPackets();
     }
 
     @Override

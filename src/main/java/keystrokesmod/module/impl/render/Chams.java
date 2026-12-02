@@ -51,7 +51,7 @@ public class Chams extends Module {
         } else {
             if (this.shouldRenderThroughWalls(entity)) {
                 this.renderingPlayers.add(entity);
-                GL11.glEnable(32823);
+                GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
                 GL11.glPolygonOffset(1.0F, -4000000.0F);
             }
         }
@@ -65,7 +65,7 @@ public class Chams extends Module {
     }
 
     private void resetPolygonOffset() {
-        GL11.glDisable(32823);
+        GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
         GL11.glPolygonOffset(1.0F, 4000000.0F);
     }
 

@@ -35,6 +35,9 @@ import net.minecraft.world.HitResult.Type;
 import org.lwjgl.input.Mouse;
 
 public class Autoblock extends Module {
+    private static final int MODE_VANILLA = 0;
+    private static final int MODE_LAG = 1;
+    private static final int MODE_POST = 2;
     private static final String[] MODES = new String[] {"Vanilla", "Lag", "Post"};
     private static final String[] UNBLOCK_OUT_OF_RANGE_MODES = new String[] {"Once", "Always", "Fake"};
     private static final int UNBLOCK_ONCE = 0;
@@ -131,10 +134,6 @@ public class Autoblock extends Module {
     public void onEnable() {
         this.tickCounter = 0;
         this.resetState(false);
-    }
-
-    private static int msToTicks(double ms) {
-        return ms <= 0.0 ? 0 : (int) Math.ceil(ms / 50.0);
     }
 
     @Override
@@ -348,7 +347,7 @@ public class Autoblock extends Module {
                                 }
 
                                 if (this.isLagging) {
-                                    int lagMaxTicks = msToTicks(this.lagMaxDuration.getInput());
+                                    int lagMaxTicks = Utils.msToTicks(this.lagMaxDuration.getInput());
                                     boolean lagExpired = lagMaxTicks > 0
                                             && this.lagStartTick >= 0
                                             && currentTick - this.lagStartTick >= lagMaxTicks;
@@ -368,7 +367,7 @@ public class Autoblock extends Module {
                                     }
 
                                     if (this.isBlocking) {
-                                        int maxHoldTicks = msToTicks(this.maxHoldMs.getInput());
+                                        int maxHoldTicks = Utils.msToTicks(this.maxHoldMs.getInput());
                                         boolean timeExpired = maxHoldTicks > 0
                                                 && this.blockStartTick >= 0
                                                 && currentTick - this.blockStartTick >= maxHoldTicks;
@@ -552,7 +551,7 @@ public class Autoblock extends Module {
     private void startLag(int currentTick) {
         if (!this.isLagging) {
             int lagReferenceTick = this.blockStartTick >= 0 ? this.blockStartTick : currentTick;
-            int lagMaxTicks = msToTicks(this.lagMaxDuration.getInput());
+            int lagMaxTicks = Utils.msToTicks(this.lagMaxDuration.getInput());
             if (lagMaxTicks <= 0 || currentTick - lagReferenceTick < lagMaxTicks) {
                 this.outboundLag = new LagRequest(EnumLagDirection.ONLY_OUTBOUND, new ModuleBackedTimeout(this));
                 Feral.lagHandler.requestLag(this.outboundLag);
@@ -615,11 +614,11 @@ public class Autoblock extends Module {
     }
 
     private boolean isLagMode() {
-        return this.mode.getInput() == 1.0;
+        return this.mode.is(MODE_LAG);
     }
 
     private boolean isPostMode() {
-        return this.mode.getInput() == 2.0;
+        return this.mode.is(MODE_POST);
     }
 
     private boolean isAlwaysUnblockMode() {

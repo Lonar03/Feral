@@ -274,13 +274,7 @@ public class AutoToss extends Module {
     }
 
     private boolean hotbarContains(Item item) {
-        for (int i = 0; i < 9; i++) {
-            ItemStack stack = mc.player.inventory.getItem(i);
-            if (stack != null && stack.getItem() == item) {
-                return true;
-            }
-        }
-        return false;
+        return Utils.hotbarContains(stack -> stack != null && stack.getItem() == item);
     }
 
     /** Any solid block anywhere below you, in your column or the 4 next to it. */

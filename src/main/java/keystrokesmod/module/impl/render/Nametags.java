@@ -369,9 +369,9 @@ public class Nametags extends Module {
             boolean frontView) {
         LivingEntity entity = state.player;
         if (entity != null && !entity.removed && entity.deathTicks <= 0) {
-            double x = entity.prevX + (entity.x - entity.prevX) * partialTicks - renderManager.cameraX;
-            double y = entity.prevY + (entity.y - entity.prevY) * partialTicks - renderManager.cameraY;
-            double z = entity.prevZ + (entity.z - entity.prevZ) * partialTicks - renderManager.cameraZ;
+            double x = RenderUtils.lerpX(entity, partialTicks) - renderManager.cameraX;
+            double y = RenderUtils.lerpY(entity, partialTicks) - renderManager.cameraY;
+            double z = RenderUtils.lerpZ(entity, partialTicks) - renderManager.cameraZ;
             float renderScale = state.baseScale;
             if (this.autoScale.isToggled()) {
                 renderScale = this.computeScaleValue((float) Math.sqrt(x * x + y * y + z * z), true);
@@ -396,11 +396,11 @@ public class Nametags extends Module {
             if (this.background.getInput() > 0.01 || this.bgBorder.isToggled() || state.relationshipColor != -1) {
                 this.renderBackground(
                         state.stringHalfWidth, 0.0F, state.teamColor, state.relationshipColor, textRenderer);
-                this.applyNametagTextState();
+                RenderUtils.prepareWorldTextState();
             }
 
             this.drawDisplayName(state, textRenderer);
-            this.applyNametagTextState();
+            RenderUtils.prepareWorldTextState();
             if (state.totalItems > 0) {
                 int iconX = -(state.totalItems * 14) / 2;
                 int iconY = -20;
@@ -437,19 +437,6 @@ public class Nametags extends Module {
             GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
             GlStateManager.popMatrix();
         }
-    }
-
-    private void applyNametagTextState() {
-        GlStateManager.disableLighting();
-        GlStateManager.disableDepthTest();
-        GlStateManager.depthMask(false);
-        GlStateManager.enableTexture();
-        GlStateManager.enableAlphaTest();
-        GlStateManager.alphaFunc(516, 0.1F);
-        GlStateManager.enableBlend();
-        GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-        GL11.glTexEnvi(8960, 8704, 8448);
-        GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
     }
 
     private void drawDisplayName(Nametags.NametagRenderState state, FeralFontRenderer textRenderer) {
@@ -602,17 +589,8 @@ public class Nametags extends Module {
         return builder.toString();
     }
 
-    private String getSelectedFontName() {
-        if (this.font == null) {
-            return FontManager.getDefaultFontName();
-        }
-
-        int index = (int) Math.max(0.0, Math.min(this.font.getOptions().length - 1, this.font.getInput()));
-        return this.font.getOptions()[index];
-    }
-
     private FeralFontRenderer getNametagFontRenderer() {
-        return FontManager.getNametagRenderer(this.getSelectedFontName());
+        return FontManager.getNametagRenderer(FontManager.getSelectedFont(this.font));
     }
 
     private String appendHealth(String name, LivingEntity entity) {

@@ -50,7 +50,7 @@ public class ChestESP extends Module {
     public static void onRenderChestPre(BlockEntity tileEntity) {
         ChestESP mod = getChestEspModule();
         if (mod != null && mod.shouldApplyChamsTo(tileEntity)) {
-            GL11.glEnable(32823);
+            GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
             GL11.glPolygonOffset(1.0F, -1100000.0F);
             CHEST_CHAMS_ACTIVE.set(true);
         }
@@ -60,7 +60,7 @@ public class ChestESP extends Module {
         if (Boolean.TRUE.equals(CHEST_CHAMS_ACTIVE.get())) {
             CHEST_CHAMS_ACTIVE.set(false);
             GL11.glPolygonOffset(1.0F, 1100000.0F);
-            GL11.glDisable(32823);
+            GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
         }
     }
 

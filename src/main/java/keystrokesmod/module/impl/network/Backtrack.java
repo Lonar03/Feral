@@ -19,6 +19,7 @@ import keystrokesmod.module.setting.impl.DescriptionSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ClientPlatform;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.RotationUtils;
 import keystrokesmod.utility.Utils;
 import net.minecraft.client.entity.living.player.RemoteClientPlayerEntity;
@@ -554,9 +555,9 @@ public class Backtrack extends Module {
             RemoteClientPlayerEntity copy = this.ghost;
             if (copy != null) {
                 EntityRenderDispatcher renderManager = mc.getEntityRenderDispatcher();
-                double x = copy.prevX + (copy.x - copy.prevX) * event.partialTicks - renderManager.cameraX;
-                double y = copy.prevY + (copy.y - copy.prevY) * event.partialTicks - renderManager.cameraY;
-                double z = copy.prevZ + (copy.z - copy.prevZ) * event.partialTicks - renderManager.cameraZ;
+                double x = RenderUtils.lerpX(copy, event.partialTicks) - renderManager.cameraX;
+                double y = RenderUtils.lerpY(copy, event.partialTicks) - renderManager.cameraY;
+                double z = RenderUtils.lerpZ(copy, event.partialTicks) - renderManager.cameraZ;
                 Box bounds = copy.getShape().grown(0.1, 0.1, 0.1);
                 Box box = new Box(
                         bounds.minX - copy.x + x,
@@ -565,9 +566,9 @@ public class Backtrack extends Module {
                         bounds.maxX - copy.x + x,
                         bounds.maxY - copy.y + y,
                         bounds.maxZ - copy.z + z);
-                GL11.glBlendFunc(770, 771);
-                GL11.glEnable(3042);
-                GL11.glDisable(3553);
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GL11.glEnable(GL11.GL_BLEND);
+                GL11.glDisable(GL11.GL_TEXTURE_2D);
                 this.filledBox(
                         box,
                         this.positionColor.getRed() / 255.0F,
@@ -575,8 +576,8 @@ public class Backtrack extends Module {
                         this.positionColor.getBlue() / 255.0F,
                         this.positionColor.getAlpha() / 255.0F);
                 GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-                GL11.glEnable(3553);
-                GL11.glDisable(3042);
+                GL11.glEnable(GL11.GL_TEXTURE_2D);
+                GL11.glDisable(GL11.GL_BLEND);
             }
         }
     }

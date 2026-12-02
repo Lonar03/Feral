@@ -438,7 +438,7 @@ public class SkyWars extends Module {
         GLX.activeTexture(GLX.GL_TEXTURE0);
         ((Buffer) ITEM_ALPHA_COLOR).clear();
         ((Buffer) ITEM_ALPHA_COLOR.put(1.0F).put(1.0F).put(1.0F).put(1.0F)).flip();
-        GL11.glTexEnvi(8960, 8704, 8448);
+        GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL11.GL_TEXTURE_ENV_MODE, GL11.GL_MODULATE);
         GL11.glTexEnv(8960, 8705, ITEM_ALPHA_COLOR);
     }
 

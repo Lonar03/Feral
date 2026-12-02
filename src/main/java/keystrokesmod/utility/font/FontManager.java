@@ -21,6 +21,7 @@ import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import keystrokesmod.module.setting.impl.SliderSetting;
+import keystrokesmod.utility.ReloadResult;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.Window;
 
@@ -56,6 +57,17 @@ public final class FontManager {
         return DEFAULT_FONT;
     }
 
+    /** The font a {@link #createFontSetting} slider has selected, or the default font when there's no slider. */
+    public static String getSelectedFont(SliderSetting setting) {
+        if (setting == null) {
+            return DEFAULT_FONT;
+        }
+
+        String[] options = setting.getOptions();
+        int index = (int) Math.max(0.0, Math.min(options.length - 1, setting.getInput()));
+        return options[index];
+    }
+
     public static File getFontDirectory() {
         ensureFontDirectory();
         return FONT_DIRECTORY;
@@ -88,7 +100,7 @@ public final class FontManager {
         return (String[]) hudFontOptions.clone();
     }
 
-    public static synchronized FontManager.ReloadResult reloadCustomFonts() {
+    public static synchronized ReloadResult reloadCustomFonts() {
         ensureFontDirectory();
         LinkedHashMap<String, FontManager.FontDefinition> rebuiltDefinitions = new LinkedHashMap<>();
         LinkedHashMap<String, Font> validatedCustomFonts = new LinkedHashMap<>();
@@ -140,7 +152,7 @@ public final class FontManager {
             }
         }
 
-        return new FontManager.ReloadResult(loaded, failed);
+        return new ReloadResult(loaded, failed);
     }
 
     public static FeralFontRenderer getHudRenderer(String family, float scale) {
@@ -480,24 +492,6 @@ public final class FontManager {
 
         private static FontManager.FontDefinition custom(String displayName, File file) {
             return new FontManager.FontDefinition(displayName, null, file, "custom:" + file.getAbsolutePath());
-        }
-    }
-
-    public static final class ReloadResult {
-        private final int loaded;
-        private final int failed;
-
-        private ReloadResult(int loaded, int failed) {
-            this.loaded = loaded;
-            this.failed = failed;
-        }
-
-        public int getLoaded() {
-            return this.loaded;
-        }
-
-        public int getFailed() {
-            return this.failed;
         }
     }
 }

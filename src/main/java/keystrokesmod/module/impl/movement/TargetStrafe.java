@@ -15,6 +15,7 @@ import keystrokesmod.module.setting.impl.DescriptionSetting;
 import keystrokesmod.module.setting.impl.KeySetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
+import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
 import net.minecraft.client.render.entity.EntityRenderDispatcher;
 import net.minecraft.entity.living.LivingEntity;
@@ -268,12 +269,12 @@ public class TargetStrafe extends Module {
                 GL11.glPushAttrib(57605);
 
                 try {
-                    GL11.glDisable(3553);
-                    GL11.glDisable(2896);
-                    GL11.glEnable(3042);
-                    GL11.glBlendFunc(770, 771);
-                    GL11.glEnable(2848);
-                    GL11.glHint(3154, 4354);
+                    GL11.glDisable(GL11.GL_TEXTURE_2D);
+                    GL11.glDisable(GL11.GL_LIGHTING);
+                    GL11.glEnable(GL11.GL_BLEND);
+                    GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                    GL11.glEnable(GL11.GL_LINE_SMOOTH);
+                    GL11.glHint(GL11.GL_LINE_SMOOTH_HINT, GL11.GL_NICEST);
                     GL11.glDepthMask(false);
                     GL11.glLineWidth(2.0F);
                     GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
@@ -286,9 +287,9 @@ public class TargetStrafe extends Module {
     }
 
     private void drawPreview(EntityRenderDispatcher camera, LivingEntity target, float partialTicks) {
-        double x = target.prevX + (target.x - target.prevX) * partialTicks - camera.cameraX;
-        double y = target.prevY + (target.y - target.prevY) * partialTicks - camera.cameraY + 0.05;
-        double z = target.prevZ + (target.z - target.prevZ) * partialTicks - camera.cameraZ;
+        double x = RenderUtils.lerpX(target, partialTicks) - camera.cameraX;
+        double y = RenderUtils.lerpY(target, partialTicks) - camera.cameraY + 0.05;
+        double z = RenderUtils.lerpZ(target, partialTicks) - camera.cameraZ;
         double orbitRadius = Math.max(target.width * 0.5, this.radius.getInput());
         if (this.ringTarget != target || this.ringTick != mc.player.ticks) {
             boolean avoidDrops = this.shouldAvoidDrops();
@@ -311,7 +312,7 @@ public class TargetStrafe extends Module {
             this.ringTick = mc.player.ticks;
         }
 
-        GL11.glBegin(1);
+        GL11.glBegin(GL11.GL_LINES);
 
         for (int i = 0; i < 96; i++) {
             int next = (i + 1) % 96;

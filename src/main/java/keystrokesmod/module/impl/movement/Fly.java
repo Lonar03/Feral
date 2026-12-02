@@ -29,6 +29,12 @@ import net.minecraft.util.math.Box;
 import org.apache.commons.lang3.RandomUtils;
 
 public class Fly extends Module {
+    private static final int MODE_VANILLA = 0;
+    private static final int MODE_FAST = 1;
+    private static final int MODE_FAST_2 = 2;
+    private static final int MODE_WALK = 3;
+    private static final int MODE_HOVER = 4;
+    private static final int MODE_DAMAGE = 5;
     private SliderSetting mode;
     public static SliderSetting horizontalSpeed;
     private SliderSetting verticalSpeed;
@@ -70,14 +76,14 @@ public class Fly extends Module {
 
     @Override
     public void guiUpdate() {
-        horizontalSpeed.setVisible(this.mode.getInput() != 3.0, this);
-        this.verticalSpeed.setVisible(this.mode.getInput() != 3.0 && this.mode.getInput() != 5.0, this);
-        this.customDecay.setVisible(this.mode.getInput() == 5.0, this);
-        this.customBoostTimer.setVisible(this.mode.getInput() == 5.0, this);
-        this.customBoostTicks.setVisible(this.mode.getInput() == 5.0, this);
-        this.customWaitForDamage.setVisible(this.mode.getInput() == 5.0, this);
-        this.customUseTimer.setVisible(this.mode.getInput() == 5.0, this);
-        this.keepY.setVisible(this.mode.getInput() == 3.0, this);
+        horizontalSpeed.setVisible(!this.mode.is(MODE_WALK), this);
+        this.verticalSpeed.setVisible(!this.mode.is(MODE_WALK) && !this.mode.is(MODE_DAMAGE), this);
+        this.customDecay.setVisible(this.mode.is(MODE_DAMAGE), this);
+        this.customBoostTimer.setVisible(this.mode.is(MODE_DAMAGE), this);
+        this.customBoostTicks.setVisible(this.mode.is(MODE_DAMAGE), this);
+        this.customWaitForDamage.setVisible(this.mode.is(MODE_DAMAGE), this);
+        this.customUseTimer.setVisible(this.mode.is(MODE_DAMAGE), this);
+        this.keepY.setVisible(this.mode.is(MODE_WALK), this);
     }
 
     @Override
@@ -96,7 +102,7 @@ public class Fly extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onCollision(CollisionEvent e) {
-        if (this.mode.getInput() == 3.0 && !Utils.isBindDown(mc.options.sneakKey)) {
+        if (this.mode.is(MODE_WALK) && !Utils.isBindDown(mc.options.sneakKey)) {
             if (e.blockPos.getY() < (this.keepY.isToggled() ? this.maxY : mc.player.y)) {
                 e.boundingBox = this.FULL_ABB.moved(e.blockPos.getX(), e.blockPos.getY(), e.blockPos.getZ());
             }
@@ -107,11 +113,11 @@ public class Fly extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onPreUpdate(PreUpdateEvent e) {
-        if (this.mode.getInput() != 5.0 || !Utils.nullCheck()) {
+        if (!this.mode.is(MODE_DAMAGE) || !Utils.nullCheck()) {
             this.releaseCustomFlight();
         }
 
-        if (this.mode.getInput() == 4.0 && Utils.nullCheck()) {
+        if (this.mode.is(MODE_HOVER) && Utils.nullCheck()) {
             if (this.motionWorld != mc.world) {
                 this.releaseMotionPackets();
                 this.motionWorld = mc.world;
@@ -147,7 +153,7 @@ public class Fly extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onStrafe(StrafeEvent e) {
-        if (this.mode.getInput() == 4.0 && Utils.nullCheck()) {
+        if (this.mode.is(MODE_HOVER) && Utils.nullCheck()) {
             e.setFriction(0.0F);
             this.setSpeed(horizontalSpeed.getInput() * 0.99, 88.3883F);
         }
@@ -155,7 +161,7 @@ public class Fly extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGH)
     public void onSendPacket(SendPacketEvent e) {
-        if (this.mode.getInput() == 4.0
+        if (this.mode.is(MODE_HOVER)
                 && Utils.nullCheck()
                 && this.motionWorld == mc.world
                 && e.getPacket() instanceof PlayerMoveC2SPacket
@@ -173,22 +179,22 @@ public class Fly extends Module {
 
     @Override
     public void onUpdate() {
-        if (this.mode.getInput() != 5.0) {
+        if (!this.mode.is(MODE_DAMAGE)) {
             this.releaseCustomFlight();
         }
 
-        if (this.mode.getInput() != 4.0) {
+        if (!this.mode.is(MODE_HOVER)) {
             this.releaseMotionPackets();
         }
 
-        if (this.mode.getInput() != 3.0 && this.mode.getInput() != 4.0 && this.mode.getInput() != 5.0) {
+        if (!this.mode.is(MODE_WALK) && !this.mode.is(MODE_HOVER) && !this.mode.is(MODE_DAMAGE)) {
             switch ((int) this.mode.getInput()) {
-                case 0:
+                case MODE_VANILLA:
                     mc.player.velocityY = 0.0;
                     mc.player.abilities.setFlySpeed((float) (0.05F * horizontalSpeed.getInput()));
                     mc.player.abilities.flying = true;
                     break;
-                case 1:
+                case MODE_FAST:
                     mc.player.onGround = true;
                     if (mc.screen == null) {
                         if (Utils.jumpDown()) {
@@ -206,7 +212,7 @@ public class Fly extends Module {
                     mc.player.abilities.flying = true;
                     this.setSpeed(0.85 * horizontalSpeed.getInput());
                     break;
-                case 2:
+                case MODE_FAST_2:
                     double nextDouble = RandomUtils.nextDouble(1.0E-7, 1.2E-7);
                     if (mc.player.ticks % 2 == 0) {
                         nextDouble = -nextDouble;
@@ -237,12 +243,12 @@ public class Fly extends Module {
 
             this.canFly = false;
             switch ((int) this.mode.getInput()) {
-                case 0:
-                case 1:
-                case 4:
+                case MODE_VANILLA:
+                case MODE_FAST:
+                case MODE_HOVER:
                     mc.player.abilities.setFlySpeed(0.05F);
-                case 2:
-                case 3:
+                case MODE_FAST_2:
+                case MODE_WALK:
                 default:
                     if (this.stopMotion.isToggled()) {
                         mc.player.velocityZ = 0.0;
@@ -268,7 +274,7 @@ public class Fly extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onCustomMove(PlayerMoveEvent event) {
-        if (this.mode.getInput() == 5.0 && Utils.nullCheck()) {
+        if (this.mode.is(MODE_DAMAGE) && Utils.nullCheck()) {
             this.prepareCustomFlight();
             if (!this.customDamage && this.customStage == 1) {
                 event.x = 0.0;
@@ -345,7 +351,7 @@ public class Fly extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGH)
     public void onCustomReceivePacket(ReceivePacketEvent event) {
-        if (this.mode.getInput() == 5.0 && Utils.nullCheck()) {
+        if (this.mode.is(MODE_DAMAGE) && Utils.nullCheck()) {
             this.prepareCustomFlight();
             if (event.getPacket() instanceof EntityVelocityS2CPacket
                     && ((EntityVelocityS2CPacket) event.getPacket()).getId() == mc.player.getNetworkId()) {
@@ -402,7 +408,7 @@ public class Fly extends Module {
     }
 
     boolean isDamageFlightActive() {
-        return this.isEnabled() && this.mode.getInput() == 5.0 && this.customWorld == mc.world && this.customStage >= 2;
+        return this.isEnabled() && this.mode.is(MODE_DAMAGE) && this.customWorld == mc.world && this.customStage >= 2;
     }
 
     private void setSpeed(double speed, float yawOffset) {

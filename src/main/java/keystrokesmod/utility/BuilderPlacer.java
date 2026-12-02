@@ -468,19 +468,8 @@ public final class BuilderPlacer {
 
     /** Adjust: hardBlockScore, the hardest full block in the hotbar */
     public static int hardestSlot() {
-        int best = -1;
-        float highest = -Float.MAX_VALUE;
-        for (int i = 0; i < 9; i++) {
-            ItemStack stack = mc.player.inventory.getItem(i);
-            if (!isFullBlock(stack)) {
-                continue;
-            }
-            float hardness = ((BlockItem) stack.getItem()).getBlock().getMiningTime(mc.world, BlockPos.ORIGIN);
-            if (hardness > highest) {
-                highest = hardness;
-                best = i;
-            }
-        }
-        return best;
+        return Utils.bestHotbarSlot(
+                BuilderPlacer::isFullBlock,
+                stack -> ((BlockItem) stack.getItem()).getBlock().getMiningTime(mc.world, BlockPos.ORIGIN));
     }
 }

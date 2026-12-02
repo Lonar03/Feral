@@ -250,7 +250,7 @@ public class MobESP extends Module {
     public static void onRenderMobPre(LivingEntity entity) {
         MobESP mod = getMobEspModule();
         if (mod != null && mod.shouldApplyChamsTo(entity)) {
-            GL11.glEnable(32823);
+            GL11.glEnable(GL11.GL_POLYGON_OFFSET_FILL);
             GL11.glPolygonOffset(1.0F, -1100000.0F);
             MOB_CHAMS_ACTIVE.set(true);
         }
@@ -260,7 +260,7 @@ public class MobESP extends Module {
         if (Boolean.TRUE.equals(MOB_CHAMS_ACTIVE.get())) {
             MOB_CHAMS_ACTIVE.set(false);
             GL11.glPolygonOffset(1.0F, 1100000.0F);
-            GL11.glDisable(32823);
+            GL11.glDisable(GL11.GL_POLYGON_OFFSET_FILL);
         }
     }
 
@@ -421,9 +421,9 @@ public class MobESP extends Module {
         if (RenderUtils.isInViewFrustum(en)) {
             ((IAccessorEntityRenderer) mc.gameRenderer)
                     .callSetupCameraTransform(((IAccessorMinecraft) mc).getTimer().partialTick, 0);
-            double playerX = en.prevX + (en.x - en.prevX) * partialTicks - mc.getEntityRenderDispatcher().cameraX;
-            double playerY = en.prevY + (en.y - en.prevY) * partialTicks - mc.getEntityRenderDispatcher().cameraY;
-            double playerZ = en.prevZ + (en.z - en.prevZ) * partialTicks - mc.getEntityRenderDispatcher().cameraZ;
+            double playerX = RenderUtils.lerpX(en, partialTicks) - mc.getEntityRenderDispatcher().cameraX;
+            double playerY = RenderUtils.lerpY(en, partialTicks) - mc.getEntityRenderDispatcher().cameraY;
+            double playerZ = RenderUtils.lerpZ(en, partialTicks) - mc.getEntityRenderDispatcher().cameraZ;
             Box bbox = en.getShape().grown(0.1 + expand, 0.1 + expand, 0.1 + expand);
             Box axis = new Box(
                     bbox.minX - en.x + playerX,
@@ -482,40 +482,7 @@ public class MobESP extends Module {
                 minY = Math.max(0.0, minY);
                 maxX = Math.min(screenWidth, maxX);
                 maxY = Math.min(screenHeight, maxY);
-                float red = (rgb >> 16 & 0xFF) / 255.0F;
-                float green = (rgb >> 8 & 0xFF) / 255.0F;
-                float blue = (rgb & 0xFF) / 255.0F;
-                GL11.glPushMatrix();
-                GL11.glDisable(3553);
-                GL11.glDisable(2929);
-                GL11.glEnable(2848);
-                GL11.glLineWidth(1.0F);
-                GL11.glColor4f(0.0F, 0.0F, 0.0F, 0.4F);
-                GL11.glBegin(2);
-                GL11.glVertex2d(minX, minY);
-                GL11.glVertex2d(maxX, minY);
-                GL11.glVertex2d(maxX, maxY);
-                GL11.glVertex2d(minX, maxY);
-                GL11.glEnd();
-                GL11.glColor4f(0.0F, 0.0F, 0.0F, 0.4F);
-                GL11.glBegin(2);
-                GL11.glVertex2d(minX + 1.0, minY + 1.0);
-                GL11.glVertex2d(maxX - 1.0, minY + 1.0);
-                GL11.glVertex2d(maxX - 1.0, maxY - 1.0);
-                GL11.glVertex2d(minX + 1.0, maxY - 1.0);
-                GL11.glEnd();
-                GL11.glColor4f(red, green, blue, 1.0F);
-                GL11.glBegin(2);
-                GL11.glVertex2d(minX + 0.5, minY + 0.5);
-                GL11.glVertex2d(maxX - 0.5, minY + 0.5);
-                GL11.glVertex2d(maxX - 0.5, maxY - 0.5);
-                GL11.glVertex2d(minX + 0.5, maxY - 0.5);
-                GL11.glEnd();
-                GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-                GL11.glEnable(3553);
-                GL11.glEnable(2929);
-                GL11.glDisable(2848);
-                GL11.glPopMatrix();
+                RenderUtils.draw2DEspBox(minX, minY, maxX, maxY, rgb);
             }
         }
     }

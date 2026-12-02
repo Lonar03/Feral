@@ -84,7 +84,7 @@ public final class EspShaders {
         Window sr = new Window(mc);
         double w = sr.getScaledWidth();
         double h = sr.getScaledHeight();
-        GL11.glBegin(7);
+        GL11.glBegin(GL11.GL_QUADS);
         GL11.glTexCoord2d(0.0, 1.0);
         GL11.glVertex2d(0.0, 0.0);
         GL11.glTexCoord2d(0.0, 0.0);

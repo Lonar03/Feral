@@ -97,10 +97,6 @@ public class HitSelect extends Module {
         this.resetAllState();
     }
 
-    private static int msToTicks(double ms) {
-        return ms <= 0.0 ? 0 : (int) Math.ceil(ms / 50.0);
-    }
-
     @ForgeEvents.SubscribeEvent
     public void onPrePlayerInteract(PrePlayerInteractEvent event) {
         if (Utils.nullCheck() && !mc.player.removed && mc.world != null) {
@@ -278,7 +274,7 @@ public class HitSelect extends Module {
             return 0;
         }
 
-        int pauseTicks = msToTicks(this.pauseDuration.getInput());
+        int pauseTicks = Utils.msToTicks(this.pauseDuration.getInput());
         return pauseTicks > 0 && currentTick - state.predictedBurstWindowStartTick < pauseTicks ? 16 : 0;
     }
 
@@ -300,7 +296,7 @@ public class HitSelect extends Module {
                 && this.waitFirstTracking
                 && !this.waitFirstUnlocked
                 && this.waitFirstStartTick >= 0) {
-            int requiredTicks = msToTicks(this.waitForFirstHit.getInput());
+            int requiredTicks = Utils.msToTicks(this.waitForFirstHit.getInput());
             return requiredTicks > 0 && currentTick - this.waitFirstStartTick < requiredTicks;
         } else {
             return false;
@@ -340,7 +336,7 @@ public class HitSelect extends Module {
             state.rawBlockStartTick = currentTick;
         }
 
-        int requiredTicks = msToTicks(this.pauseDuration.getInput());
+        int requiredTicks = Utils.msToTicks(this.pauseDuration.getInput());
         return requiredTicks > 0 && currentTick - state.rawBlockStartTick < requiredTicks;
     }
 

@@ -49,7 +49,7 @@ public class RoundedUtils {
         RenderUtils.resetColor();
         GlStateManager.enableBlend();
         GlStateManager.blendFunc(770, 771);
-        GL11.glBlendFunc(770, 771);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         RenderUtils.setAlphaLimit(0.0F);
         roundedShader.init();
         setupRoundedRectUniforms(x, y, width, height, radius, roundedShader);
@@ -138,7 +138,7 @@ public class RoundedUtils {
         RenderUtils.resetColor();
         GlStateManager.enableBlend();
         GlStateManager.blendFunc(770, 771);
-        GL11.glBlendFunc(770, 771);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         RenderUtils.setAlphaLimit(0.0F);
         roundedShader.init();
         setupRoundedRectUniforms(x, y, width, height, radius, roundedShader);
@@ -166,7 +166,7 @@ public class RoundedUtils {
         RenderUtils.resetColor();
         GlStateManager.enableBlend();
         GlStateManager.blendFunc(770, 771);
-        GL11.glBlendFunc(770, 771);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         RenderUtils.setAlphaLimit(0.0F);
         roundedOutlineShader.init();
         Window sr = new Window(Minecraft.getInstance());
