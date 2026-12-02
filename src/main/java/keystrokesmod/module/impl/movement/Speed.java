@@ -10,12 +10,14 @@ import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.BlockUtils;
 import keystrokesmod.utility.ModuleUtils;
+import keystrokesmod.utility.SimulatedPlayer;
 import keystrokesmod.utility.Utils;
 import net.minecraft.block.Block;
 import net.minecraft.block.CarpetBlock;
 import net.minecraft.block.SnowLayerBlock;
 import net.minecraft.entity.living.effect.StatusEffectInstance;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec3d;
 
 public class Speed extends Module {
     public SliderSetting speed;
@@ -25,7 +27,7 @@ public class Speed extends Module {
     private String[] speedOptions = new String[] {"Vanilla", "Float"};
     private boolean canFloat;
     private boolean requireJump;
-    private double[] floatSpeedLevels = new double[] {0.2, 0.22, 0.28, 0.29, 0.3};
+    private static final double[] FLOAT_SPEEDS = {0.2, 0.22, 0.28, 0.29, 0.3};
 
     public Speed() {
         super("Speed", Module.category.movement, 0);
@@ -61,9 +63,11 @@ public class Speed extends Module {
 
                                 if (this.canFloat && this.floatConditions() && !this.requireJump) {
                                     e.setPosY(e.getPosY() + ModuleUtils.offsetValue);
-                                    if (Utils.isMoving()) {
-                                        Utils.setSpeed(this.getFloatSpeed(this.getSpeedLevel()));
-                                    }
+                                    if (Utils.isMoving())
+                                        Utils.setSpeed(floatSpeed(
+                                                speedLevel(mc.player.getStatusEffects()),
+                                                mc.player.forwardSpeed,
+                                                mc.player.sidewaysSpeed));
                                 }
                             }
                         }
@@ -79,6 +83,84 @@ public class Speed extends Module {
                 : !this.onlyStrafe.isToggled() || mc.player.sidewaysSpeed != 0.0F;
     }
 
+    /** A detached snapshot for post-physics movement previews. */
+    public Prediction prediction() {
+        return new Prediction(
+                (int) this.speed.getInput(),
+                multiplier.getInput(),
+                this.onlyForward.isToggled(),
+                this.onlyStrafe.isToggled(),
+                this.requireJump);
+    }
+
+    public static final class Prediction {
+        private final int mode;
+        private final double multiplier;
+        private final boolean onlyForward, onlyStrafe;
+        private final boolean jump = Utils.jumpDown();
+        private final boolean forward = Utils.isBindDown(mc.options.forwardKey);
+        private final boolean sneak = Utils.isBindDown(mc.options.sneakKey);
+        private final boolean safeWalk = SafeWalk.hasEdgeProtection();
+        private final boolean bhop = ModuleManager.bHop != null && ModuleManager.bHop.isEnabled();
+        private final boolean longJump = LongJump.function;
+        private final int maxHurtTime = mc.player.damagedTimer;
+        private boolean requireJump;
+        private int stillTicks = ModuleUtils.stillTicks;
+        private int hurtTime = mc.player.damagedTime;
+
+        Prediction(int mode, double multiplier, boolean onlyForward, boolean onlyStrafe, boolean requireJump) {
+            this.mode = mode;
+            this.multiplier = multiplier;
+            this.onlyForward = onlyForward;
+            this.onlyStrafe = onlyStrafe;
+            this.requireJump = requireJump;
+        }
+
+        public void tick(SimulatedPlayer sim) {
+            if (hurtTime > 0) --hurtTime;
+            sim.tick();
+            float f = sim.getMoveForward(), s = sim.getMoveStrafing();
+            boolean moving = f != 0 || s != 0;
+            stillTicks = moving ? 0 : stillTicks + 1;
+            double horizontal = Math.sqrt(sim.motionX * sim.motionX + sim.motionZ * sim.motionZ);
+            if (horizontal == 0
+                    || !sim.onGround
+                    || sim.isFlying()
+                    || hurtTime == maxHurtTime && maxHurtTime > 0
+                    || jump
+                    || onlyForward && !forward
+                    || onlyStrafe && s == 0) return;
+            double value;
+            if (mode == 0) {
+                if (!moving) return;
+                value = horizontal * (multiplier - (multiplier - 1) * .5);
+            } else if (mode == 1) {
+                // Hard sets the latch on every valid tick and clears it on every invalid one.
+                if (!floatConditions(sim) || requireJump || !moving) return;
+                value = floatSpeed(speedLevel(sim.getActivePotionEffects()), f, s);
+                f = sim.movementInput.movementForward;
+                s = sim.movementInput.movementSideways;
+            } else return;
+            float direction = Utils.ae(sim.rotationYaw, f, s);
+            sim.motionX = -Math.sin(direction) * value;
+            sim.motionZ = Math.cos(direction) * value;
+        }
+
+        private boolean floatConditions(SimulatedPlayer sim) {
+            Vec3d pos = sim.getPos();
+            if (stillTicks > 20
+                    || safeWalk
+                    || bhop
+                    || pos.y % 1 != 0
+                            && Math.round(pos.y % 1 * 100) >= 10
+                            && !allowedBlock(BlockUtils.getBlock(new BlockPos(pos.x, pos.y, pos.z)))) {
+                requireJump = true;
+                return false;
+            }
+            return !longJump && !sneak;
+        }
+    }
+
     private boolean floatConditions() {
         int edgeY = (int) Math.round(mc.player.y % 1.0 * 100.0);
         if (ModuleUtils.stillTicks > 20) {
@@ -87,7 +169,7 @@ public class Speed extends Module {
         } else if (mc.player.y % 1.0 != 0.0 && edgeY >= 10 && !this.allowedBlocks()) {
             this.requireJump = true;
             return false;
-        } else if (SafeWalk.canSafeWalk()) {
+        } else if (SafeWalk.hasEdgeProtection()) {
             this.requireJump = true;
             return false;
         } else if (ModuleManager.bHop.isEnabled()) {
@@ -103,26 +185,21 @@ public class Speed extends Module {
     }
 
     private boolean allowedBlocks() {
-        Block block = BlockUtils.getBlock(new BlockPos(mc.player.x, mc.player.y, mc.player.z));
-        return block instanceof SnowLayerBlock ? true : block instanceof CarpetBlock;
+        return allowedBlock(BlockUtils.getBlock(new BlockPos(mc.player.x, mc.player.y, mc.player.z)));
     }
 
-    private double getFloatSpeed(int speedLevel) {
-        double min = 0.0;
-        if (mc.player.sidewaysSpeed != 0.0F && mc.player.forwardSpeed != 0.0F) {
-            min = 0.003;
-        }
-
-        return speedLevel >= 0 ? this.floatSpeedLevels[speedLevel] - min : this.floatSpeedLevels[0] - min;
+    private static boolean allowedBlock(Block block) {
+        return block instanceof SnowLayerBlock || block instanceof CarpetBlock;
     }
 
-    private int getSpeedLevel() {
-        Iterator var1 = mc.player.getStatusEffects().iterator();
-        if (var1.hasNext()) {
-            StatusEffectInstance potionEffect = (StatusEffectInstance) var1.next();
-            return potionEffect.getName().equals("potion.moveSpeed") ? potionEffect.getAmplifier() + 1 : 0;
-        } else {
-            return 0;
-        }
+    private static double floatSpeed(int level, float forward, float strafe) {
+        return FLOAT_SPEEDS[Math.max(level, 0)] - (forward != 0 && strafe != 0 ? .003 : 0);
+    }
+
+    private static int speedLevel(Iterable<StatusEffectInstance> effects) {
+        Iterator<StatusEffectInstance> it = effects.iterator();
+        if (!it.hasNext()) return 0;
+        StatusEffectInstance effect = it.next();
+        return "potion.moveSpeed".equals(effect.getName()) ? effect.getAmplifier() + 1 : 0;
     }
 }

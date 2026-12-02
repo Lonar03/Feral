@@ -1,13 +1,18 @@
 package keystrokesmod.mixin.impl.ornithe;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import keystrokesmod.clickgui.IncomingZoneEditor;
 import keystrokesmod.module.ModuleManager;
 import keystrokesmod.module.impl.combat.AimAssist;
 import keystrokesmod.module.impl.render.Freelook;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.Camera;
+import net.minecraft.client.render.Culler;
 import net.minecraft.client.render.GameRenderer;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.living.player.PlayerEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -15,11 +20,20 @@ import org.spongepowered.asm.mixin.injection.At;
 
 @Mixin(GameRenderer.class)
 public abstract class MixinOrnitheCamera {
+    @WrapMethod(method = "transformCamera")
+    private void feral$editorCameraTransform(float partialTicks, Operation<Void> original) {
+        try (IncomingZoneEditor.CameraAngles ignored = IncomingZoneEditor.swapCameraAngles()) {
+            original.call(partialTicks);
+        }
+    }
+
     @ModifyExpressionValue(
             method = "transformCamera",
             at = @At(value = "FIELD", target = "Lnet/minecraft/entity/Entity;yaw:F"),
             require = 1)
     private float freelookRotationYaw(float original) {
+        IncomingZoneEditor editor = IncomingZoneEditor.active();
+        if (editor != null) return editor.cameraYaw();
         if (ModuleManager.freelook != null && ModuleManager.freelook.isEnabled() && Freelook.perspectiveToggled) {
             return Freelook.cameraYaw;
         }
@@ -33,6 +47,8 @@ public abstract class MixinOrnitheCamera {
             at = @At(value = "FIELD", target = "Lnet/minecraft/entity/Entity;lastYaw:F"),
             require = 1)
     private float freelookPrevRotationYaw(float original) {
+        IncomingZoneEditor editor = IncomingZoneEditor.active();
+        if (editor != null) return editor.cameraYaw();
         if (ModuleManager.freelook != null && ModuleManager.freelook.isEnabled() && Freelook.perspectiveToggled) {
             return Freelook.cameraYaw;
         }
@@ -46,6 +62,8 @@ public abstract class MixinOrnitheCamera {
             at = @At(value = "FIELD", target = "Lnet/minecraft/entity/Entity;pitch:F"),
             require = 1)
     private float freelookRotationPitch(float original) {
+        IncomingZoneEditor editor = IncomingZoneEditor.active();
+        if (editor != null) return editor.cameraPitch();
         if (ModuleManager.freelook != null && ModuleManager.freelook.isEnabled() && Freelook.perspectiveToggled) {
             return Freelook.cameraPitch;
         }
@@ -59,6 +77,8 @@ public abstract class MixinOrnitheCamera {
             at = @At(value = "FIELD", target = "Lnet/minecraft/entity/Entity;lastPitch:F"),
             require = 1)
     private float freelookPrevRotationPitch(float original) {
+        IncomingZoneEditor editor = IncomingZoneEditor.active();
+        if (editor != null) return editor.cameraPitch();
         if (ModuleManager.freelook != null && ModuleManager.freelook.isEnabled() && Freelook.perspectiveToggled) {
             return Freelook.cameraPitch;
         }
@@ -69,11 +89,20 @@ public abstract class MixinOrnitheCamera {
 
     @Mixin(Camera.class)
     public static class ActiveRenderInfo {
+        @WrapMethod(method = "setup")
+        private static void feral$editorCameraSetup(PlayerEntity player, boolean reversed, Operation<Void> original) {
+            try (IncomingZoneEditor.CameraAngles ignored = IncomingZoneEditor.swapCameraAngles()) {
+                original.call(player, reversed);
+            }
+        }
+
         @ModifyExpressionValue(
                 method = "setup",
                 at = @At(value = "FIELD", target = "Lnet/minecraft/entity/living/player/PlayerEntity;yaw:F"),
                 require = 1)
         private static float redirectRotationYaw(float original) {
+            IncomingZoneEditor editor = IncomingZoneEditor.active();
+            if (editor != null) return editor.cameraYaw();
             if (ModuleManager.freelook != null && ModuleManager.freelook.isEnabled() && Freelook.perspectiveToggled) {
                 return Freelook.cameraYaw;
             }
@@ -87,6 +116,8 @@ public abstract class MixinOrnitheCamera {
                 at = @At(value = "FIELD", target = "Lnet/minecraft/entity/living/player/PlayerEntity;pitch:F"),
                 require = 1)
         private static float redirectRotationPitch(float original) {
+            IncomingZoneEditor editor = IncomingZoneEditor.active();
+            if (editor != null) return editor.cameraPitch();
             if (ModuleManager.freelook != null && ModuleManager.freelook.isEnabled() && Freelook.perspectiveToggled) {
                 return Freelook.cameraPitch;
             }
@@ -100,6 +131,14 @@ public abstract class MixinOrnitheCamera {
     public static class WorldRenderer {
         @Shadow
         private Minecraft minecraft;
+
+        @WrapMethod(method = "setupRender")
+        private void feral$editorTerrainCamera(
+                Entity entity, double tick, Culler culler, int frame, boolean spectator, Operation<Void> original) {
+            try (IncomingZoneEditor.CameraAngles ignored = IncomingZoneEditor.swapCameraAngles()) {
+                original.call(entity, tick, culler, frame, spectator);
+            }
+        }
 
         @Unique
         private boolean feral$isFreelookActive() {
@@ -116,6 +155,8 @@ public abstract class MixinOrnitheCamera {
                 at = @At(value = "FIELD", target = "Lnet/minecraft/entity/Entity;pitch:F"),
                 require = 1)
         private float feral$setupTerrainRotationPitch(float original, Entity entity) {
+            IncomingZoneEditor editor = entity == this.minecraft.getCamera() ? IncomingZoneEditor.active() : null;
+            if (editor != null) return editor.cameraPitch();
             if (entity == this.minecraft.getCamera() && this.feral$isFreelookActive()) {
                 return Freelook.cameraPitch;
             } else {
@@ -130,6 +171,8 @@ public abstract class MixinOrnitheCamera {
                 at = @At(value = "FIELD", target = "Lnet/minecraft/entity/Entity;yaw:F"),
                 require = 1)
         private float feral$setupTerrainRotationYaw(float original, Entity entity) {
+            IncomingZoneEditor editor = entity == this.minecraft.getCamera() ? IncomingZoneEditor.active() : null;
+            if (editor != null) return editor.cameraYaw();
             if (entity == this.minecraft.getCamera() && this.feral$isFreelookActive()) {
                 return Freelook.cameraYaw;
             } else {
@@ -144,6 +187,8 @@ public abstract class MixinOrnitheCamera {
                 at = @At(value = "FIELD", target = "Lnet/minecraft/entity/Entity;lastYaw:F"),
                 require = 1)
         private float feral$viewVectorPrevYaw(float original, Entity entity) {
+            IncomingZoneEditor editor = entity == this.minecraft.getCamera() ? IncomingZoneEditor.active() : null;
+            if (editor != null) return editor.cameraYaw();
             if (entity == this.minecraft.getCamera() && this.feral$isFreelookActive()) {
                 return Freelook.cameraYaw;
             } else {
@@ -158,6 +203,8 @@ public abstract class MixinOrnitheCamera {
                 at = @At(value = "FIELD", target = "Lnet/minecraft/entity/Entity;lastPitch:F"),
                 require = 1)
         private float feral$viewVectorPrevPitch(float original, Entity entity) {
+            IncomingZoneEditor editor = entity == this.minecraft.getCamera() ? IncomingZoneEditor.active() : null;
+            if (editor != null) return editor.cameraPitch();
             if (entity == this.minecraft.getCamera() && this.feral$isFreelookActive()) {
                 return Freelook.cameraPitch;
             } else {

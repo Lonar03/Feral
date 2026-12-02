@@ -25,6 +25,7 @@ import net.minecraft.client.render.FrustumCuller;
 import net.minecraft.client.render.TextRenderer;
 import net.minecraft.client.render.Window;
 import net.minecraft.client.render.block.BlockRenderDispatcher;
+import net.minecraft.client.render.entity.EntityRenderDispatcher;
 import net.minecraft.client.render.entity.ItemRenderer;
 import net.minecraft.client.render.model.block.BakedModel;
 import net.minecraft.client.render.model.block.BakedQuad;
@@ -925,6 +926,47 @@ public class RenderUtils implements IMinecraftInstance {
         WorldRenderer.renderOutlineShape(renderBox);
     }
 
+    public static Box interpolatedRenderBox(Entity entity, float partialTicks) {
+        EntityRenderDispatcher camera = mc.getEntityRenderDispatcher();
+        double previous = 1 - partialTicks;
+        return entity.getShape()
+                .moved(
+                        (entity.prevX - entity.x) * previous - camera.cameraX,
+                        (entity.prevY - entity.y) * previous - camera.cameraY,
+                        (entity.prevZ - entity.z) * previous - camera.cameraZ);
+    }
+
+    public static Vec3d boxCenter(Box box) {
+        return new Vec3d((box.minX + box.maxX) * 0.5, (box.minY + box.maxY) * 0.5, (box.minZ + box.maxZ) * 0.5);
+    }
+
+    /** Draw a translucent, non-depth-writing world overlay while retaining the caller's GL state. */
+    public static void withWorldOverlay(boolean sceneDepth, Runnable render) {
+        GL11.glPushAttrib(GL11.GL_ENABLE_BIT
+                | GL11.GL_COLOR_BUFFER_BIT
+                | GL11.GL_CURRENT_BIT
+                | GL11.GL_DEPTH_BUFFER_BIT
+                | GL11.GL_LIGHTING_BIT
+                | GL11.GL_LINE_BIT);
+        try {
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glDepthMask(false);
+            if (sceneDepth) {
+                GL11.glEnable(GL11.GL_DEPTH_TEST);
+                GL11.glDisable(GL11.GL_ALPHA_TEST);
+                GL11.glDisable(GL11.GL_LIGHTING);
+            } else {
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
+            }
+            render.run();
+        } finally {
+            GL11.glPopAttrib();
+        }
+    }
+
     public static void drawBoundingBox(Box abb, float r, float g, float b) {
         drawBoundingBox(abb, r, g, b, 0.25F);
     }
@@ -1488,6 +1530,17 @@ public class RenderUtils implements IMinecraftInstance {
     public static boolean projectTo2D(
             RenderUtils.ProjectionContext context, double x, double y, double z, double[] output) {
         return context == null ? false : projectTo2D(context, x, y, z, context.scaleFactor, output);
+    }
+
+    /** Camera origin in the same render-relative coordinates passed to {@link #projectTo2D}. */
+    public static void cameraPosition(ProjectionContext context, double[] output) {
+        FloatBuffer matrix = context.modelView;
+        for (int axis = 0; axis < 3; axis++) {
+            int column = axis * 4;
+            output[axis] = -(matrix.get(column) * (double) matrix.get(12)
+                    + matrix.get(column + 1) * (double) matrix.get(13)
+                    + matrix.get(column + 2) * (double) matrix.get(14));
+        }
     }
 
     public static boolean projectTo2D(

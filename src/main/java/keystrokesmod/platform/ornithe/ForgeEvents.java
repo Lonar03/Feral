@@ -109,11 +109,13 @@ public final class ForgeEvents {
     }
 
     public enum EventPriority {
+        FIRST,
         HIGHEST,
         HIGH,
         NORMAL,
         LOW,
-        LOWEST;
+        LOWEST,
+        LAST;
     }
 
     public static final class FMLNetworkEvent {
@@ -204,6 +206,13 @@ public final class ForgeEvents {
 
         public static final class LivingJumpEvent extends ForgeEvents.LivingEvent {
             public LivingJumpEvent(LivingEntity entity) {
+                super(entity);
+            }
+        }
+
+        /** Significant server velocity after it has actually been applied to the local player. */
+        public static final class LivingKnockbackEvent extends ForgeEvents.LivingEvent {
+            public LivingKnockbackEvent(LivingEntity entity) {
                 super(entity);
             }
         }

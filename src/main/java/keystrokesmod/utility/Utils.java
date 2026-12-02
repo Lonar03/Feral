@@ -1855,11 +1855,6 @@ public class Utils implements IMinecraftInstance {
         return blockHit != null && blockHit.type == Type.BLOCK && blockHit.getPos() != null;
     }
 
-    public static boolean isEdgeOfBlock() {
-        BlockPos pos = new BlockPos(mc.player.x, mc.player.y - (mc.player.y % 1.0 == 0.0 ? 1 : 0), mc.player.z);
-        return mc.world.isAir(pos);
-    }
-
     public static long timeBetween(long val, long val2) {
         return Math.abs(val2 - val);
     }

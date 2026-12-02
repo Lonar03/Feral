@@ -4,6 +4,7 @@ import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.script.model.MovementInput;
 
 public class PrePlayerInputEvent extends ForgeEvents.Event {
+    private final boolean originalJump;
     private float forward;
     private float strafe;
     private boolean jump;
@@ -14,7 +15,7 @@ public class PrePlayerInputEvent extends ForgeEvents.Event {
             float forward, float strafe, boolean jump, boolean sneak, double sneakSlowDownMultiplier) {
         this.forward = forward;
         this.strafe = strafe;
-        this.jump = jump;
+        this.originalJump = this.jump = jump;
         this.sneak = sneak;
         this.sneakSlowDownMultiplier = sneakSlowDownMultiplier;
     }
@@ -37,6 +38,10 @@ public class PrePlayerInputEvent extends ForgeEvents.Event {
 
     public boolean isJump() {
         return this.jump;
+    }
+
+    public boolean isOriginalJump() {
+        return this.originalJump;
     }
 
     public void setJump(boolean jump) {

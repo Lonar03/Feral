@@ -191,7 +191,7 @@ Auto [off]: Drops them by itself when you're at or below the map's min build + H
 Height offset [3 blocks, up to 40]: How far above min build the auto drop starts
 Disable on pearl [on]: No auto drop while a pearl is in your hotbar
 Disable on bridge egg [on]: No auto drop while an egg is in your hotbar
-Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Map build limits come from Polyfrost's map data (also used by AntiVoid later), via the shared LocrawHelper"
+Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Map build limits come from Polyfrost's map data via the shared LocrawHelper"
 Player,AutoBlockin,"While you hold the activation key, builds blocks around you (walls + roof) with silent rotations, strongest blocks next to you",Med-High,Rotation snaps to each placement and fast place rate (Scaffold-style checks); placing against faces you can't see,"Speed [10] / Randomization [10%]: Rotation speed and jitter toward each placement
 Rotation tolerance [25°]: How close the aim must be before it places
 Show progress [Circle]: Circle or Percentage of how much of the box is done (can be turned off)
@@ -224,14 +224,14 @@ Prioritize KillAura [off]: Lets KillAura run first when it has a target
 Swap > Swap to tools [on] / Switch back when done [on] / Override swap back [on]: Uses the best tool and returns your slot (scrolling changes the return slot)
 Render block outline [on] + Outline color: Outlines the block being mined
 Visualise [off]: Shows the aim point","Lizzie's version via Meower (+ Raven bS 17's Only necessary rotations and Ground spoof). Commits to a straight tunnel out from the bed so walking/strafing doesn't restart it, sees through fire/lava/water, only attacks once the silent aim really lands on the block."
-Player,Bridge Assist,Auto-sneaks right before you'd walk off a block edge and unsneaks after (eagle / legit-scaffold helper),Low-Med,Sneak toggled with perfect edge timing every time (a pattern a human can't hold); Pre place adds silent rotations to the placement spot,"Edge offset [0 blocks, up to 0.3]: How far past the edge you may go before it sneaks (higher = later, faster but riskier)
-Unsneak delay [50 ms]: How long it stays sneaked once you're back over a block
-Sneak on jump [0 ms]: Sneaks this long after jumping (for jump bridging)
-Avoid double sneaking [off]: Blocks a right click on the exact tick it sneaks, so a placement doesn't go out twice
-Pre place [off]: Silently aims at the next placement spot while bridging
-Disable hotbar scrolling [off]: No scrolling while it's active
-Conditions > Sneak key pressed [off]: Only works while you hold sneak (it then releases sneak when you're safe so you walk faster)
-Conditions > Holding blocks [off] / Looking down [off] (pitch 70+) / Not moving forward [off]: Only active in these situations",
+Player,Bridge Assist,Auto-sneaks when your next step is predicted to leave block support,Low-Med,Consistent automatic sneak timing,"Min delay [2 ticks] / Max delay [3 ticks]: Inclusive range for how long sneak persists after the edge check
+Offset [100%]: How much of the player's footprint counts as support
+Align [on]: Blocks misaligned right clicks at a diagonal edge
+Direction check [on]: Does not assist while the forward key is pressed
+Pitch check [on]: Requires looking down at least 69 degrees
+Blocks only [on]: Requires a suitable bridging block in hand
+While sneaking [off]: Keeps manual crouch unless you move with blocks and hold or tap Use; normal edge-sneak timing still applies
+Pre place [off]: Silently aims at a nearby placement face, using Feral's original targeting and smoothing",
 Player,Clutch,"While you hold the key (or automatically when you'd fall far), aims at a nearby block and places blocks under you to save you",Med,"Rotation snap to the placement + snap back, place timing mid-fall (Scaffold-like checks)","Reach [4.5 blocks]: How far away the block it builds from can be
 Speed [8] / Snapback Speed [12]: Rotation speed toward the block / back to where you looked (0-100)
 Max distance [10 blocks]: Max blocks it places per clutch (0 = unlimited)
@@ -274,17 +274,9 @@ Player,Hide Window,Hides chests/containers when they open: the server still has 
 Only while crouching [off]: Only hides containers you open while sneaking
 Whitelist [off] + Whitelist names: Only hides containers whose title matches","Old sheet described it as a boss key, that was wrong"
 Player,Ignore Block,"Your crosshair goes through every block except chests, buttons, levers, stained glass, dispensers and cauldrons, so you can click those through walls",Med,Server raytrace on interactions (Grim checks you can actually see the block you click),Ignore entities [off]: Also passes through mobs (players and armor stands stay targetable),Entity filter uses MixinExtras instead of a @Redirect.
-Player,InvManager,"With your inventory or a chest open: equips the best armor, steals chest loot, throws out junk and sorts your hotbar automatically",Med,"Click speed/consistency in windows (Grim Inventory checks only care about clicking while moving; Hypixel watches fast window clicks). Only works with a GUI open, so pair with InvMove carefully","Close chest [off] / Close inventory [off]: Closes the GUI once it's done
-Disable in lobby [on]
-Auto armor [3 ticks]: Delay between armor equips (can be turned off)
-Chest stealer [3 ticks]: Delay between taking items (can be turned off); Steal from custom chests [off] = also menus/GUIs with a non-chest title
-Inventory cleaner [5 ticks]: Delay between dropping junk (can be turned off); Clean key [middle mouse] = only cleans while held
-Auto sort mode [Normal]: Normal = fixed slots below; Custom = your Items list with assigned slots. Auto sort [3 ticks] = delay between moves
-Sword / Blocks / Golden apple / Projectile / Speed potion / Pearl slot [off]: Hotbar slot each item type goes to (Normal sort)
-Target CPS [10]: Max window clicks per second overall
-Disable when complete [off]: Stops after one full pass per opened GUI
-Stack items [off]: Merges split stacks
-Items: Custom sort list (item + slot)",
+Player,InvManager,"On opening your survival inventory, equips armor first and then fills hotbar slots in priority order. Does not interact with chests or other containers.",Med,"Uses vanilla window clicks. Pauses when another module delays or buffers inventory packets.","Delay After Open [3 ticks] / Speed [2x] / Smart Speed [on] / Randomize [on]: Control the timing of the inventory pass.
+Equip Armor / Sort Hotbar [on]: Enable each stage. An armor upgrade from main storage drops the replaced piece, as in InvManagerv1.
+ Smart Fallbacks [on]: Also consider related items in the same priority row. Slot 1–9: Searchable drag-to-reorder item priorities, highest first.",
 Player,Keep Inventory,Closing a chest/container with Esc or E keeps it open server-side so you can reopen it later from anywhere (Shift+Esc closes for real),Low-Med,Interacting with a window the server still has open while you walk away; servers that close it themselves end the save,Forget key [none]: closes the saved container for real (server-side too) and forgets it,"Esc keeps the chest open server-side, E reopens it (reopen deferred to tick end for Feral's KeyEvent)."
 Player,NoRotate,Ignores the rotation the server forces on you when it teleports/sets you back (keeps your own view),Low,The server expects your next rotation to match its teleport; Grim tolerates it but it's visible in logs,No settings,
 Player,Right Clicker,"Auto right-clicker for blocks, eating, bow etc. while you hold right click",Med,Click statistics (CPS caps/consistency); high CPS block placing also hits place-rate checks,"Min CPS / Max CPS [12 / 16]: Random click speed range
@@ -295,12 +287,12 @@ Only rightclick with blocks [off]
 Allow eat & drink [on] / Allow bow [on]: Holds instead of clicking for these so they still work
 Click event [Render]: Clicks on render frames (smoother) or game ticks
 Click Style [Raven]: Raven = Raven's random delay pattern, SKid = different random pattern","[Meower only, not in Feral] "
-Player,SafeWalk,"Stops you walking off block edges (like sneaking, without being slow), or sneaks for you at edges",Low (Med with Motion above 1),"Not a real sneak: the server sees you not sneaking yet not falling off, which Grim Simulation can flag at edges (Sneak option avoids it). Motion above 1.0x is caught by prediction","Sneak delay [0 ticks] (Sneak): How long it stays sneaked after you're safe
-Motion [1.0x]: Speed multiplier while it's active on the ground (above 1 flags)
-Blocks only [on]: Only while holding blocks
-Disable on forward [off]: Off while holding W
-Pitch check [off]: Only while looking down (70+)
-Sneak [off]: Actually sneak at the edge instead of the invisible-edge safewalk",
+Player,SafeWalk,"Protects against ledges and falls. Legit Movements steers around unsafe terrain and can request Clutch; Blink and Packet recover from falls; Sneak crouches at ledges.",,,"Mode [Legit Movements]: Legit Movements / Blink / Packet / Sneak
+ Sneak delay [0 ticks] (Sneak): Extra ticks to stay crouched after reaching safety
+ Motion [1.0x] (Sneak): Horizontal motion multiplier while moving on the ground
+ Blocks only [on] (Sneak): Only while holding blocks
+ Disable on forward [off] (Sneak): Off while the forward key is held
+ Pitch check [off] (Sneak): Only while looking down (70° or more)",
 Player,Scaffold,"Places blocks under you while you walk, with telly (jump-bridge while sprinting, turning back mid-air to place) and keep-Y modes",High,"Rotation (snapping back and forth between forward and the placement), place angles/faces, place rate, sprinting while placing behind you (Scaffold heuristics on Grim and Hypixel)","Telly [Short]: Telly bridging while you hold jump: Short = turns back for one placement per jump, Long = stays locked onto placing through the whole jump (can be turned off)
 Keep Y [Telly A]: Keeps building at the height you started even while jumping: Telly A = places when you're back at that height, Telly B = also places mid-air on the way down (can be turned off)
 Multi-place [off, 2-3]: Places up to this many blocks per tick when needed (flags place rate)
@@ -683,7 +675,6 @@ Resources > Open/Load fonts, Open/Load capes, Reload map data (checks Polyfrost 
 Render,Anti Shuffle,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Other,AntiCheat,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Combat,AntiKnockback,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Player,AntiVoid,W.I.P.,,,,"W.I.P., will be reworked by Tnop"
 Movement,BHop,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Movement,Boost,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
 Other,Chat Bypass,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet

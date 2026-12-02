@@ -4,6 +4,7 @@ import java.util.Random;
 import keystrokesmod.event.PrePlayerInteractEvent;
 import keystrokesmod.module.Module;
 import keystrokesmod.module.ModuleManager;
+import keystrokesmod.module.impl.player.Cobweb;
 import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.DescriptionSetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
@@ -129,6 +130,7 @@ public class AutoClicker extends Module {
     public void onPrePlayerInteract(PrePlayerInteractEvent e) {
         boolean recoveryClickRequested = this.consumeDisplaceRecoveryClickRequest();
         if (Utils.nullCheck()
+                && !Cobweb.blocksClicks()
                 && (ModuleManager.killAura == null || !ModuleManager.killAura.isEnabled() || KillAura.target == null)
                 && (!this.notUsingItem.isToggled() || !mc.player.hasItemInUse())
                 && (!this.disableCreative.isToggled() || !mc.player.abilities.creativeMode)
@@ -189,7 +191,9 @@ public class AutoClicker extends Module {
 
     private void releaseAttackControl() {
         if (this.isControllingAttack) {
-            KeyBinding.set(mc.options.attackKey.getKeyCode(), mc.screen == null && mc.focused && Mouse.isButtonDown(0));
+            KeyBinding.set(
+                    mc.options.attackKey.getKeyCode(),
+                    mc.screen == null && mc.focused && !Cobweb.blocksClicks() && Mouse.isButtonDown(0));
             this.isControllingAttack = false;
         }
 

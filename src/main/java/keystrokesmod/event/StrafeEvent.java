@@ -7,6 +7,7 @@ public class StrafeEvent extends ForgeEvents.Event {
     private float strafe;
     private float friction;
     private float yaw;
+    private Runnable afterMovement;
 
     public StrafeEvent(float strafe, float forward, float friction, float yaw) {
         this.strafe = strafe;
@@ -45,5 +46,19 @@ public class StrafeEvent extends ForgeEvents.Event {
 
     public void setYaw(float yaw) {
         this.yaw = yaw;
+    }
+
+    public void afterMovement(Runnable action) {
+        Runnable previous = this.afterMovement;
+        this.afterMovement = previous == null
+                ? action
+                : () -> {
+                    previous.run();
+                    action.run();
+                };
+    }
+
+    public void completeMovement() {
+        if (this.afterMovement != null) this.afterMovement.run();
     }
 }

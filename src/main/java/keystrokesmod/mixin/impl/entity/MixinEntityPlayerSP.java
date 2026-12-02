@@ -13,6 +13,7 @@ import keystrokesmod.module.impl.movement.NoSlow;
 import keystrokesmod.module.impl.movement.Sprint;
 import keystrokesmod.module.impl.player.BedDefense;
 import keystrokesmod.module.impl.player.Freecam;
+import keystrokesmod.module.impl.player.SafeWalk;
 import keystrokesmod.module.impl.player.Scaffold;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.BedDefenseMovement;
@@ -378,13 +379,14 @@ public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
             this.setSprinting(true);
         }
 
+        boolean sneakHeld = this.minecraft.options.sneakKey.isPressed() || this.input.sneaking && SafeWalk.ownsSneak();
         if (this.isSprinting()
                 && (!sprintDirectionAllowed
                         || !flag3
                         || this.collidingHorizontally
                         || ModuleUtils.setSlow
                         || this.input.movementForward == 0.0F && this.input.movementSideways == 0.0F
-                        || this.minecraft.options.sneakKey.isPressed()
+                        || sneakHeld
                         || ModuleManager.wTap.isEnabled() && WTap.stopSprint)) {
             this.setSprinting(false);
             WTap.stopSprint = false;
@@ -398,7 +400,7 @@ public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
                 && sprintMod.isEnabled()
                 && !this.collidingHorizontally
                 && (this.input.movementForward != 0.0F || this.input.movementSideways != 0.0F)
-                && !this.minecraft.options.sneakKey.isPressed()
+                && !sneakHeld
                 && !this.hasStatusEffect(StatusEffect.BLINDNESS)) {
             boolean movingBackwards = this.input.movementForward < 0.0F;
             boolean movingSideways = this.input.movementForward == 0.0F && this.input.movementSideways != 0.0F;

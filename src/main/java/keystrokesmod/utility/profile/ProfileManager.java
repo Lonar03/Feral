@@ -70,11 +70,13 @@ public class ProfileManager implements IMinecraftInstance {
     public File directory;
     public List<Profile> profiles = new ArrayList<>();
     private final Path draftFile;
+    private final JsonObject safeWalkDefaults;
     private JsonObject savedSnapshot;
     private long lastAutoSaveCheck = System.nanoTime();
 
     public ProfileManager() {
         Settings.keepUnsavedChanges.setEnabled(Boolean.parseBoolean(this.retrieveSetting("keep-unsaved-changes")));
+        this.safeWalkDefaults = getJsonObject(ModuleManager.safeWalk);
         this.draftFile = Paths.get(CONFIG_DIR).resolveSibling("profile-draft.json");
         this.directory = new File(mc.gameDir + File.separator + "keystrokes", "profiles");
         if (!this.directory.exists()) {
@@ -464,7 +466,7 @@ public class ProfileManager implements IMinecraftInstance {
         boolean loadedRelationshipsState = false;
         Map<String, ProfileManager.SavedCategoryState> savedGuiCategoryState = new HashMap<>();
 
-        for (JsonElement moduleJson : modules) {
+        for (JsonElement moduleJson : RavenProfileCompat.mergeSafeWalk(modules, this.safeWalkDefaults)) {
             JsonObject moduleInformation = moduleJson.getAsJsonObject();
             String moduleName = moduleInformation.get("name").getAsString();
             if (moduleName != null && !moduleName.isEmpty()) {

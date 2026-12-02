@@ -103,13 +103,7 @@ public final class ItemSortScoring {
 
     public static double getBlockBreakingSpeed(ItemStack stack, Block block) {
         if (stack != null && block != null) {
-            float speed = stack.getMiningSpeed(block);
-            if (speed > 1.0F) {
-                int efficiencyLevel = EnchantmentHelper.getLevel(Enchantment.EFFICIENCY.id, stack);
-                if (efficiencyLevel > 0) {
-                    speed += efficiencyLevel * efficiencyLevel + 1;
-                }
-            }
+            float speed = Utils.getEfficiency(stack, block);
 
             if (speed <= 1.0F) {
                 return 0.0;

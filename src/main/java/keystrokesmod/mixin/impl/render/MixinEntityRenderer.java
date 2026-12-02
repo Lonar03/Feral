@@ -2,6 +2,7 @@ package keystrokesmod.mixin.impl.render;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import java.util.List;
+import keystrokesmod.clickgui.IncomingZoneEditor;
 import keystrokesmod.event.PostMouseSelectionEvent;
 import keystrokesmod.helper.RotationHelper;
 import keystrokesmod.mixin.interfaces.ISaturationRenderer;
@@ -113,6 +114,8 @@ public class MixinEntityRenderer implements ISaturationRenderer {
                             target = "Lnet/minecraft/util/math/Vec3d;distanceTo(Lnet/minecraft/util/math/Vec3d;)D"))
     public double injectNoCameraClip(Vec3d raytrace, Vec3d original) {
         if (ModuleManager.noCameraClip != null && ModuleManager.noCameraClip.isEnabled()) {
+            IncomingZoneEditor editor = IncomingZoneEditor.active();
+            if (editor != null) return editor.cameraDistance();
             return ModuleManager.extendCamera != null && ModuleManager.extendCamera.isEnabled()
                     ? ModuleManager.extendCamera.distance.getInput()
                     : 4.0;
@@ -123,7 +126,7 @@ public class MixinEntityRenderer implements ISaturationRenderer {
 
     @Redirect(method = "render(FJ)V", at = @At(value = "FIELD", target = "Lnet/minecraft/client/Minecraft;focused:Z"))
     private boolean freelookOverrideMouse(Minecraft mc) {
-        return Freelook.overrideMouse(mc);
+        return IncomingZoneEditor.active() == null && Freelook.overrideMouse(mc);
     }
 
     @Redirect(

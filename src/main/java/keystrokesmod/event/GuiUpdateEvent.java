@@ -11,4 +11,13 @@ public class GuiUpdateEvent extends ForgeEvents.Event {
         this.guiScreen = guiScreen;
         this.opened = opened;
     }
+
+    /** Screen state at the start of vanilla's GUI handling for this tick. */
+    public static final class Sample extends ForgeEvents.Event {
+        public final Screen screen;
+
+        public Sample(Screen screen) {
+            this.screen = screen;
+        }
+    }
 }

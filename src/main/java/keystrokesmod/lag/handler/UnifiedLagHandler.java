@@ -2,7 +2,12 @@ package keystrokesmod.lag.handler;
 
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import keystrokesmod.event.GameTickEvent;
 import keystrokesmod.event.ReceivePacketEvent;
 import keystrokesmod.event.SendPacketEvent;
@@ -29,8 +34,81 @@ public final class UnifiedLagHandler extends AbstractFastTrackProvider {
     @Nullable
     private volatile Vec3d serverPosition;
 
+    private final ThreadLocal<Set<Packet<?>>> recoveryReplay =
+            ThreadLocal.withInitial(() -> Collections.newSetFromMap(new IdentityHashMap<>()));
+    private final AtomicBoolean drainScheduled = new AtomicBoolean();
+    private final Queue<Runnable> clientReleases = new ConcurrentLinkedQueue<>();
+
     public void requestLag(@NotNull LagRequest request) {
         this.queue.requestLag(request);
+    }
+
+    public void beginRecovery(LagRequest request) {
+        this.queue.beginRecovery(request);
+    }
+
+    public void finishRecovery(LagRequest request, @Nullable UnaryOperator<Packet<?>> transform) {
+        this.queue.finishRecovery(request, transform);
+    }
+
+    public boolean holdRecoveryPacket(Packet<?> packet) {
+        return !this.recoveryReplay.get().contains(packet) && this.queue.holdRecoveryPacket(packet);
+    }
+
+    public boolean holdRecoveryDispatch(Packet<?> packet, Consumer<Packet<?>> dispatch) {
+        if (this.recoveryReplay.get().contains(packet)) return false;
+        return this.queue.holdRecoveryDispatch(
+                packet,
+                outgoing -> replay(outgoing, () -> {
+                    this.updateServerPosition(outgoing);
+                    dispatch.accept(outgoing);
+                }));
+    }
+
+    @Override
+    public void replayNoEvent(Packet<?> packet) {
+        replay(packet, () -> {
+            this.updateServerPosition(packet);
+            PacketUtils.sendPacketNoEvent(packet);
+        });
+    }
+
+    private void replay(Packet<?> packet, Runnable action) {
+        Set<Packet<?>> packets = this.recoveryReplay.get();
+        boolean added = packets.add(packet);
+        try {
+            action.run();
+        } finally {
+            if (added) packets.remove(packet);
+            if (packets.isEmpty()) this.recoveryReplay.remove();
+        }
+    }
+
+    @Override
+    public void replayPacket(Packet<?> packet, EnumLagDirection direction) {
+        replay(packet, () -> {
+            try {
+                super.replayPacket(packet, direction);
+            } finally {
+                this.packetFastTrack.remove(packet);
+            }
+        });
+    }
+
+    @Override
+    public boolean canTransformNow() {
+        return Minecraft.getInstance().isOnSameThread();
+    }
+
+    @Override
+    public void scheduleRelease(Runnable operation) {
+        // The lag track lock is held here. Vanilla runs scheduled tasks under its own queue lock.
+        this.clientReleases.add(operation);
+    }
+
+    @Override
+    public void scheduleDrain() {
+        this.drainScheduled.set(true);
     }
 
     public void sendThroughLag(@NotNull Packet<?> packet) {
@@ -98,10 +176,22 @@ public final class UnifiedLagHandler extends AbstractFastTrackProvider {
 
     @ForgeEvents.SubscribeEvent
     public void onGameTick(@NotNull GameTickEvent event) {
+        this.drainOnClient();
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onRenderTick(ForgeEvents.TickEvent.RenderTickEvent event) {
+        if (event.phase == ForgeEvents.TickEvent.Phase.START
+                && (this.drainScheduled.get() || !this.clientReleases.isEmpty())) this.drainOnClient();
+    }
+
+    private void drainOnClient() {
+        this.drainScheduled.set(false);
         if (Minecraft.getInstance().getNetworkHandler() == null) {
             this.queue.clear();
             this.clearServerPositions();
         } else {
+            for (Runnable operation; (operation = this.clientReleases.poll()) != null; ) operation.run();
             this.queue.tick(null, null);
         }
     }
@@ -126,5 +216,8 @@ public final class UnifiedLagHandler extends AbstractFastTrackProvider {
 
     private void clearServerPositions() {
         this.serverPosition = null;
+        this.packetFastTrack.clear();
+        this.clientReleases.clear();
+        this.recoveryReplay.remove();
     }
 }

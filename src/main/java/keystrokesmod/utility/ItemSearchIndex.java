@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import keystrokesmod.module.setting.impl.ItemListSetting;
 import net.minecraft.item.AxeItem;
 import net.minecraft.item.BowItem;
@@ -111,9 +112,8 @@ public final class ItemSearchIndex {
     }
 
     public static String getRegistryId(Item item) {
-        return item != null && Item.REGISTRY.getKey(item) != null
-                ? ((Identifier) Item.REGISTRY.getKey(item)).toString()
-                : null;
+        Identifier id = item == null ? null : (Identifier) Item.REGISTRY.getKey(item);
+        return id == null ? null : id.toString();
     }
 
     public static boolean hasMultipleVariants(Item item) {
@@ -148,45 +148,46 @@ public final class ItemSearchIndex {
     }
 
     public static boolean matches(List<String> storageIds, ItemStack stack) {
-        if (storageIds != null && !storageIds.isEmpty()) {
-            for (String storageId : storageIds) {
-                if (matches(storageId, stack)) {
-                    return true;
-                }
-            }
+        return matches(storageIds, stack, null);
+    }
 
-            return false;
-        } else {
-            return false;
+    private static boolean matches(List<String> storageIds, ItemStack stack, String stackStorageId) {
+        if (storageIds == null || storageIds.isEmpty()) return false;
+        boolean resolved = stackStorageId != null;
+        for (String storageId : storageIds) {
+            if (storageId == null || storageId.isEmpty()) continue;
+            SyntheticItemCategory category = SyntheticItemCategory.fromStorageId(storageId);
+            if (category != null) {
+                if (category.matches(stack)) return true;
+            } else {
+                if (!resolved) {
+                    stackStorageId = getStorageId(stack);
+                    resolved = true;
+                }
+                if (matchesStorageId(storageId, stackStorageId)) return true;
+            }
         }
+        return false;
     }
 
     public static boolean matches(String storageId, ItemStack stack) {
-        if (storageId != null && !storageId.isEmpty()) {
-            ItemSearchIndex.SyntheticItemCategory syntheticCategory =
-                    ItemSearchIndex.SyntheticItemCategory.fromStorageId(storageId);
-            if (syntheticCategory != null) {
-                return syntheticCategory.matches(stack);
-            }
+        if (storageId == null || storageId.isEmpty()) return false;
+        SyntheticItemCategory category = SyntheticItemCategory.fromStorageId(storageId);
+        return category != null ? category.matches(stack) : matchesStorageId(storageId, getStorageId(stack));
+    }
 
-            if (stack != null && stack.getItem() != null) {
-                String stackStorageId = getStorageId(stack);
-                if (stackStorageId == null) {
-                    return false;
-                }
+    private static boolean matchesStorageId(String selection, String stackStorageId) {
+        if (stackStorageId == null) return false;
+        if (selection.equals(stackStorageId)) return true;
+        if (!isWildcard(selection)) return false;
+        String id = getRegistryId(stackStorageId);
+        return id != null && selection.length() == id.length() + 2 && selection.startsWith(id);
+    }
 
-                if (storageId.equals(stackStorageId)) {
-                    return true;
-                }
-
-                String registryId = getRegistryId(stackStorageId);
-                return registryId != null && storageId.equals(registryId + ":*");
-            } else {
-                return false;
-            }
-        } else {
-            return false;
-        }
+    /** Resolves a category once for callers testing the same row against multiple stacks. */
+    public static Predicate<ItemStack> getCategoryMatcher(String storageId) {
+        SyntheticItemCategory category = SyntheticItemCategory.fromStorageId(storageId);
+        return category == null ? null : category.matcher;
     }
 
     public static double getMatchQuality(String storageId, ItemStack stack) {
@@ -335,7 +336,7 @@ public final class ItemSearchIndex {
                 List<ItemSearchIndex.ItemEntry> syntheticVariants = new ArrayList<>();
 
                 for (ItemSearchIndex.ItemEntry entry : regularEntries) {
-                    if (category.matches(entry.toItemStack())) {
+                    if (category.matches(entry.previewStack)) {
                         syntheticVariants.add(entry);
                     }
                 }
@@ -365,7 +366,7 @@ public final class ItemSearchIndex {
                 ItemSearchIndex.SyntheticItemCategory.fromStorageId(entry.storageId);
         return syntheticCategory != null
                 ? syntheticCategory.isCoveredBy(setting.getItems())
-                : setting.matches(entry.toItemStack());
+                : matches(setting.getItems(), entry.previewStack, entry.storageId);
     }
 
     private static String getSearchId(String storageId) {
@@ -428,7 +429,7 @@ public final class ItemSearchIndex {
         }
     }
 
-    private static Item getItemForName(String registryId) {
+    public static Item getItemForName(String registryId) {
         try {
             return (Item) Item.REGISTRY.get(new Identifier(registryId));
         } catch (Exception ignored) {
@@ -576,6 +577,8 @@ public final class ItemSearchIndex {
             }
         };
 
+        private static final SyntheticItemCategory[] CATEGORIES = values();
+        private final Predicate<ItemStack> matcher = this::matches;
         private final String storageId;
         private final String displayName;
         private final ItemStack previewStack;
@@ -607,11 +610,11 @@ public final class ItemSearchIndex {
         }
 
         static ItemSearchIndex.SyntheticItemCategory fromStorageId(String storageId) {
-            if (storageId == null) {
+            if (storageId == null || storageId.isEmpty() || storageId.charAt(0) != '@') {
                 return null;
             }
 
-            for (ItemSearchIndex.SyntheticItemCategory category : values()) {
+            for (ItemSearchIndex.SyntheticItemCategory category : CATEGORIES) {
                 if (category.storageId.equals(storageId)) {
                     return category;
                 }

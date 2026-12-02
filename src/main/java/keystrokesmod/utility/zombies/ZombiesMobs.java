@@ -12,7 +12,9 @@ import keystrokesmod.helper.zombies.ZombiesSpawnHelper;
 import keystrokesmod.platform.ornithe.ForgeEvents.SubscribeEvent;
 import keystrokesmod.platform.ornithe.ForgeEvents.TickEvent.ClientTickEvent;
 import keystrokesmod.platform.ornithe.ForgeEvents.TickEvent.Phase;
+import keystrokesmod.utility.OverlayEntityScans;
 import keystrokesmod.utility.Utils;
+import keystrokesmod.utility.WorldEntityScan.Kind;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.BossBar;
 import net.minecraft.entity.Entity;
@@ -58,23 +60,25 @@ public final class ZombiesMobs {
     public void onClientTick(ClientTickEvent event) {
         Minecraft mc = Minecraft.getInstance();
         if (event.phase == Phase.END && mc.world != null) {
-            fixBabyZombieSizes(mc.world.entities);
-            updateBossMap(mc.world.entities);
+            fixBabyZombieSizes(OverlayEntityScans.tick(event, mc, Kind.LIVING));
+            // Recheck membership after sizing; candidate properties are always read in this callback.
+            updateBossMap(
+                    OverlayEntityScans.tick(event, mc, Kind.ARMOR_STANDS),
+                    OverlayEntityScans.tick(event, mc, Kind.LIVING));
         } else if (mc.world == null) {
             BOSS_MAP.clear();
         }
     }
 
-    private static void updateBossMap(List<Entity> entities) {
+    private static void updateBossMap(List<Entity> armorStands, List<Entity> livingCandidates) {
         BOSS_MAP.clear();
-        List<ArmorStandEntity> armorStands = new ArrayList<>();
-        for (Entity entity : entities) {
-            if (entity instanceof ArmorStandEntity) {
-                armorStands.add((ArmorStandEntity) entity);
-            }
-        }
+        List<LivingEntity> living = null;
 
-        for (ArmorStandEntity stand : armorStands) {
+        for (Entity entity : armorStands) {
+            if (!(entity instanceof ArmorStandEntity)) {
+                continue;
+            }
+            ArmorStandEntity stand = (ArmorStandEntity) entity;
             if (!stand.hasCustomName()) {
                 continue;
             }
@@ -84,19 +88,25 @@ public final class ZombiesMobs {
                 continue;
             }
 
+            if (living == null) {
+                living = new ArrayList<>();
+                for (Entity candidate : livingCandidates) {
+                    if (candidate instanceof LivingEntity && !(candidate instanceof ArmorStandEntity)) {
+                        living.add((LivingEntity) candidate);
+                    }
+                }
+            }
             LivingEntity closest = null;
             double closestDistSq = Double.MAX_VALUE;
-            for (Entity other : entities) {
-                if (other instanceof LivingEntity && !(other instanceof ArmorStandEntity)) {
-                    double dx = stand.x - other.x;
-                    double dz = stand.z - other.z;
-                    double dy = stand.y - other.y;
-                    if (dy > 0.0 && dy < 3.0) {
-                        double distSq = dx * dx + dz * dz;
-                        if (distSq < 2.0 && distSq < closestDistSq) {
-                            closest = (LivingEntity) other;
-                            closestDistSq = distSq;
-                        }
+            for (LivingEntity other : living) {
+                double dx = stand.x - other.x;
+                double dz = stand.z - other.z;
+                double dy = stand.y - other.y;
+                if (dy > 0.0 && dy < 3.0) {
+                    double distSq = dx * dx + dz * dz;
+                    if (distSq < 2.0 && distSq < closestDistSq) {
+                        closest = other;
+                        closestDistSq = distSq;
                     }
                 }
             }

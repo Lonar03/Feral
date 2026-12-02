@@ -22,8 +22,10 @@ import keystrokesmod.platform.ornithe.ForgeEvents.TickEvent.ClientTickEvent;
 import keystrokesmod.platform.ornithe.ForgeEvents.TickEvent.Phase;
 import keystrokesmod.platform.ornithe.ForgeEvents.TickEvent.RenderTickEvent;
 import keystrokesmod.platform.ornithe.ForgeEvents.WorldEvent.Unload;
+import keystrokesmod.utility.OverlayEntityScans;
 import keystrokesmod.utility.RenderUtils;
 import keystrokesmod.utility.Utils;
+import keystrokesmod.utility.WorldEntityScan.Kind;
 import keystrokesmod.utility.zombies.ZombiesBosses;
 import keystrokesmod.utility.zombies.ZombiesMap;
 import keystrokesmod.utility.zombies.ZombiesMobs;
@@ -137,7 +139,7 @@ public class BossTracker extends Module {
             return;
         }
 
-        for (Entity entity : mc.world.entities) {
+        for (Entity entity : OverlayEntityScans.tick(event, mc, Kind.LIVING)) {
             if (!(entity instanceof LivingEntity)) {
                 continue;
             }

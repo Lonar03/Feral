@@ -1,17 +1,11 @@
 package keystrokesmod.utility;
 
-import keystrokesmod.event.ReceivePacketEvent;
 import keystrokesmod.module.ModuleManager;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import net.minecraft.client.Minecraft;
 
 public final class BlockHighlightSharedHandler {
     private static final Minecraft mc = Minecraft.getInstance();
-
-    @ForgeEvents.SubscribeEvent
-    public void onReceivePacket(ReceivePacketEvent e) {
-        SharedBlockHighlightCache.get().handleReceivePacket(e);
-    }
 
     @ForgeEvents.SubscribeEvent
     public void onClientTick(ForgeEvents.TickEvent.ClientTickEvent e) {
@@ -39,9 +33,13 @@ public final class BlockHighlightSharedHandler {
         if (e.entity == mc.player) {
             SharedBlockHighlightCache cache = SharedBlockHighlightCache.get();
             if (cache.anyConsumerActive()) {
-                cache.clear();
                 cache.enqueueLoadedChunks();
             }
         }
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload e) {
+        SharedBlockHighlightCache.get().onWorldUnload(e.world);
     }
 }

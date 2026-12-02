@@ -5,7 +5,7 @@ import keystrokesmod.event.PlayerMoveEvent;
 import keystrokesmod.event.StepHeightEvent;
 import keystrokesmod.event.StrafeEvent;
 import keystrokesmod.module.ModuleManager;
-import keystrokesmod.module.impl.player.SafeWalk;
+import keystrokesmod.module.impl.player.Scaffold;
 import keystrokesmod.module.impl.player.Tower;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import net.minecraft.client.Minecraft;
@@ -44,23 +44,24 @@ public abstract class MixinEntity {
     public float yaw;
 
     @ModifyVariable(method = "move", at = @At(value = "STORE", ordinal = 0), index = 19)
-    private boolean injectSafeWalk(boolean flag) {
+    private boolean injectScaffoldEdgeClip(boolean flag) {
         Entity entity = (Entity) (Object) this;
         Minecraft mc = Minecraft.getInstance();
-        return entity != null && entity == mc.player && entity.onGround && SafeWalk.canSafeWalk() ? true : flag;
+        return flag || entity == mc.player && entity.onGround && Scaffold.canSafeWalk();
     }
 
     @Overwrite
     public void updateVelocity(float strafe, float forward, float friction) {
         StrafeEvent strafeEvent = new StrafeEvent(strafe, forward, friction, this.yaw);
-        if ((Object) this == Minecraft.getInstance().player) {
+        boolean local = (Object) this == Minecraft.getInstance().player;
+        if (local) {
             ForgeEvents.MinecraftForge.EVENT_BUS.post(strafeEvent);
         }
 
         strafe = strafeEvent.getStrafe();
         forward = strafeEvent.getForward();
         friction = strafeEvent.getFriction();
-        if ((Object) this == Minecraft.getInstance().player) {
+        if (local) {
             friction = Tower.scaleStairsFriction(friction);
         }
 
@@ -81,7 +82,7 @@ public abstract class MixinEntity {
             this.velocityZ += forward * f2 + strafe * f1;
         }
 
-        if ((Object) this == Minecraft.getInstance().player) {
+        if (local) {
             if (ModuleManager.bHop != null
                     && ModuleManager.bHop.isEnabled()
                     && ModuleManager.bHop.usesStagedMovement()) {
@@ -89,6 +90,7 @@ public abstract class MixinEntity {
             }
 
             Tower.handleMoveFlying();
+            strafeEvent.completeMovement();
         }
     }
 

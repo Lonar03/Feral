@@ -1,6 +1,7 @@
 package keystrokesmod.mixin.impl.ornithe;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import keystrokesmod.clickgui.IncomingZoneEditor;
 import keystrokesmod.module.ModuleManager;
 import keystrokesmod.module.impl.combat.AimAssist;
 import keystrokesmod.module.impl.render.Chams;
@@ -51,6 +52,8 @@ public final class OrnitheArgentumHooks {
                 remap = false,
                 require = 0)
         private static float feral$freelookYaw(float original) {
+            IncomingZoneEditor editor = IncomingZoneEditor.active();
+            if (editor != null) return editor.cameraYaw();
             if (Freelook.isActive()) {
                 return Freelook.cameraYaw;
             }
@@ -64,6 +67,8 @@ public final class OrnitheArgentumHooks {
                 remap = false,
                 require = 0)
         private static float feral$freelookPitch(float original) {
+            IncomingZoneEditor editor = IncomingZoneEditor.active();
+            if (editor != null) return editor.cameraPitch();
             if (Freelook.isActive()) {
                 return Freelook.cameraPitch;
             }

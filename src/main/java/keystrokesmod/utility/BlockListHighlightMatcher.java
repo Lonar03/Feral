@@ -1,19 +1,19 @@
 package keystrokesmod.utility;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import keystrokesmod.module.setting.impl.BlockListSetting;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.BlockState;
 
 final class BlockListHighlightMatcher {
     private final BlockListSetting setting;
-    private Set<String> matcherIds;
-    private Map<String, Object> matcherWildcards;
-    private int lastListHash;
+    private Map<Block, MetadataRules> matcherBlocks;
+    private List<String> lastBlocks;
 
     BlockListHighlightMatcher(BlockListSetting setting) {
         this.setting = setting;
@@ -21,8 +21,7 @@ final class BlockListHighlightMatcher {
     }
 
     void beginScanPass() {
-        int h = this.setting.getBlocks().hashCode();
-        if (h != this.lastListHash) {
+        if (!this.setting.getBlocks().equals(this.lastBlocks)) {
             this.rebuildMatcher();
         }
     }
@@ -41,35 +40,79 @@ final class BlockListHighlightMatcher {
             return false;
         }
 
-        Object nameObj = Block.REGISTRY.getKey(block);
-        if (nameObj == null) {
-            return false;
-        }
-
-        String registryId = nameObj.toString();
-        if (this.matcherWildcards.containsKey(registryId)) {
-            return true;
-        }
-
-        int meta = block.getMetadataFromState(state);
-        return meta != 0 && this.matcherIds.contains(registryId + ":" + meta)
-                ? true
-                : this.matcherIds.contains(registryId);
+        MetadataRules rules = this.matcherBlocks.get(block);
+        return rules != null && (rules.allMetadata || rules.matches(block.getMetadataFromState(state)));
     }
 
     private void rebuildMatcher() {
         List<String> blocks = this.setting.getBlocks();
-        this.lastListHash = blocks.hashCode();
-        this.matcherIds = new HashSet<>();
-        this.matcherWildcards = new HashMap<>();
+        this.lastBlocks = new ArrayList<>(blocks);
+        this.matcherBlocks = new IdentityHashMap<>();
+
+        Map<String, Block> registryBlocks = new HashMap<>();
+        for (Object entry : Block.REGISTRY) {
+            Block block = (Block) entry;
+            Object key = Block.REGISTRY.getKey(block);
+            if (key != null) {
+                registryBlocks.put(key.toString(), block);
+            }
+        }
 
         for (String id : blocks) {
+            String base = id;
+            boolean allMetadata = true;
+            int meta = 0;
             if (id.endsWith(":*")) {
-                String base = id.substring(0, id.length() - 2);
-                this.matcherWildcards.put(base, null);
-            } else {
-                this.matcherIds.add(id);
+                base = id.substring(0, id.length() - 2);
+            } else if (!registryBlocks.containsKey(id)) {
+                int separator = id.lastIndexOf(':');
+                if (separator < 0) {
+                    continue;
+                }
+                base = id.substring(0, separator);
+                String metaString = id.substring(separator + 1);
+                try {
+                    meta = Integer.parseInt(metaString);
+                } catch (NumberFormatException ignored) {
+                    continue;
+                }
+                if (meta == 0 || !Integer.toString(meta).equals(metaString)) {
+                    continue;
+                }
+                allMetadata = false;
             }
+            Block block = registryBlocks.get(base);
+            if (block != null) {
+                MetadataRules rules = this.matcherBlocks.get(block);
+                if (rules == null) {
+                    rules = new MetadataRules();
+                    this.matcherBlocks.put(block, rules);
+                }
+                if (allMetadata) {
+                    rules.allMetadata = true;
+                } else {
+                    rules.add(meta);
+                }
+            }
+        }
+    }
+
+    private static final class MetadataRules {
+        private boolean allMetadata;
+        private int[] metadata = new int[0];
+
+        private void add(int meta) {
+            this.metadata = Arrays.copyOf(this.metadata, this.metadata.length + 1);
+            this.metadata[this.metadata.length - 1] = meta;
+        }
+
+        private boolean matches(int meta) {
+            for (int accepted : this.metadata) {
+                if (accepted == meta) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 }

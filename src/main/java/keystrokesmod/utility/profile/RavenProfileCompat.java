@@ -1,5 +1,6 @@
 package keystrokesmod.utility.profile;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
@@ -15,6 +16,56 @@ import keystrokesmod.module.setting.Setting;
 final class RavenProfileCompat {
     private RavenProfileCompat() {}
 
+    /** Merges legacy SafeWalk and Void Motion Stop profile entries into one SafeWalk entry. */
+    static JsonArray mergeSafeWalk(JsonArray modules, JsonObject defaults) {
+        JsonArray result = new JsonArray();
+        JsonObject current = null, oldSafeWalk = null, voidMotion = null;
+        for (JsonElement entry : modules) {
+            JsonObject info = entry.getAsJsonObject();
+            String name = info.get("name").getAsString();
+            if ("SafeWalk".equalsIgnoreCase(name) || "Safe Walk".equalsIgnoreCase(name)) {
+                if (info.has("Mode")) current = info;
+                else oldSafeWalk = info;
+            } else if ("Void Motion Stop".equalsIgnoreCase(name) || "VoidMotionStop".equalsIgnoreCase(name)) {
+                voidMotion = info;
+            } else {
+                result.add(entry);
+            }
+        }
+
+        if (current != null) {
+            result.add(current);
+        } else if (oldSafeWalk != null || voidMotion != null) {
+            // These modes are mutually exclusive. Favor the enabled row, then the former void mode.
+            boolean sneak = voidMotion == null || profileEnabled(oldSafeWalk) && !profileEnabled(voidMotion);
+            JsonObject primary = sneak ? oldSafeWalk : voidMotion, secondary = sneak ? voidMotion : oldSafeWalk;
+            JsonObject merged = new JsonObject();
+            for (Map.Entry<String, JsonElement> setting : defaults.entrySet()) {
+                String key = setting.getKey();
+                JsonElement value = primary.get(key);
+                if (value == null
+                        && secondary != null
+                        && !"enabled".equals(key)
+                        && !"hidden".equals(key)
+                        && !"keybind".equals(key)) value = secondary.get(key);
+                merged.add(key, value == null ? setting.getValue() : value);
+            }
+            merged.addProperty("name", "SafeWalk");
+            JsonElement mode = merged.get("Mode");
+            if (sneak) {
+                merged.addProperty("Mode", "Sneak");
+            } else if (mode != null && mode.isJsonPrimitive() && "Legit".equalsIgnoreCase(mode.getAsString())) {
+                merged.addProperty("Mode", "Legit Movements");
+            }
+            result.add(merged);
+        }
+        return result;
+    }
+
+    private static boolean profileEnabled(JsonObject info) {
+        return info != null && info.has("enabled") && info.get("enabled").getAsBoolean();
+    }
+
     /** Rewrites {@code info} in place where needed and returns the Feral module name for it. */
     static String apply(String moduleName, JsonObject info) {
         switch (moduleName) {
@@ -28,15 +79,11 @@ final class RavenProfileCompat {
                 // already save it as Account Hider.
                 return "Account Hider";
             case "Bridge Assist":
-                rename(info, "Sneak key pressed", "Only while sneaking");
+                rename(info, "Only while sneaking", "While sneaking");
+                rename(info, "Sneak key pressed", "While sneaking");
                 rename(info, "Holding blocks", "Blocks only");
-                rename(info, "Not moving forward", "Disable on forward");
-                if (info.has("Looking down") && !info.has("Minimum pitch")) {
-                    // Meower: "Looking down" = pitch >= 70. Feral: Minimum pitch slider, 19 (its minimum) = disabled.
-                    info.add(
-                            "Minimum pitch",
-                            new JsonPrimitive(info.get("Looking down").getAsBoolean() ? 70.0 : 19.0));
-                }
+                rename(info, "Not moving forward", "Direction check");
+                rename(info, "Looking down", "Pitch check");
                 return moduleName;
             case "Quick Switch":
                 rename(info, "Cycle preset", "Cycle profile");

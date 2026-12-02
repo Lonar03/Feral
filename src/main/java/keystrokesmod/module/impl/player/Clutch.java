@@ -15,11 +15,13 @@ import keystrokesmod.module.setting.impl.KeySetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.BlockUtils;
+import keystrokesmod.utility.BuilderPlacer;
 import keystrokesmod.utility.RotationUtils;
 import keystrokesmod.utility.Utils;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.material.Material;
+import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.client.options.KeyBinding;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
@@ -33,9 +35,13 @@ import net.minecraft.world.HitResult;
 import org.lwjgl.input.Mouse;
 
 public class Clutch extends Module {
+    static final double DEFAULT_ROTATION_TOLERANCE = 25.0;
     private static final Map<String, Integer> BLOCK_SCORE = new HashMap<>();
     private static final double HALF_WIDTH = 0.3;
     private static final double[][] CORNERS = new double[][] {{-0.3, -0.3}, {0.3, -0.3}, {-0.3, 0.3}, {0.3, 0.3}};
+    private static final double VOID_RESCUE_REACH = 4.5;
+    private static final double VOID_RESCUE_TOLERANCE = 100;
+    private static final int VOID_RESCUE_TICKS = 4;
     private final SliderSetting reach;
     private final SliderSetting speed;
     private final SliderSetting snapbackSpeed;
@@ -49,7 +55,6 @@ public class Clutch extends Module {
     private final ItemListSetting itemBlacklist;
     private BlockPos placeAtBlock;
     private Direction hitSide;
-    private Vec3d hitVec;
     private boolean placeQueued;
     private boolean placing;
     private boolean slotWasSwapped;
@@ -70,6 +75,9 @@ public class Clutch extends Module {
     private boolean autoClutchLandedGuard;
     private int autoClutchLandedTick;
     private int prevHurtTime = -1;
+    private LocalClientPlayerEntity voidRescuePlayer;
+    private int voidRescueUntil = -1;
+    private boolean voidRescueAim;
 
     public Clutch() {
         super("Clutch", Module.category.player);
@@ -78,7 +86,8 @@ public class Clutch extends Module {
         this.registerSetting(this.snapbackSpeed = new SliderSetting("Snapback Speed", 12.0, 0.0, 100.0, 1.0));
         this.registerSetting(this.maxDistance = new SliderSetting("Max distance", " block", 10.0, 0.0, 20.0, 1.0));
         this.registerSetting(
-                this.rotationTolerance = new SliderSetting("Rotation Tolerance", "°", 25.0, 20.0, 100.0, 1.0));
+                this.rotationTolerance =
+                        new SliderSetting("Rotation Tolerance", "°", DEFAULT_ROTATION_TOLERANCE, 20.0, 100.0, 1.0));
         this.registerSetting(
                 this.minimumFallDistance = new SliderSetting("Minimum fall distance", " block", 10.0, 3.0, 20.0, 1.0));
         this.registerSetting(this.simulateFuturePosition = new ButtonSetting("Simulate future position", true));
@@ -91,8 +100,10 @@ public class Clutch extends Module {
 
     @Override
     public void onEnable() {
-        this.hasAim = false;
-        this.resetting = false;
+        if (!this.voidRescueAim) {
+            this.hasAim = false;
+            this.resetting = false;
+        }
         this.clutchBlocksPlaced = 0;
         this.autoClutchActive = false;
         this.autoClutchChecking = false;
@@ -104,12 +115,62 @@ public class Clutch extends Module {
 
     @Override
     public void onDisable() {
-        this.clearAim(false);
-        this.disablePlacing(true);
-        this.placeQueued = false;
+        if (!this.voidRescueAim) this.resetPlacement();
+        if (this.voidRescueAim || this.hasVoidRescueRequest()) {
+            ForgeEvents.MinecraftForge.EVENT_BUS.register(this);
+        } else {
+            this.releaseVoidRescue();
+        }
         this.autoClutchActive = false;
         this.autoClutchChecking = false;
         this.autoClutchLandedGuard = false;
+    }
+
+    void requestVoidRescue() {
+        if (Utils.nullCheck() && mc.screen == null) {
+            this.discardStaleVoidRescue();
+            // Listen only for the rescue and its snapback when Clutch is off.
+            if (!this.isEnabled() && this.voidRescuePlayer == null) {
+                ForgeEvents.MinecraftForge.EVENT_BUS.register(this);
+            }
+            this.voidRescuePlayer = mc.player;
+            this.voidRescueUntil = mc.player.ticks + VOID_RESCUE_TICKS;
+        }
+    }
+
+    void releaseVoidRescue() {
+        this.voidRescueUntil = -1;
+        if (!this.voidRescueAim && this.voidRescuePlayer != null) {
+            this.voidRescuePlayer = null;
+            if (!this.isEnabled()) ForgeEvents.MinecraftForge.EVENT_BUS.unregister(this);
+        }
+    }
+
+    private boolean hasVoidRescueRequest() {
+        return this.voidRescuePlayer != null
+                && this.voidRescuePlayer == mc.player
+                && mc.player.ticks <= this.voidRescueUntil;
+    }
+
+    private void discardStaleVoidRescue() {
+        if (this.voidRescuePlayer != null && this.voidRescuePlayer != mc.player) {
+            if (this.voidRescueAim) this.resetPlacement();
+            this.releaseVoidRescue();
+        }
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        if (event.world == mc.world && (this.voidRescuePlayer != null || this.voidRescueAim)) {
+            if (this.voidRescueAim) this.resetPlacement();
+            this.releaseVoidRescue();
+        }
+    }
+
+    private void resetPlacement() {
+        this.clearAim(false);
+        this.disablePlacing(true);
+        this.placeQueued = this.resetting = this.voidRescueAim = false;
     }
 
     // Lower-flag rotation handling. runs last, sends GCD-fixed rotations as
@@ -117,10 +178,19 @@ public class Clutch extends Module {
     // rotations, drops stale queued placements and re-raycasts with the server rotation before placing.
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onClientRotation(ClientRotationEvent e) {
+        this.discardStaleVoidRescue();
+        boolean rescue = this.hasVoidRescueRequest();
+        if (!rescue && !this.voidRescueAim) {
+            this.releaseVoidRescue();
+            if (!this.isEnabled()) return;
+        }
         this.placeQueued = false;
         if (Utils.nullCheck()) {
-            if (ModuleManager.bedAura == null || !ModuleManager.bedAura.shouldOverrideMouseOver()) {
-                this.runPrePlayerInteract();
+            if (rescue
+                    || this.voidRescueAim
+                    || ModuleManager.bedAura == null
+                    || !ModuleManager.bedAura.shouldOverrideMouseOver()) {
+                this.runPrePlayerInteract(rescue);
                 if (mc.screen != null) {
                     this.disablePlacing(false);
                 }
@@ -134,6 +204,8 @@ public class Clutch extends Module {
                     if (Math.abs(MathHelper.wrapDegrees(smoothed[0] - this.aimYaw)) < 0.5F
                             && Math.abs(smoothed[1] - this.aimPitch) < 0.5F) {
                         this.resetting = false;
+                        this.voidRescueAim = false;
+                        if (!rescue) this.releaseVoidRescue();
                         this.restoreInputsAndAutoClicker();
                     } else {
                         RotationHelper.get().forceMovementFix = true;
@@ -148,17 +220,15 @@ public class Clutch extends Module {
                             RotationUtils.serverRotations[0],
                             RotationUtils.serverRotations[1]);
                     if (this.placing && this.targetHitPos != null) {
-                        HitResult mop = RotationUtils.rayCastBlock(this.reach.getInput(), smoothed[0], smoothed[1]);
-                        if (mop != null && this.targetHitPos.equals(mop.getPos()) && this.targetSide == mop.face) {
-                            int maxBlocks = (int) this.maxDistance.getInput();
+                        HitResult mop = RotationUtils.rayCastBlock(this.placementReach(), smoothed[0], smoothed[1]);
+                        if (BuilderPlacer.hitsFace(mop, this.targetHitPos, this.targetSide)) {
+                            int maxBlocks = this.voidRescueAim ? 0 : (int) this.maxDistance.getInput();
                             if (maxBlocks == 0 || this.clutchBlocksPlaced < maxBlocks) {
-                                double tolerance = this.rotationTolerance.getInput();
-                                if (Math.abs(MathHelper.wrapDegrees(smoothed[0] - RotationUtils.serverRotations[0]))
-                                                <= tolerance
-                                        && Math.abs(smoothed[1] - RotationUtils.serverRotations[1]) <= tolerance) {
+                                double tolerance =
+                                        this.voidRescueAim ? VOID_RESCUE_TOLERANCE : this.rotationTolerance.getInput();
+                                if (withinPlacementTolerance(smoothed, tolerance)) {
                                     this.placeAtBlock = mop.getPos();
                                     this.hitSide = mop.face;
-                                    this.hitVec = mop.facePos;
                                     this.placeQueued = true;
                                 }
                             }
@@ -176,29 +246,17 @@ public class Clutch extends Module {
     public void onPreUpdate(PreUpdateEvent e) {
         if (Utils.nullCheck() && this.placeQueued) {
             this.placeQueued = false;
-            if (this.canClutchHere()) {
+            if (this.voidRescueAim ? this.hasVoidRescueRequest() && mc.screen == null : this.canClutchHere()) {
                 Float yaw = RotationHelper.get().getServerYaw();
                 Float pitch = RotationHelper.get().getServerPitch();
                 if (yaw == null || pitch == null) {
                     return;
                 }
 
-                HitResult mop = RotationUtils.rayCastBlock(this.reach.getInput(), yaw, pitch);
-                if (mop == null || !mop.getPos().equals(this.placeAtBlock) || mop.face != this.hitSide) {
-                    return;
-                }
-
-                this.hitVec = mop.facePos;
-                if (this.placeAtBlock != null
-                        && this.hitSide != null
-                        && this.hitVec != null
-                        && mc.interactionManager.useBlock(
-                                mc.player,
-                                mc.world,
-                                mc.player.getDisplayItemInHand(),
-                                this.placeAtBlock,
-                                this.hitSide,
-                                this.hitVec)) {
+                HitResult mop = RotationUtils.rayCastBlock(this.placementReach(), yaw, pitch);
+                if (BuilderPlacer.hitsFace(mop, this.placeAtBlock, this.hitSide)
+                        && mop.facePos != null
+                        && BuilderPlacer.usePlacement(mc.player, mc.player.getDisplayItemInHand(), mop, false)) {
                     if (this.hitSide != Direction.UP) {
                         this.clutchBlocksPlaced++;
                     }
@@ -221,18 +279,33 @@ public class Clutch extends Module {
     }
 
     public boolean isActiveWindow() {
-        return this.isEnabled() && (this.placing || this.resetting || this.hasAim || this.placeQueued);
+        return (this.isEnabled() || this.voidRescueAim)
+                && (this.placing || this.resetting || this.hasAim || this.placeQueued);
     }
 
-    private void runPrePlayerInteract() {
+    private double placementReach() {
+        return this.voidRescueAim ? VOID_RESCUE_REACH : this.reach.getInput();
+    }
+
+    static boolean withinPlacementTolerance(float[] rotation, double tolerance) {
+        return Math.abs(MathHelper.wrapDegrees(rotation[0] - RotationUtils.serverRotations[0])) <= tolerance
+                && Math.abs(rotation[1] - RotationUtils.serverRotations[1]) <= tolerance;
+    }
+
+    private void runPrePlayerInteract(boolean rescue) {
         if (mc.player.onGround) {
             this.clutchBlocksPlaced = 0;
         }
 
-        int ticksExisted = mc.player.ticks;
-        this.updateAutoClutch(ticksExisted);
-        boolean active = this.selectKeybind.isPressed() || this.autoClutchActive;
-        if (mc.screen == null && active && this.canClutchHere()) {
+        boolean enabled = this.isEnabled();
+        if (enabled) this.updateAutoClutch(mc.player.ticks);
+        boolean active = rescue || enabled && (this.selectKeybind.isPressed() || this.autoClutchActive);
+        if (this.hasAim && this.voidRescueAim != rescue) {
+            this.clearAim(true);
+            this.disablePlacing(false);
+        }
+        // SafeWalk already checked the fall using its configured depth.
+        if (mc.screen == null && active && (rescue || this.canClutchHere())) {
             BlockPos below = new BlockPos(
                     MathHelper.floor(mc.player.x), MathHelper.floor(mc.player.y) - 1, MathHelper.floor(mc.player.z));
             if (!this.canPlaceThrough(below)) {
@@ -243,7 +316,7 @@ public class Clutch extends Module {
                     this.disablePlacing(false);
                 } else {
                     this.plannedSlot = weakSlot;
-                    Clutch.AimResult target = this.clutchAim();
+                    Clutch.AimResult target = this.clutchAim(rescue ? VOID_RESCUE_REACH : this.reach.getInput());
                     if (target != null) {
                         this.targetHitPos = target.ray.getPos();
                         this.targetSide = target.ray.face;
@@ -251,6 +324,7 @@ public class Clutch extends Module {
                         this.aimPitch = target.pitch;
                         this.hasAim = true;
                         this.resetting = false;
+                        this.voidRescueAim = rescue;
                     }
 
                     if (this.hasAim && !this.placing) {
@@ -363,13 +437,7 @@ public class Clutch extends Module {
         if (this.placing || forceRestore) {
             this.placing = false;
             this.plannedSlot = -1;
-            if ((forceRestore || !this.hasAim) && this.slotWasSwapped) {
-                if (this.prevSlot != -1) {
-                    mc.player.inventory.selectedSlot = this.prevSlot;
-                }
-
-                this.slotWasSwapped = false;
-            }
+            if (forceRestore || !this.hasAim) this.restoreSlot();
 
             if (forceRestore) {
                 this.prevSlot = -1;
@@ -378,15 +446,19 @@ public class Clutch extends Module {
         }
     }
 
-    private void clearAim(boolean allowSnapback) {
+    private void restoreSlot() {
         if (this.slotWasSwapped) {
-            if (this.prevSlot != -1) {
+            if (this.prevSlot != -1
+                    && mc.player != null
+                    && (!this.voidRescueAim || mc.player == this.voidRescuePlayer)) {
                 mc.player.inventory.selectedSlot = this.prevSlot;
             }
-
             this.slotWasSwapped = false;
         }
+    }
 
+    private void clearAim(boolean allowSnapback) {
+        this.restoreSlot();
         this.targetHitPos = null;
         this.targetSide = null;
         this.lastPlaced = null;
@@ -443,7 +515,7 @@ public class Clutch extends Module {
         return false;
     }
 
-    private Clutch.AimResult clutchAim() {
+    private Clutch.AimResult clutchAim(double placementReach) {
         Vec3d playerPos = new Vec3d(mc.player.x, mc.player.y, mc.player.z);
         Vec3d eye = mc.player.getEyePosition(1.0F);
         Vec3d futurePos = playerPos;
@@ -498,7 +570,7 @@ public class Clutch extends Module {
         for (Clutch.BlockCandidate candidate : candidates) {
             boolean underPlayer = this.isBlockUnderPlayer(candidate.pos, playerPos);
             Clutch.AimResult result =
-                    this.getBestRotationsToBlock(held, candidate.pos, eye, this.reach.getInput(), underPlayer);
+                    this.getBestRotationsToBlock(held, candidate.pos, eye, placementReach, underPlayer);
             if (result != null) {
                 return result;
             }
@@ -648,6 +720,13 @@ public class Clutch extends Module {
 
     private float[] getRotationsSmoothed(
             float currentYaw, float currentPitch, float targetYaw, float targetPitch, boolean snapback) {
+        SliderSetting setting = snapback ? this.snapbackSpeed : this.speed;
+        float maxStep = (float) (this.voidRescueAim ? setting.getMax() : setting.getInput());
+        return smoothRotation(currentYaw, currentPitch, targetYaw, targetPitch, maxStep);
+    }
+
+    static float[] smoothRotation(
+            float currentYaw, float currentPitch, float targetYaw, float targetPitch, float maxStep) {
         float curYaw = currentYaw;
         float curPitch = currentPitch;
         float deltaYaw = MathHelper.wrapDegrees(targetYaw - curYaw);
@@ -664,7 +743,6 @@ public class Clutch extends Module {
             return new float[] {curYaw, RotationUtils.clampPitch(curPitch)};
         }
 
-        float maxStep = (float) (snapback ? this.snapbackSpeed.getInput() : this.speed.getInput());
         float factor = 1.0F - (float) randomRange(0.0, 0.2);
         maxStep *= factor;
         float totalDelta = Math.abs(deltaYaw) + Math.abs(deltaPitch);

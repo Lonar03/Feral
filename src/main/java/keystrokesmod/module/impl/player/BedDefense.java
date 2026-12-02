@@ -51,6 +51,7 @@ import keystrokesmod.platform.ornithe.ForgeEvents.TickEvent.RenderTickEvent;
 import keystrokesmod.utility.BedDefenseMovement;
 import keystrokesmod.utility.BuilderPlacer;
 import keystrokesmod.utility.RenderUtils;
+import keystrokesmod.utility.SharedBlockHighlightCache;
 import keystrokesmod.utility.Utils;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.Block;
@@ -576,19 +577,16 @@ public class BedDefense extends Module {
         BlockPos origin = new BlockPos(mc.player);
         BlockPos best = null;
         double bestDistance = Double.MAX_VALUE;
-        for (int x = -6; x < 6; x++) {
-            for (int y = -6; y < 6; y++) {
-                for (int z = -6; z < 6; z++) {
-                    BlockPos pos = origin.add(x, y, z);
-                    if (mc.world.getBlockState(pos).getBlock() != Blocks.BED) {
-                        continue;
-                    }
-                    double d = distanceSquared(pos);
-                    if (d < bestDistance) {
-                        bestDistance = d;
-                        best = pos;
-                    }
-                }
+        List<BlockPos> beds = new ArrayList<>();
+        SharedBlockHighlightCache.get().collectBedBlocks(mc.world, origin.add(-6, -6, -6), origin.add(5, 5, 5), beds);
+        for (BlockPos pos : beds) {
+            if (mc.world.getBlockState(pos).getBlock() != Blocks.BED) {
+                continue;
+            }
+            double d = distanceSquared(pos);
+            if (d < bestDistance) {
+                bestDistance = d;
+                best = pos;
             }
         }
         return best;
