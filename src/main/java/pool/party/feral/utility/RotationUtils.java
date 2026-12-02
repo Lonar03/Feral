@@ -905,6 +905,43 @@ public class RotationUtils implements IMinecraftInstance {
         };
     }
 
+    /**
+     * Turns from the current rotation toward the target by at most {@code maxStep} degrees (yaw + pitch combined),
+     * shortened by up to 20% at random. Differences under 0.1 degrees snap to the target. Pitch is clamped.
+     */
+    public static float[] stepRotation(
+            float currentYaw, float currentPitch, float targetYaw, float targetPitch, float maxStep) {
+        float curYaw = currentYaw;
+        float curPitch = currentPitch;
+        float deltaYaw = MathHelper.wrapDegrees(targetYaw - curYaw);
+        float deltaPitch = targetPitch - curPitch;
+        if (Math.abs(deltaYaw) < 0.1F) {
+            curYaw = targetYaw;
+        }
+
+        if (Math.abs(deltaPitch) < 0.1F) {
+            curPitch = targetPitch;
+        }
+
+        if (curYaw == targetYaw && curPitch == targetPitch) {
+            return new float[] {curYaw, clampPitch(curPitch)};
+        }
+
+        float factor = 1.0F - (float) (Math.random() * 0.2);
+        maxStep *= factor;
+        float totalDelta = Math.abs(deltaYaw) + Math.abs(deltaPitch);
+        if (totalDelta <= maxStep) {
+            curYaw = targetYaw;
+            curPitch = targetPitch;
+        } else if (maxStep > 0.0F) {
+            float scale = maxStep / totalDelta;
+            curYaw += deltaYaw * scale;
+            curPitch += deltaPitch * scale;
+        }
+
+        return new float[] {curYaw, clampPitch(curPitch)};
+    }
+
     public static float[] smoothRotation(
             float baseYaw, float basePitch, float targetYaw, float targetPitch, int speed) {
         return smoothRotation(baseYaw, basePitch, targetYaw, targetPitch, speed, 0.0F);

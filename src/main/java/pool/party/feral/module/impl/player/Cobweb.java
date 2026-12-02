@@ -111,7 +111,7 @@ public final class Cobweb extends Module {
         float pitch = this.returning ? player.pitch : plan.aim[1];
         double smooth = this.smoothing.getInput();
         float limit = smooth == 0 ? Float.POSITIVE_INFINITY : (float) (101 - smooth);
-        float[] step = Clutch.smoothRotation(from[0], from[1], yaw, pitch, limit);
+        float[] step = RotationUtils.stepRotation(from[0], from[1], yaw, pitch, limit);
         if (this.returning
                 && Math.abs(MathHelper.wrapDegrees(step[0] - yaw)) < .5F
                 && Math.abs(step[1] - pitch) < .5F) {

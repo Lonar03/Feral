@@ -1096,20 +1096,6 @@ public class Scaffold extends Module {
         }
     }
 
-    private static double speedBonus() {
-        int n = ScaffoldSupport.PlayerUtils.speedLevel();
-        switch (n) {
-            case 0:
-                return 0.0;
-            case 1:
-                return 0.05;
-            case 2:
-                return speedBoost.getInput() / 10.0;
-            default:
-                return 0.06 * n;
-        }
-    }
-
     private static void afterPlace(BlockPos pos, ItemStack itemStack) {
         if (fastScaffold == Scaffold.FastScaffold.Side
                 && fastScaffold.canFastScaffold()
@@ -1210,7 +1196,7 @@ public class Scaffold extends Module {
     }
 
     private static double boosted(double d) {
-        d += speedBonus();
+        d += ScaffoldSupport.PlayerUtils.speedBonus(speedBoost.getInput());
         d += 1.0E-4 * Math.random();
         if (ScaffoldSupport.sinceSetback(500L)) {
             d *= ScaffoldSupport.PlayerUtils.speedLevel() > 0 ? 0.85 : 0.95;

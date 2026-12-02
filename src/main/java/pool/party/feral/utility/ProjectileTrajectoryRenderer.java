@@ -347,7 +347,7 @@ public final class ProjectileTrajectoryRenderer {
             Vec3d start = new Vec3d(posX, posY, posZ);
             Vec3d end = new Vec3d(nextX, nextY, nextZ);
             ProjectileTrajectoryRenderer.BlockCollisionResult blockCollision =
-                    this.getNearestBlockCollision(start, end, props);
+                    getNearestBlockCollision(start, end, props.ignoreBlockWithoutBoundingBox);
             HitResult blockHit = blockCollision.hit;
             double bestDistanceSq = blockCollision.distanceSq;
             Vec3d clampedEnd = blockHit != null ? blockHit.facePos : end;
@@ -746,6 +746,14 @@ public final class ProjectileTrajectoryRenderer {
             double posX, double posY, double posZ, double width, double height, Entity projectile) {
         Box entityBox = new Box(
                 posX - width * 0.5, posY, posZ - width * 0.5, posX + width * 0.5, posY + height, posZ + width * 0.5);
+        return sampleWater(entityBox, projectile);
+    }
+
+    /**
+     * Vanilla's water check for an entity with this box: whether it's in water and the normalized flow direction
+     * pushing it ({@code entity} is passed to the water blocks, which only use it as the one being pushed).
+     */
+    public static ProjectileTrajectoryRenderer.FluidState sampleWater(Box entityBox, Entity entity) {
         Box waterCheckBox = entityBox.grown(0.0, -0.4F, 0.0).contract(0.001, 0.001, 0.001);
         int minX = MathHelper.floor(waterCheckBox.minX);
         int maxX = MathHelper.floor(waterCheckBox.maxX + 1.0);
@@ -773,7 +781,7 @@ public final class ProjectileTrajectoryRenderer {
                             inWater = true;
                             flowDirection = blockState
                                     .getBlock()
-                                    .applyMaterialDrag(mc.world, mutablePos, projectile, flowDirection);
+                                    .applyMaterialDrag(mc.world, mutablePos, entity, flowDirection);
                         }
                     }
                 }
@@ -795,7 +803,7 @@ public final class ProjectileTrajectoryRenderer {
         }
     }
 
-    private Box getBlockSweepBounds(Vec3d start, Vec3d end) {
+    private static Box getBlockSweepBounds(Vec3d start, Vec3d end) {
         return new Box(
                 Math.min(start.x, end.x),
                 Math.min(start.y, end.y),
@@ -805,12 +813,12 @@ public final class ProjectileTrajectoryRenderer {
                 Math.max(start.z, end.z));
     }
 
-    private Box getVanillaProjectileBounds(Block block, BlockPos pos) {
+    private static Box getVanillaProjectileBounds(Block block, BlockPos pos) {
         block.updateShape(mc.world, pos);
         return block.getOutlineShape(mc.world, pos);
     }
 
-    private Box intersectBoxes(Box first, Box second) {
+    private static Box intersectBoxes(Box first, Box second) {
         double minX = Math.max(first.minX, second.minX);
         double minY = Math.max(first.minY, second.minY);
         double minZ = Math.max(first.minZ, second.minZ);
@@ -822,9 +830,9 @@ public final class ProjectileTrajectoryRenderer {
                 : null;
     }
 
-    private ProjectileTrajectoryRenderer.BlockCollisionResult rayTraceBlockCollisionBoxes(
-            Vec3d start, Vec3d end, ProjectileTrajectoryRenderer.ProjectileTrajectoryProps props) {
-        Box sweepBounds = this.getBlockSweepBounds(start, end);
+    private static ProjectileTrajectoryRenderer.BlockCollisionResult rayTraceBlockCollisionBoxes(
+            Vec3d start, Vec3d end, boolean ignoreBlockWithoutBoundingBox) {
+        Box sweepBounds = getBlockSweepBounds(start, end);
         int minX = MathHelper.floor(sweepBounds.minX);
         int maxX = MathHelper.floor(sweepBounds.maxX + 1.0);
         int minY = MathHelper.floor(sweepBounds.minY);
@@ -846,15 +854,15 @@ public final class ProjectileTrajectoryRenderer {
                     mutablePos.set(x, y, z);
                     BlockState blockState = mc.world.getBlockState(mutablePos);
                     Block block = blockState.getBlock();
-                    if ((!props.ignoreBlockWithoutBoundingBox
+                    if ((!ignoreBlockWithoutBoundingBox
                                     || block.getCollisionShape(mc.world, mutablePos, blockState) != null)
                             && block.canRayTrace(blockState, false)) {
                         collisionBoxes.clear();
-                        Box vanillaProjectileBounds = this.getVanillaProjectileBounds(block, mutablePos);
+                        Box vanillaProjectileBounds = getVanillaProjectileBounds(block, mutablePos);
                         block.addCollisions(mc.world, mutablePos, blockState, sweepBounds, collisionBoxes, null);
 
                         for (Box collisionBox : collisionBoxes) {
-                            Box projectileCollisionBox = this.intersectBoxes(collisionBox, vanillaProjectileBounds);
+                            Box projectileCollisionBox = intersectBoxes(collisionBox, vanillaProjectileBounds);
                             if (projectileCollisionBox != null) {
                                 HitResult hit = projectileCollisionBox.clip(start, end);
                                 if (hit != null) {
@@ -874,20 +882,24 @@ public final class ProjectileTrajectoryRenderer {
         return new ProjectileTrajectoryRenderer.BlockCollisionResult(bestHit, bestDistanceSq);
     }
 
-    private ProjectileTrajectoryRenderer.BlockCollisionResult getNearestBlockCollision(
-            Vec3d start, Vec3d end, ProjectileTrajectoryRenderer.ProjectileTrajectoryProps props) {
-        HitResult vanillaHit = mc.world.rayTrace(start, end, false, props.ignoreBlockWithoutBoundingBox, false);
+    /**
+     * The first block a projectile moving from {@code start} to {@code end} hits: vanilla's ray trace, or a block's
+     * collision box (cut to its outline) when that is hit first.
+     */
+    public static ProjectileTrajectoryRenderer.BlockCollisionResult getNearestBlockCollision(
+            Vec3d start, Vec3d end, boolean ignoreBlockWithoutBoundingBox) {
+        HitResult vanillaHit = mc.world.rayTrace(start, end, false, ignoreBlockWithoutBoundingBox, false);
         double vanillaDistanceSq = vanillaHit != null ? start.squaredDistanceTo(vanillaHit.facePos) : Double.MAX_VALUE;
         ProjectileTrajectoryRenderer.BlockCollisionResult collisionBoxHit =
-                this.rayTraceBlockCollisionBoxes(start, end, props);
+                rayTraceBlockCollisionBoxes(start, end, ignoreBlockWithoutBoundingBox);
         return collisionBoxHit.hit != null && collisionBoxHit.distanceSq + 1.0E-7 < vanillaDistanceSq
                 ? collisionBoxHit
                 : new ProjectileTrajectoryRenderer.BlockCollisionResult(vanillaHit, vanillaDistanceSq);
     }
 
-    private static final class BlockCollisionResult {
-        final HitResult hit;
-        final double distanceSq;
+    public static final class BlockCollisionResult {
+        public final HitResult hit;
+        public final double distanceSq;
 
         private BlockCollisionResult(HitResult hit, double distanceSq) {
             this.hit = hit;
@@ -895,9 +907,9 @@ public final class ProjectileTrajectoryRenderer {
         }
     }
 
-    private static final class FluidState {
-        final boolean inWater;
-        final Vec3d flowDirection;
+    public static final class FluidState {
+        public final boolean inWater;
+        public final Vec3d flowDirection;
 
         private FluidState(boolean inWater, Vec3d flowDirection) {
             this.inWater = inWater;

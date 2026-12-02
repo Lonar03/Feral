@@ -48,6 +48,30 @@ public final class KeyValueFile {
         }
     }
 
+    /** Removes the line of {@code key} (":" is removed from it). False when the file couldn't be written. */
+    public boolean remove(String key) {
+        if (key == null || key.isEmpty()) {
+            return false;
+        }
+
+        String prefix = key.replace(SEPARATOR, "") + SEPARATOR_FULL;
+        try {
+            this.ensureExists();
+            List<String> lines = new ArrayList<>(Files.readAllLines(this.path));
+            for (int i = 0; i < lines.size(); i++) {
+                if (lines.get(i).startsWith(prefix)) {
+                    lines.remove(i);
+                    break;
+                }
+            }
+
+            Files.write(this.path, lines);
+            return true;
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
     /** The value of {@code key}, or null when it isn't set or the file can't be read. */
     public String get(String key) {
         if (key == null || key.isEmpty()) {

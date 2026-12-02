@@ -16,6 +16,7 @@ import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.module.setting.impl.StringListSetting;
 import pool.party.feral.platform.ClientPlatform;
 import pool.party.feral.platform.ornithe.ForgeEvents;
+import pool.party.feral.utility.HudPosition;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.Theme;
 import pool.party.feral.utility.Utils;
@@ -65,10 +66,7 @@ public class HUD extends Module {
     public static ButtonSetting showInfo;
     private static final float DEFAULT_POS_X = 5.0F;
     private static final float DEFAULT_POS_Y = 70.0F;
-    public static float posX = 5.0F;
-    public static float posY = 70.0F;
-    private static float relativePosX = Float.NaN;
-    private static float relativePosY = Float.NaN;
+    private static final HudPosition position = new HudPosition((width, height) -> new float[] {5.0F, 70.0F});
     private static final String[] OUTLINE_MODES = new String[] {"None", "Full", "Side"};
     private static final int BACKGROUND_COLOR = new Color(0, 0, 0, 110).getRGB();
     private boolean isAlphabeticalSort;
@@ -275,7 +273,7 @@ public class HUD extends Module {
 
             // The Big cat arraylist is drawn by BigCatGui (BigCatEvents).
             if (showArraylist.isToggled() && mc.screen == null && !mc.options.debugEnabled && !isBigCatStyle()) {
-                syncPositionToResolution();
+                position.sync();
 
                 for (Module module : ModuleManager.organizedModules) {
                     module.getInfoUpdate();
@@ -305,7 +303,8 @@ public class HUD extends Module {
         int textBottomPadding = getHudTextBottomPadding();
         int outlineThickness = getHudOutlineThickness();
         int rowHeight = getHudRowHeight(textTopOffset, textBottomOffset, textTopPadding, textBottomPadding);
-        float yPos = preview ? previewY : posY;
+        float yPos = preview ? previewY : position.getY();
+        float hudX = position.getX();
         double verticalWaveAccum = 0.0;
         boolean firstVisibleRow = true;
         String previousModule = "";
@@ -323,7 +322,8 @@ public class HUD extends Module {
                         && !shouldSkipModule(module, removeVelocity)) {
                     String moduleName = getHudRenderText(module);
                     int moduleWidth = hudFont.getStringWidth(moduleName);
-                    float xPos = posX;
+                    float xPos = hudX;
+
                     float textY = getHudTextY(yPos, textTopOffset, textTopPadding);
                     double backgroundLeft = xPos - horizontalTextPadding;
                     double backgroundRight = xPos + moduleWidth + horizontalTextPadding;
@@ -504,57 +504,32 @@ public class HUD extends Module {
         return fontSize == null ? 1.0F : (float) fontSize.getInput();
     }
 
+    public static float getPosX() {
+        return position.getX();
+    }
+
+    public static float getPosY() {
+        return position.getY();
+    }
+
     public static float getRelativePosX() {
-        syncPositionToResolution();
-        return relativePosX;
+        return position.getRelativeX();
     }
 
     public static float getRelativePosY() {
-        syncPositionToResolution();
-        return relativePosY;
+        return position.getRelativeY();
     }
 
     public static void setRelativePosition(float normalizedX, float normalizedY) {
-        relativePosX = normalizedX;
-        relativePosY = normalizedY;
-        syncPositionToResolution();
+        position.setRelative(normalizedX, normalizedY);
     }
 
     public static void setAbsolutePosition(float absoluteX, float absoluteY) {
-        setAbsolutePosition(absoluteX, absoluteY, new Window(mc));
+        position.setAbsolute(absoluteX, absoluteY);
     }
 
     public static void resetPosition() {
-        resetPosition(new Window(mc));
-    }
-
-    private static void syncPositionToResolution() {
-        syncPositionToResolution(new Window(mc));
-    }
-
-    private static void syncPositionToResolution(Window resolution) {
-        int scaledWidth = Math.max(1, resolution.getWidth());
-        int scaledHeight = Math.max(1, resolution.getHeight());
-        if (Float.isNaN(relativePosX) || Float.isNaN(relativePosY)) {
-            relativePosX = posX / scaledWidth;
-            relativePosY = posY / scaledHeight;
-        }
-
-        posX = relativePosX * scaledWidth;
-        posY = relativePosY * scaledHeight;
-    }
-
-    private static void setAbsolutePosition(float absoluteX, float absoluteY, Window resolution) {
-        posX = absoluteX;
-        posY = absoluteY;
-        int scaledWidth = Math.max(1, resolution.getWidth());
-        int scaledHeight = Math.max(1, resolution.getHeight());
-        relativePosX = absoluteX / scaledWidth;
-        relativePosY = absoluteY / scaledHeight;
-    }
-
-    private static void resetPosition(Window resolution) {
-        setAbsolutePosition(5.0F, 70.0F, resolution);
+        position.reset();
     }
 
     private static int getHudHorizontalTextPadding() {
@@ -737,17 +712,17 @@ public class HUD extends Module {
             this.buttons.add(
                     this.resetPosition =
                             new ButtonWidget(1, this.width - 90, this.height - 25, 85, 20, "Reset position"));
-            HUD.syncPositionToResolution(new Window(this.minecraft));
-            this.actualX = HUD.posX;
-            this.actualY = HUD.posY;
+            HUD.position.sync(new Window(this.minecraft));
+            this.actualX = HUD.position.getX();
+            this.actualY = HUD.position.getY();
         }
 
         public void render(int mouseX, int mouseY, float partialTicks) {
             Window resolution = new Window(this.minecraft);
             if (!this.dragging) {
-                HUD.syncPositionToResolution(resolution);
-                this.actualX = HUD.posX;
-                this.actualY = HUD.posY;
+                HUD.position.sync(resolution);
+                this.actualX = HUD.position.getX();
+                this.actualY = HUD.position.getY();
             }
 
             fill(0, 0, this.width, this.height, -1308622848);
@@ -768,7 +743,7 @@ public class HUD extends Module {
                 this.clickMinX = clickPos[2];
             }
 
-            HUD.setAbsolutePosition(previewX, previewY, resolution);
+            HUD.position.setAbsolute(previewX, previewY, resolution);
             int textX = resolution.getWidth() / 2 - 84;
             int textY = resolution.getHeight() / 2 - 20;
             RenderUtils.drawColoredString(
@@ -834,9 +809,9 @@ public class HUD extends Module {
 
         public void buttonClicked(ButtonWidget button) {
             if (button == this.resetPosition) {
-                HUD.resetPosition(new Window(this.minecraft));
-                this.actualX = HUD.posX;
-                this.actualY = HUD.posY;
+                HUD.position.reset();
+                this.actualX = HUD.position.getX();
+                this.actualY = HUD.position.getY();
             }
         }
 

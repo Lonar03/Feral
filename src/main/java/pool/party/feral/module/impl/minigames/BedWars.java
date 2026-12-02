@@ -1,15 +1,8 @@
 package pool.party.feral.module.impl.minigames;
 
-import com.google.gson.Gson;
-import com.google.gson.reflect.TypeToken;
 import java.awt.Color;
-import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -20,7 +13,6 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -84,6 +76,7 @@ import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ClientPlatform;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockUtils;
+import pool.party.feral.utility.CombatTargeting;
 import pool.party.feral.utility.DragonDivePrediction;
 import pool.party.feral.utility.HypixelMaps;
 import pool.party.feral.utility.OverlayEntityScans;
@@ -181,7 +174,7 @@ public class BedWars extends Module {
     // LocrawHelper and the limit from HypixelMaps, with Meowtils' table (map heights by Marmottons) as fallback.
     private static final String[] WOOL_COLORS = {"Light gray", "Black", "Orange"};
     private static final DyeColor[] WOOL_DYES = {DyeColor.SILVER, DyeColor.BLACK, DyeColor.ORANGE};
-    private static Map<String, Integer> fallbackMapHeights = Collections.emptyMap();
+
     // Read by MixinBlock on the chunk builder threads, so kept as plain statics (-1 = off).
     public static volatile int woolOverlayHeight = -1;
     public static volatile DyeColor woolOverlayColor = DyeColor.SILVER;
@@ -230,41 +223,11 @@ public class BedWars extends Module {
                 new ButtonSetting("Edit positions", () -> mc.openScreen(new BedWars.EditPositionsScreen())));
         this.closetModule = true;
         this.liteModule = true;
-        loadFallbackMapHeights();
     }
 
     @Override
     public void guiUpdate() {
         this.woolColor.setVisible(this.woolOverlay.isToggled(), this);
-    }
-
-    private static void loadFallbackMapHeights() {
-        try (InputStream in = BedWars.class.getResourceAsStream("/assets/feral/bedwars_map_heights.json")) {
-            if (in == null) {
-                return;
-            }
-
-            Map<String, Integer> raw = new Gson()
-                    .fromJson(
-                            new InputStreamReader(in, StandardCharsets.UTF_8),
-                            new TypeToken<Map<String, Integer>>() {}.getType());
-            Map<String, Integer> heights = new HashMap<>();
-            raw.forEach((name, limit) -> heights.put(name.toLowerCase(Locale.ROOT), limit));
-            fallbackMapHeights = heights;
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
-
-    /** Max build height of a Bed Wars map: Polyfrost's data first, then Meowtils' table. -1 when unknown. */
-    private static int lookupMapHeight(String map) {
-        HypixelMaps.MapInfo info = HypixelMaps.get(map, "BEDWARS");
-        if (info != null && info.maxBuild > 0) {
-            return info.maxBuild;
-        }
-
-        Integer height = fallbackMapHeights.get(map.trim().toLowerCase(Locale.ROOT));
-        return height != null ? height : -1;
     }
 
     /** Looks the limit up again whenever LocrawHelper's map changes (null in lobbies and other games). */
@@ -273,7 +236,7 @@ public class BedWars extends Module {
         String map = gameType == null || gameType.equalsIgnoreCase("BEDWARS") ? LocrawHelper.getMap() : null;
         if (!Objects.equals(map, this.heightMap)) {
             this.heightMap = map;
-            this.mapHeight = map != null ? lookupMapHeight(map) : -1;
+            this.mapHeight = map != null ? HypixelMaps.maxBuild(map, "BEDWARS") : -1;
         }
     }
 
@@ -418,7 +381,7 @@ public class BedWars extends Module {
                     }
                 }
 
-                this.renderObsidianOverlays(this.mergeObsidianBounds(blocksToRender));
+                this.renderObsidianOverlays(BlockUtils.mergeBlockBounds(blocksToRender));
             } catch (Exception var10) {
             }
         }
@@ -480,9 +443,9 @@ public class BedWars extends Module {
 
     private void renderDragon(EnderDragonEntity entity, float partialTicks) {
         EntityRenderDispatcher renderManager = mc.getEntityRenderDispatcher();
-        double x = entity.prevX + (entity.x - entity.prevX) * partialTicks - renderManager.cameraX;
-        double y = entity.prevY + (entity.y - entity.prevY) * partialTicks - renderManager.cameraY;
-        double z = entity.prevZ + (entity.z - entity.prevZ) * partialTicks - renderManager.cameraZ;
+        double x = RenderUtils.lerpX(entity, partialTicks) - renderManager.cameraX;
+        double y = RenderUtils.lerpY(entity, partialTicks) - renderManager.cameraY;
+        double z = RenderUtils.lerpZ(entity, partialTicks) - renderManager.cameraZ;
         Box bounds = entity.getShape().grown(2.0, 0.0, 2.0);
         Box box = new Box(
                 bounds.minX - entity.x + x,
@@ -491,20 +454,16 @@ public class BedWars extends Module {
                 bounds.maxX - entity.x + x,
                 bounds.maxY - entity.y + y - 3.0,
                 bounds.maxZ - entity.z + z);
-        GL11.glPushAttrib(1048575);
+        GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
 
         try {
-            GL11.glBlendFunc(770, 771);
-            GL11.glEnable(3042);
-            GL11.glDisable(3553);
-            GL11.glDisable(2929);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
-            GL11.glColor4f(
-                    (DRAGON_COLOR >> 16 & 0xFF) / 255.0F,
-                    (DRAGON_COLOR >> 8 & 0xFF) / 255.0F,
-                    (DRAGON_COLOR & 0xFF) / 255.0F,
-                    1.0F);
-            GL11.glEnable(2848);
+            RenderUtils.glColor(DRAGON_COLOR, 1.0F);
+            GL11.glEnable(GL11.GL_LINE_SMOOTH);
             GL11.glLineWidth(2.0F);
             WorldRenderer.renderOutlineShape(box);
         } finally {
@@ -519,21 +478,21 @@ public class BedWars extends Module {
         Vec3d markerImpact = visual.update(prediction);
         if (markerImpact != null || !prediction.blocks.isEmpty()) {
             EntityRenderDispatcher renderManager = mc.getEntityRenderDispatcher();
-            GL11.glPushAttrib(1048575);
+            GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
 
             try {
-                GL11.glEnable(3042);
-                GL11.glBlendFunc(770, 771);
-                GL11.glDisable(3553);
-                GL11.glDisable(2896);
-                GL11.glDisable(2912);
-                GL11.glDisable(2884);
-                GL11.glDisable(2929);
+                GL11.glEnable(GL11.GL_BLEND);
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GL11.glDisable(GL11.GL_TEXTURE_2D);
+                GL11.glDisable(GL11.GL_LIGHTING);
+                GL11.glDisable(GL11.GL_FOG);
+                GL11.glDisable(GL11.GL_CULL_FACE);
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
                 GL11.glDepthMask(false);
-                GL11.glEnable(2848);
+                GL11.glEnable(GL11.GL_LINE_SMOOTH);
                 GL11.glLineWidth(1.5F);
                 GL11.glColor4f(0.62F, 0.25F, 1.0F, 0.14F);
-                GL11.glBegin(7);
+                GL11.glBegin(GL11.GL_QUADS);
 
                 for (BlockPos pos : prediction.blocks) {
                     if (!mc.world.isAir(pos)) {
@@ -543,7 +502,7 @@ public class BedWars extends Module {
 
                 GL11.glEnd();
                 GL11.glColor4f(0.72F, 0.36F, 1.0F, 0.65F);
-                GL11.glBegin(1);
+                GL11.glBegin(GL11.GL_LINES);
 
                 for (BlockPos pos : prediction.blocks) {
                     if (!mc.world.isAir(pos)) {
@@ -559,7 +518,7 @@ public class BedWars extends Module {
                             (head.minY + head.maxY) * 0.5 + (entity.prevY - entity.y) * (1.0 - partialTicks),
                             (head.minZ + head.maxZ) * 0.5 + (entity.prevZ - entity.z) * (1.0 - partialTicks));
                     GL11.glColor4f(0.68F, 0.3F, 1.0F, 0.65F);
-                    GL11.glBegin(3);
+                    GL11.glBegin(GL11.GL_LINE_STRIP);
 
                     for (int i = 0; i < prediction.path.size(); i++) {
                         Vec3d point = i == prediction.path.size() - 1
@@ -592,7 +551,7 @@ public class BedWars extends Module {
                         GL11.glRotated(-yaw, 0.0, 1.0, 0.0);
                         GL11.glRotated(pitch, 1.0, 0.0, 0.0);
                         GL11.glRotated(Math.toDegrees(rotation), 0.0, 0.0, 1.0);
-                        GL11.glBegin(4);
+                        GL11.glBegin(GL11.GL_TRIANGLES);
 
                         for (int i = 0; i < sides; i++) {
                             double angle = i * Math.PI * 2.0 / sides;
@@ -607,7 +566,7 @@ public class BedWars extends Module {
                         GL11.glEnd();
                         GL11.glColor4f(0.82F, 0.5F, 1.0F, 0.95F);
                         GL11.glLineWidth(2.0F);
-                        GL11.glBegin(2);
+                        GL11.glBegin(GL11.GL_LINE_LOOP);
 
                         for (int i = 0; i < sides; i++) {
                             double angle = i * Math.PI * 2.0 / sides;
@@ -615,7 +574,7 @@ public class BedWars extends Module {
                         }
 
                         GL11.glEnd();
-                        GL11.glBegin(1);
+                        GL11.glBegin(GL11.GL_LINES);
 
                         for (int i = 0; i < sides; i += 4) {
                             double angle = i * Math.PI * 2.0 / sides;
@@ -648,70 +607,6 @@ public class BedWars extends Module {
         }
     }
 
-    private List<Box> mergeObsidianBounds(List<BlockPos> blocks) {
-        List<Box> bounds = new ArrayList<>();
-
-        for (BlockPos pos : blocks) {
-            bounds.add(
-                    new Box(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1.0, pos.getY() + 1.0, pos.getZ() + 1.0));
-        }
-
-        boolean merged;
-        label32:
-        do {
-            merged = false;
-
-            for (int i = 0; i < bounds.size(); i++) {
-                for (int j = i + 1; j < bounds.size(); j++) {
-                    Box combined = this.mergeAdjacentBounds(bounds.get(i), bounds.get(j));
-                    if (combined != null) {
-                        bounds.set(i, combined);
-                        bounds.remove(j);
-                        merged = true;
-                        continue label32;
-                    }
-                }
-            }
-        } while (merged);
-
-        return bounds;
-    }
-
-    private Box mergeAdjacentBounds(Box first, Box second) {
-        boolean sameX = first.minX == second.minX && first.maxX == second.maxX;
-        boolean sameY = first.minY == second.minY && first.maxY == second.maxY;
-        boolean sameZ = first.minZ == second.minZ && first.maxZ == second.maxZ;
-        if (!sameY || !sameZ || first.maxX != second.minX && second.maxX != first.minX) {
-            if (!sameX || !sameZ || first.maxY != second.minY && second.maxY != first.minY) {
-                return !sameX || !sameY || first.maxZ != second.minZ && second.maxZ != first.minZ
-                        ? null
-                        : new Box(
-                                first.minX,
-                                first.minY,
-                                Math.min(first.minZ, second.minZ),
-                                first.maxX,
-                                first.maxY,
-                                Math.max(first.maxZ, second.maxZ));
-            } else {
-                return new Box(
-                        first.minX,
-                        Math.min(first.minY, second.minY),
-                        first.minZ,
-                        first.maxX,
-                        Math.max(first.maxY, second.maxY),
-                        first.maxZ);
-            }
-        } else {
-            return new Box(
-                    Math.min(first.minX, second.minX),
-                    first.minY,
-                    first.minZ,
-                    Math.max(first.maxX, second.maxX),
-                    first.maxY,
-                    first.maxZ);
-        }
-    }
-
     private void renderObsidianOverlays(List<Box> obsidianBounds) {
         if (!obsidianBounds.isEmpty()) {
             float red = (this.OBSIDIAN_COLOR >> 16 & 0xFF) / 255.0F;
@@ -719,10 +614,10 @@ public class BedWars extends Module {
             float blue = (this.OBSIDIAN_COLOR & 0xFF) / 255.0F;
             EntityRenderDispatcher renderManager = mc.getEntityRenderDispatcher();
             GL11.glPushMatrix();
-            GL11.glBlendFunc(770, 771);
-            GL11.glEnable(3042);
-            GL11.glDisable(3553);
-            GL11.glDisable(2929);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
 
             try {
@@ -733,10 +628,10 @@ public class BedWars extends Module {
                 }
             } finally {
                 GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-                GL11.glEnable(3553);
-                GL11.glEnable(2929);
+                GL11.glEnable(GL11.GL_TEXTURE_2D);
+                GL11.glEnable(GL11.GL_DEPTH_TEST);
                 GL11.glDepthMask(true);
-                GL11.glDisable(3042);
+                GL11.glDisable(GL11.GL_BLEND);
                 GL11.glPopMatrix();
             }
         }
@@ -769,8 +664,9 @@ public class BedWars extends Module {
 
                 if (showClosestEnemy) {
                     Vec3d bedReference = !this.ownBedDestroyed ? this.getOwnBedReference() : null;
-                    List<PlayerEntity> enemies =
-                            this.findClosestEnemies(bedReference, (int) this.closestEnemy.getInput());
+                    List<PlayerEntity> enemies = CombatTargeting.closestEnemies(
+                            (int) this.closestEnemy.getInput(),
+                            player -> this.distanceToReference(player, bedReference));
                     List<BedWars.EnemyHudEntry> entries = new ArrayList<>();
 
                     for (PlayerEntity enemy : enemies) {
@@ -874,11 +770,11 @@ public class BedWars extends Module {
         if (heldItem.getItem() != null) {
             ItemRenderer renderItem = mc.getItemRenderer();
             float previousZLevel = renderItem.zOffset;
-            boolean previousDepthEnabled = GL11.glIsEnabled(2929);
-            boolean previousDepthMask = GL11.glGetBoolean(2930);
+            boolean previousDepthEnabled = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+            boolean previousDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
             int previousDepthFunc = GL11.glGetInteger(2932);
             double previousClearDepth = GL11.glGetDouble(2931);
-            boolean previousAlphaEnabled = GL11.glIsEnabled(3008);
+            boolean previousAlphaEnabled = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
             int previousAlphaFunc = GL11.glGetInteger(3009);
             float previousAlphaRef = GL11.glGetFloat(3010);
             Lighting.turnOnGui();
@@ -1264,33 +1160,6 @@ public class BedWars extends Module {
         }
 
         return closestBedCenter;
-    }
-
-    private List<PlayerEntity> findClosestEnemies(Vec3d bedReference, int players) {
-        Map<UUID, PlayerEntity> enemiesById = new LinkedHashMap<>();
-
-        for (PlayerEntity player : mc.world.players) {
-            if (player != null
-                    && player != mc.player
-                    && player.isAlive()
-                    && !player.isSpectator()
-                    && !AntiBot.isBot(player)
-                    && !Utils.isTeammate(player)
-                    && !Utils.isFriended(player)) {
-                UUID playerId = player.getUuid();
-                PlayerEntity existing = enemiesById.get(playerId);
-                if (existing == null
-                        || player.ticks < existing.ticks
-                        || player.ticks == existing.ticks && player.getNetworkId() > existing.getNetworkId()) {
-                    enemiesById.put(playerId, player);
-                }
-            }
-        }
-
-        List<PlayerEntity> enemies = new ArrayList<>(enemiesById.values());
-        enemies.sort(Comparator.comparingDouble(player -> this.distanceToReference(player, bedReference)));
-        int amount = Math.min(Math.max(players, 0), enemies.size());
-        return new ArrayList<>(enemies.subList(0, amount));
     }
 
     private double distanceToReference(PlayerEntity player, Vec3d bedReference) {
@@ -1748,7 +1617,7 @@ public class BedWars extends Module {
         int x2 = Math.min(mc.width, (int) Math.ceil(right * scale));
         int y1 = Math.max(0, (int) Math.floor(mc.height - bottom * scale));
         int y2 = Math.min(mc.height, (int) Math.ceil(mc.height - top * scale));
-        GL11.glEnable(3089);
+        GL11.glEnable(GL11.GL_SCISSOR_TEST);
         GL11.glScissor(x1, y1, Math.max(0, x2 - x1), Math.max(0, y2 - y1));
     }
 

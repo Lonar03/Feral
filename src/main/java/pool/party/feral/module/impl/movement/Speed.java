@@ -24,6 +24,8 @@ public class Speed extends Module {
     public static SliderSetting multiplier;
     private ButtonSetting onlyForward;
     private ButtonSetting onlyStrafe;
+    private static final int MODE_VANILLA = 0;
+    private static final int MODE_FLOAT = 1;
     private String[] speedOptions = new String[] {"Vanilla", "Float"};
     private boolean canFloat;
     private boolean requireJump;
@@ -45,10 +47,10 @@ public class Speed extends Module {
                 if (mc.player.damagedTimer != mc.player.damagedTime || mc.player.damagedTime <= 0) {
                     if (!Utils.jumpDown()) {
                         if (this.settingsMet()) {
-                            if (this.speed.getInput() == 0.0) {
+                            if (this.speed.is(MODE_VANILLA)) {
                                 double val = multiplier.getInput() - (multiplier.getInput() - 1.0) * 0.5;
                                 Utils.setSpeed(horizontalSpeed * val, true);
-                            } else if (this.speed.getInput() == 1.0) {
+                            } else if (this.speed.is(MODE_FLOAT)) {
                                 if (ModuleUtils.groundTicks <= 8 || this.floatConditions()) {
                                     this.canFloat = true;
                                 }

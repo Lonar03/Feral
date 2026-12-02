@@ -637,32 +637,9 @@ public class BedAura extends Module {
     }
 
     private float[] getRotationsSmoothed(float currentYaw, float currentPitch, float targetYaw, float targetPitch) {
-        float curYaw = currentYaw;
-        float curPitch = currentPitch;
-        float deltaYaw = MathHelper.wrapDegrees(targetYaw - curYaw);
-        float deltaPitch = targetPitch - curPitch;
-        if (Math.abs(deltaYaw) < 0.1F) {
-            curYaw = targetYaw;
-        }
-        if (Math.abs(deltaPitch) < 0.1F) {
-            curPitch = targetPitch;
-        }
-        if (curYaw == targetYaw && curPitch == targetPitch) {
-            return new float[] {curYaw, RotationUtils.clampPitch(curPitch)};
-        }
         // Preserve the old 0-75% speed range, remapped across the full slider.
         float maxStep = 100.0F - (float) this.smoothing.getInput() * 0.75F;
-        maxStep *= 1.0F - (float) (Math.random() * 0.2);
-        float totalDelta = Math.abs(deltaYaw) + Math.abs(deltaPitch);
-        if (totalDelta <= maxStep) {
-            curYaw = targetYaw;
-            curPitch = targetPitch;
-        } else if (maxStep > 0.0F) {
-            float scale = maxStep / totalDelta;
-            curYaw += deltaYaw * scale;
-            curPitch += deltaPitch * scale;
-        }
-        return new float[] {curYaw, RotationUtils.clampPitch(curPitch)};
+        return RotationUtils.stepRotation(currentYaw, currentPitch, targetYaw, targetPitch, maxStep);
     }
 
     private void resetRotationSmoothing() {

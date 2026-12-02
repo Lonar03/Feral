@@ -722,40 +722,7 @@ public class Clutch extends Module {
             float currentYaw, float currentPitch, float targetYaw, float targetPitch, boolean snapback) {
         SliderSetting setting = snapback ? this.snapbackSpeed : this.speed;
         float maxStep = (float) (this.voidRescueAim ? setting.getMax() : setting.getInput());
-        return smoothRotation(currentYaw, currentPitch, targetYaw, targetPitch, maxStep);
-    }
-
-    static float[] smoothRotation(
-            float currentYaw, float currentPitch, float targetYaw, float targetPitch, float maxStep) {
-        float curYaw = currentYaw;
-        float curPitch = currentPitch;
-        float deltaYaw = MathHelper.wrapDegrees(targetYaw - curYaw);
-        float deltaPitch = targetPitch - curPitch;
-        if (Math.abs(deltaYaw) < 0.1F) {
-            curYaw = targetYaw;
-        }
-
-        if (Math.abs(deltaPitch) < 0.1F) {
-            curPitch = targetPitch;
-        }
-
-        if (curYaw == targetYaw && curPitch == targetPitch) {
-            return new float[] {curYaw, RotationUtils.clampPitch(curPitch)};
-        }
-
-        float factor = 1.0F - (float) randomRange(0.0, 0.2);
-        maxStep *= factor;
-        float totalDelta = Math.abs(deltaYaw) + Math.abs(deltaPitch);
-        if (totalDelta <= maxStep) {
-            curYaw = targetYaw;
-            curPitch = targetPitch;
-        } else if (maxStep > 0.0F) {
-            float scale = maxStep / totalDelta;
-            curYaw += deltaYaw * scale;
-            curPitch += deltaPitch * scale;
-        }
-
-        return new float[] {curYaw, RotationUtils.clampPitch(curPitch)};
+        return RotationUtils.stepRotation(currentYaw, currentPitch, targetYaw, targetPitch, maxStep);
     }
 
     private boolean canPlaceThrough(BlockPos pos) {

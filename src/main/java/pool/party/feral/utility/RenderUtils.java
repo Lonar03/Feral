@@ -98,12 +98,12 @@ public class RenderUtils implements IMinecraftInstance {
         private double cosAng;
 
         public void interpolate(Entity entity, float partialTicks) {
-            this.x = entity.prevX + (entity.x - entity.prevX) * partialTicks - mc.getEntityRenderDispatcher().cameraX;
+            this.x = lerpX(entity, partialTicks) - mc.getEntityRenderDispatcher().cameraX;
             this.y = entity.prevY
                     + (entity.y - entity.prevY) * partialTicks
                     - mc.getEntityRenderDispatcher().cameraY
                     + entity.height / 2.0F;
-            this.z = entity.prevZ + (entity.z - entity.prevZ) * partialTicks - mc.getEntityRenderDispatcher().cameraZ;
+            this.z = lerpZ(entity, partialTicks) - mc.getEntityRenderDispatcher().cameraZ;
         }
 
         public void direction(boolean render3D, Vec3d projected, int width, int height, float cameraYaw) {
@@ -219,16 +219,13 @@ public class RenderUtils implements IMinecraftInstance {
             double vy = mc.getEntityRenderDispatcher().cameraY;
             double vz = mc.getEntityRenderDispatcher().cameraZ;
             GL11.glPushMatrix();
-            GL11.glBlendFunc(770, 771);
-            GL11.glEnable(3042);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_BLEND);
             GL11.glLineWidth(2.0F);
-            GL11.glDisable(3553);
-            GL11.glDisable(2929);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
             float outlineA = (outlineColor >> 24 & 0xFF) / 255.0F;
-            float outlineR = (outlineColor >> 16 & 0xFF) / 255.0F;
-            float outlineG = (outlineColor >> 8 & 0xFF) / 255.0F;
-            float outlineB = (outlineColor & 0xFF) / 255.0F;
             float shadeA = (shadeColor >> 24 & 0xFF) / 255.0F;
             float shadeR = (shadeColor >> 16 & 0xFF) / 255.0F;
             float shadeG = (shadeColor >> 8 & 0xFF) / 255.0F;
@@ -240,7 +237,7 @@ public class RenderUtils implements IMinecraftInstance {
                 double zPos = blockPos.getZ() + 0.0625 - vz;
                 Box axisAlignedBB = new Box(xPos, yPos, zPos, xPos + 0.875, yPos + 0.875, zPos + 0.875);
                 if (outline) {
-                    GL11.glColor4f(outlineR, outlineG, outlineB, outlineA);
+                    glColor(outlineColor, outlineA);
                     WorldRenderer.renderOutlineShape(axisAlignedBB);
                 }
 
@@ -250,10 +247,10 @@ public class RenderUtils implements IMinecraftInstance {
             }
 
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GL11.glEnable(3553);
-            GL11.glEnable(2929);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(true);
-            GL11.glDisable(3042);
+            GL11.glDisable(GL11.GL_BLEND);
             GL11.glPopMatrix();
         }
     }
@@ -299,7 +296,7 @@ public class RenderUtils implements IMinecraftInstance {
         int glBottom = (int) Math.floor((screenH - bottomGui) * scale);
         int glTop = (int) Math.ceil((screenH - y) * scale);
         int scaledHeight = Math.max(0, glTop - glBottom);
-        boolean wasEnabled = GL11.glIsEnabled(3089);
+        boolean wasEnabled = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
         int[] saved = scissorPushStack[scissorPushDepth++];
         if (scissorPushDepth > 4) {
             throw new IllegalStateException("Scissor stack overflow");
@@ -320,7 +317,7 @@ public class RenderUtils implements IMinecraftInstance {
             GL11.glScissor(ix, iy, iw, ih);
         } else {
             saved[0] = 0;
-            GL11.glEnable(3089);
+            GL11.glEnable(GL11.GL_SCISSOR_TEST);
             GL11.glScissor(left, glBottom, scaledWidth, scaledHeight);
         }
     }
@@ -330,7 +327,7 @@ public class RenderUtils implements IMinecraftInstance {
         if (saved[0] == 1) {
             GL11.glScissor(saved[1], saved[2], saved[3], saved[4]);
         } else {
-            GL11.glDisable(3089);
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
         }
     }
 
@@ -400,34 +397,31 @@ public class RenderUtils implements IMinecraftInstance {
         float r = (color >> 16 & 0xFF) / 255.0F;
         float g = (color >> 8 & 0xFF) / 255.0F;
         float b = (color & 0xFF) / 255.0F;
-        GL11.glBlendFunc(770, 771);
-        GL11.glEnable(3042);
-        GL11.glDisable(3553);
-        GL11.glDisable(2929);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glDepthMask(false);
         GL11.glLineWidth(2.0F);
         GL11.glColor4f(r, g, b, a);
         drawBoundingBox(axis, r, g, b, a);
-        GL11.glEnable(3553);
-        GL11.glEnable(2929);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glDepthMask(true);
-        GL11.glDisable(3042);
+        GL11.glDisable(GL11.GL_BLEND);
         GlStateManager.popMatrix();
     }
 
     public static void drawOutline(float x, float y, float x2, float y2, float lineWidth, int color) {
         float f5 = (color >> 24 & 0xFF) / 255.0F;
-        float f6 = (color >> 16 & 0xFF) / 255.0F;
-        float f7 = (color >> 8 & 0xFF) / 255.0F;
-        float f8 = (color & 0xFF) / 255.0F;
-        GL11.glEnable(3042);
-        GL11.glDisable(3553);
-        GL11.glBlendFunc(770, 771);
-        GL11.glEnable(2848);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
         GL11.glPushMatrix();
-        GL11.glColor4f(f6, f7, f8, f5);
+        glColor(color, f5);
         GL11.glLineWidth(lineWidth);
-        GL11.glBegin(1);
+        GL11.glBegin(GL11.GL_LINES);
         GL11.glVertex2d(x, y);
         GL11.glVertex2d(x, y2);
         GL11.glVertex2d(x2, y2);
@@ -439,9 +433,9 @@ public class RenderUtils implements IMinecraftInstance {
         GL11.glEnd();
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glPopMatrix();
-        GL11.glEnable(3553);
-        GL11.glDisable(3042);
-        GL11.glDisable(2848);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
     }
 
     public static void renderBox(
@@ -450,11 +444,11 @@ public class RenderUtils implements IMinecraftInstance {
         double yPos = y - mc.getEntityRenderDispatcher().cameraY;
         double zPos = z - mc.getEntityRenderDispatcher().cameraZ;
         GL11.glPushMatrix();
-        GL11.glBlendFunc(770, 771);
-        GL11.glEnable(3042);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_BLEND);
         GL11.glLineWidth(2.0F);
-        GL11.glDisable(3553);
-        GL11.glDisable(2929);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glDepthMask(false);
         float n8 = (color >> 24 & 0xFF) / 255.0F;
         float n9 = (color >> 16 & 0xFF) / 255.0F;
@@ -471,10 +465,10 @@ public class RenderUtils implements IMinecraftInstance {
         }
 
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-        GL11.glEnable(3553);
-        GL11.glEnable(2929);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glDepthMask(true);
-        GL11.glDisable(3042);
+        GL11.glDisable(GL11.GL_BLEND);
         GL11.glPopMatrix();
     }
 
@@ -493,11 +487,11 @@ public class RenderUtils implements IMinecraftInstance {
             float outlineA = (color >> 24 & 0xFF) / 255.0F;
             float shadeA = 0.25F;
             GL11.glPushMatrix();
-            GL11.glBlendFunc(770, 771);
-            GL11.glEnable(3042);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_BLEND);
             GL11.glLineWidth(2.0F);
-            GL11.glDisable(3553);
-            GL11.glDisable(2929);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
             Tesselator ts = Tesselator.getInstance();
             BufferBuilder vb = ts.getBuffer();
@@ -621,10 +615,10 @@ public class RenderUtils implements IMinecraftInstance {
             }
 
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GL11.glEnable(3553);
-            GL11.glEnable(2929);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(true);
-            GL11.glDisable(3042);
+            GL11.glDisable(GL11.GL_BLEND);
             GL11.glPopMatrix();
         }
     }
@@ -702,11 +696,11 @@ public class RenderUtils implements IMinecraftInstance {
             int overlayColor = color & 16777215 | 1056964608;
             int outlineColor = color | 0xFF000000;
             GL11.glPushMatrix();
-            GL11.glBlendFunc(770, 771);
-            GL11.glEnable(3042);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_BLEND);
             GL11.glLineWidth(2.0F);
-            GL11.glDisable(3553);
-            GL11.glDisable(2929);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
             if (state.getBlock() instanceof StairsBlock) {
                 StairsUtils.drawStairs(
@@ -733,10 +727,10 @@ public class RenderUtils implements IMinecraftInstance {
                 }
             }
 
-            GL11.glEnable(3553);
-            GL11.glEnable(2929);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(true);
-            GL11.glDisable(3042);
+            GL11.glDisable(GL11.GL_BLEND);
             GL11.glPopMatrix();
         }
     }
@@ -800,9 +794,9 @@ public class RenderUtils implements IMinecraftInstance {
             float lineWidth) {
         if (e instanceof LivingEntity) {
             float partialTicks = ((IAccessorMinecraft) mc).getTimer().partialTick;
-            double x = e.prevX + (e.x - e.prevX) * partialTicks - mc.getEntityRenderDispatcher().cameraX;
-            double y = e.prevY + (e.y - e.prevY) * partialTicks - mc.getEntityRenderDispatcher().cameraY;
-            double z = e.prevZ + (e.z - e.prevZ) * partialTicks - mc.getEntityRenderDispatcher().cameraZ;
+            double x = lerpX(e, partialTicks) - mc.getEntityRenderDispatcher().cameraX;
+            double y = lerpY(e, partialTicks) - mc.getEntityRenderDispatcher().cameraY;
+            double z = lerpZ(e, partialTicks) - mc.getEntityRenderDispatcher().cameraZ;
             float d = (float) expand / 40.0F;
             if (e instanceof PlayerEntity && damage && ((PlayerEntity) e).damagedTimer != 0) {
                 color = Color.RED.getRGB();
@@ -871,10 +865,10 @@ public class RenderUtils implements IMinecraftInstance {
                         bbox.maxX - e.x + x,
                         bbox.maxY - e.y + y,
                         bbox.maxZ - e.z + z);
-                GL11.glBlendFunc(770, 771);
-                GL11.glEnable(3042);
-                GL11.glDisable(3553);
-                GL11.glDisable(2929);
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GL11.glEnable(GL11.GL_BLEND);
+                GL11.glDisable(GL11.GL_TEXTURE_2D);
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
                 GL11.glDepthMask(false);
                 GL11.glLineWidth(lineWidth);
                 GL11.glColor4f(r, g, b, a);
@@ -884,10 +878,10 @@ public class RenderUtils implements IMinecraftInstance {
                     drawBoundingBox(axis, r, g, b, fillAlpha);
                 }
 
-                GL11.glEnable(3553);
-                GL11.glEnable(2929);
+                GL11.glEnable(GL11.GL_TEXTURE_2D);
+                GL11.glEnable(GL11.GL_DEPTH_TEST);
                 GL11.glDepthMask(true);
-                GL11.glDisable(3042);
+                GL11.glDisable(GL11.GL_BLEND);
             }
 
             GlStateManager.popMatrix();
@@ -897,15 +891,12 @@ public class RenderUtils implements IMinecraftInstance {
     public static void drawPolygon(double n, double n2, double n3, int n4, int n5) {
         if (n4 >= 3) {
             float n6 = (n5 >> 24 & 0xFF) / 255.0F;
-            float n7 = (n5 >> 16 & 0xFF) / 255.0F;
-            float n8 = (n5 >> 8 & 0xFF) / 255.0F;
-            float n9 = (n5 & 0xFF) / 255.0F;
             Tesselator getInstance = Tesselator.getInstance();
             BufferBuilder getWorldRenderer = getInstance.getBuffer();
             GlStateManager.enableBlend();
             GlStateManager.disableTexture();
             GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-            GL11.glColor4f(n7, n8, n9, n6);
+            glColor(n5, n6);
             getWorldRenderer.begin(6, DefaultVertexFormat.POSITION);
 
             for (int i = 0; i < n4; i++) {
@@ -1110,13 +1101,13 @@ public class RenderUtils implements IMinecraftInstance {
             }
 
             if (viewEntity != null) {
-                double targetX = e.prevX + (e.x - e.prevX) * partialTicks - mc.getEntityRenderDispatcher().cameraX;
+                double targetX = lerpX(e, partialTicks) - mc.getEntityRenderDispatcher().cameraX;
                 double targetY = e.prevY
                         + (e.y - e.prevY) * partialTicks
                         - mc.getEntityRenderDispatcher().cameraY
                         + e.getEyeHeight()
                         + (e.isSneaking() ? -0.125 : 0.0);
-                double targetZ = e.prevZ + (e.z - e.prevZ) * partialTicks - mc.getEntityRenderDispatcher().cameraZ;
+                double targetZ = lerpZ(e, partialTicks) - mc.getEntityRenderDispatcher().cameraZ;
                 double startX = 0.0;
                 double startY = viewEntity.getEyeHeight();
                 double startZ = 0.0;
@@ -1132,29 +1123,26 @@ public class RenderUtils implements IMinecraftInstance {
                 }
 
                 float a = (color >> 24 & 0xFF) / 255.0F;
-                float r = (color >> 16 & 0xFF) / 255.0F;
-                float g = (color >> 8 & 0xFF) / 255.0F;
-                float b = (color & 0xFF) / 255.0F;
                 GL11.glPushMatrix();
-                GL11.glEnable(3042);
-                GL11.glBlendFunc(770, 771);
-                GL11.glEnable(2848);
-                GL11.glDisable(3553);
-                GL11.glDisable(2929);
+                GL11.glEnable(GL11.GL_BLEND);
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GL11.glEnable(GL11.GL_LINE_SMOOTH);
+                GL11.glDisable(GL11.GL_TEXTURE_2D);
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
                 GL11.glDepthMask(false);
                 GL11.glLineWidth(lineWidth);
-                GL11.glColor4f(r, g, b, a);
-                GL11.glBegin(1);
+                glColor(color, a);
+                GL11.glBegin(GL11.GL_LINES);
                 GL11.glVertex3d(startX, startY, startZ);
                 GL11.glVertex3d(targetX, targetY, targetZ);
                 GL11.glEnd();
                 GL11.glLineWidth(1.0F);
                 GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
                 GL11.glDepthMask(true);
-                GL11.glEnable(2929);
-                GL11.glEnable(3553);
-                GL11.glDisable(2848);
-                GL11.glDisable(3042);
+                GL11.glEnable(GL11.GL_DEPTH_TEST);
+                GL11.glEnable(GL11.GL_TEXTURE_2D);
+                GL11.glDisable(GL11.GL_LINE_SMOOTH);
+                GL11.glDisable(GL11.GL_BLEND);
                 GL11.glPopMatrix();
             }
         }
@@ -1195,22 +1183,19 @@ public class RenderUtils implements IMinecraftInstance {
     public static void drawCircle(
             double x, double y, double z, double radius, int sides, float lineWidth, int color, boolean chroma) {
         float a = (color >> 24 & 0xFF) / 255.0F;
-        float r = (color >> 16 & 0xFF) / 255.0F;
-        float g = (color >> 8 & 0xFF) / 255.0F;
-        float b = (color & 0xFF) / 255.0F;
         mc.gameRenderer.disableLightMap();
-        GL11.glDisable(3553);
-        GL11.glEnable(3042);
-        GL11.glBlendFunc(770, 771);
-        GL11.glDisable(2929);
-        GL11.glEnable(2848);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
         GL11.glDepthMask(false);
         GL11.glLineWidth(lineWidth);
         if (!chroma) {
-            GL11.glColor4f(r, g, b, a);
+            glColor(color, a);
         }
 
-        GL11.glBegin(1);
+        GL11.glBegin(GL11.GL_LINES);
         long d = 0L;
         long ed = 15000L / sides;
         long hed = ed / 2L;
@@ -1239,30 +1224,30 @@ public class RenderUtils implements IMinecraftInstance {
         GL11.glEnd();
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glDepthMask(true);
-        GL11.glDisable(2848);
-        GL11.glEnable(2929);
-        GL11.glDisable(3042);
-        GL11.glEnable(3553);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
         mc.gameRenderer.enableLightMap();
     }
 
     public static void drawCaret(float x, float y, int color, double width, double length) {
         GL11.glPushMatrix();
-        GL11.glEnable(2848);
-        GL11.glDisable(3553);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
         glColor(color);
         GL11.glLineWidth((float) width);
         float halfWidth = (float) (width / 2.0);
         float xOffset = halfWidth / 2.0F;
         float yOffset = halfWidth / 2.0F;
-        GL11.glBegin(1);
+        GL11.glBegin(GL11.GL_LINES);
         GL11.glVertex2d(x - xOffset, y + yOffset);
         GL11.glVertex2d(x + length - xOffset, y - length + yOffset);
         GL11.glVertex2d(x + length - xOffset, y - length + yOffset);
         GL11.glVertex2d(x + 2.0 * length - xOffset, y + yOffset);
         GL11.glEnd();
-        GL11.glEnable(3553);
-        GL11.glDisable(2848);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
         GL11.glPopMatrix();
     }
 
@@ -1270,27 +1255,27 @@ public class RenderUtils implements IMinecraftInstance {
         GL11.glPushAttrib(24837);
 
         try {
-            GL11.glEnable(3042);
-            GL11.glBlendFunc(770, 771);
-            GL11.glDisable(3553);
-            GL11.glDisable(2929);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
-            GL11.glDisable(2884);
-            GL11.glEnable(2848);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            GL11.glEnable(GL11.GL_LINE_SMOOTH);
             GL11.glLineWidth(1.0F);
             GL11.glColor4f(
                     (color >> 16 & 0xFF) / 255.0F,
                     (color >> 8 & 0xFF) / 255.0F,
                     (color & 0xFF) / 255.0F,
                     (color >>> 24 & 0xFF) / 255.0F);
-            GL11.glBegin(6);
+            GL11.glBegin(GL11.GL_TRIANGLE_FAN);
             GL11.glVertex2d(0.0, -size);
             GL11.glVertex2d(-size, size);
             GL11.glVertex2d(0.0, size * 0.5);
             GL11.glVertex2d(size, size);
             GL11.glEnd();
             GL11.glColor4f(0.0F, 0.0F, 0.0F, 1.0F);
-            GL11.glBegin(2);
+            GL11.glBegin(GL11.GL_LINE_LOOP);
             GL11.glVertex2d(0.0, -size);
             GL11.glVertex2d(-size, size);
             GL11.glVertex2d(0.0, size * 0.5);
@@ -1302,14 +1287,14 @@ public class RenderUtils implements IMinecraftInstance {
     }
 
     public static void drawTriangle(double x, double y, double size, double widthDiv, double heightDiv, int color) {
-        boolean blend = GL11.glIsEnabled(3042);
-        GL11.glEnable(3042);
-        GL11.glDisable(3553);
-        GL11.glBlendFunc(770, 771);
-        GL11.glEnable(2848);
+        boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
         GL11.glPushMatrix();
         glColor(color);
-        GL11.glBegin(7);
+        GL11.glBegin(GL11.GL_QUADS);
         GL11.glVertex2d(x, y);
         GL11.glVertex2d(x - size / widthDiv, y + size);
         GL11.glVertex2d(x, y + size / heightDiv);
@@ -1317,7 +1302,7 @@ public class RenderUtils implements IMinecraftInstance {
         GL11.glVertex2d(x, y);
         GL11.glEnd();
         GL11.glColor4f(0.0F, 0.0F, 0.0F, 0.8F);
-        GL11.glBegin(2);
+        GL11.glBegin(GL11.GL_LINE_LOOP);
         GL11.glVertex2d(x, y);
         GL11.glVertex2d(x - size / widthDiv, y + size);
         GL11.glVertex2d(x, y + size / heightDiv);
@@ -1325,12 +1310,12 @@ public class RenderUtils implements IMinecraftInstance {
         GL11.glVertex2d(x, y);
         GL11.glEnd();
         GL11.glPopMatrix();
-        GL11.glEnable(3553);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
         if (!blend) {
-            GL11.glDisable(3042);
+            GL11.glDisable(GL11.GL_BLEND);
         }
 
-        GL11.glDisable(2848);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
     }
 
     public static void glColor(int n) {
@@ -1410,16 +1395,13 @@ public class RenderUtils implements IMinecraftInstance {
     public static void draw2DPolygon(double x, double y, double radius, int sides, int color) {
         if (sides >= 3) {
             float a = (color >> 24 & 0xFF) / 255.0F;
-            float r = (color >> 16 & 0xFF) / 255.0F;
-            float g = (color >> 8 & 0xFF) / 255.0F;
-            float b = (color & 0xFF) / 255.0F;
             Tesselator tessellator = Tesselator.getInstance();
             BufferBuilder worldrenderer = tessellator.getBuffer();
             GlStateManager.enableBlend();
             GlStateManager.disableTexture();
             GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-            GL11.glEnable(2848);
-            GL11.glColor4f(r, g, b, a);
+            GL11.glEnable(GL11.GL_LINE_SMOOTH);
+            glColor(color, a);
             double rad180 = Math.toRadians(180.0);
             worldrenderer.begin(6, DefaultVertexFormat.POSITION);
 
@@ -1600,14 +1582,14 @@ public class RenderUtils implements IMinecraftInstance {
             float b,
             float a) {
         GL11.glPushMatrix();
-        GL11.glEnable(3042);
-        GL11.glEnable(2884);
-        GL11.glBlendFunc(770, 771);
-        GL11.glDisable(3553);
-        GL11.glEnable(2848);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glEnable(GL11.GL_CULL_FACE);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
         GL11.glColor4f(r, g, b, a);
         GL11.glLineWidth(lineWidth);
-        GL11.glBegin(2);
+        GL11.glBegin(GL11.GL_LINE_LOOP);
 
         for (int i = 0; i <= segments; i++) {
             double theta = (Math.PI * 2) * i / segments;
@@ -1617,10 +1599,10 @@ public class RenderUtils implements IMinecraftInstance {
         }
 
         GL11.glEnd();
-        GL11.glDisable(3042);
-        GL11.glDisable(2884);
-        GL11.glEnable(3553);
-        GL11.glDisable(2848);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glLineWidth(1.0F);
         GL11.glPopMatrix();
@@ -1628,19 +1610,16 @@ public class RenderUtils implements IMinecraftInstance {
 
     public static void draw2DCircleArc(
             float centerX, float centerY, float radius, float startAngle, float endAngle, float lineWidth, int color) {
-        float r = (color >> 16 & 0xFF) / 255.0F;
-        float g = (color >> 8 & 0xFF) / 255.0F;
-        float b = (color & 0xFF) / 255.0F;
         float a = (color >> 24 & 0xFF) / 255.0F;
         GL11.glPushMatrix();
-        GL11.glEnable(3042);
-        GL11.glEnable(2884);
-        GL11.glBlendFunc(770, 771);
-        GL11.glDisable(3553);
-        GL11.glEnable(2848);
-        GL11.glColor4f(r, g, b, a);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glEnable(GL11.GL_CULL_FACE);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        glColor(color, a);
         GL11.glLineWidth(lineWidth);
-        GL11.glBegin(3);
+        GL11.glBegin(GL11.GL_LINE_STRIP);
 
         for (float angle = startAngle; angle <= endAngle; angle++) {
             double theta = Math.toRadians(angle + 180.0F);
@@ -1650,10 +1629,10 @@ public class RenderUtils implements IMinecraftInstance {
         }
 
         GL11.glEnd();
-        GL11.glDisable(3042);
-        GL11.glDisable(2884);
-        GL11.glEnable(3553);
-        GL11.glDisable(2848);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_CULL_FACE);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glLineWidth(1.0F);
         GL11.glPopMatrix();
@@ -1712,7 +1691,7 @@ public class RenderUtils implements IMinecraftInstance {
             GlStateManager.clear(256);
             GLX.multiTexCoord2f(GLX.GL_TEXTURE1, 240.0F, 240.0F);
             GlStateManager.pushMatrix();
-            boolean normalizeEnabled = GL11.glIsEnabled(2977);
+            boolean normalizeEnabled = GL11.glIsEnabled(GL11.GL_NORMALIZE);
 
             try {
                 GlStateManager.scalef(1.0F, 1.0F, -0.01F);
@@ -1793,8 +1772,8 @@ public class RenderUtils implements IMinecraftInstance {
                 float previousBrightnessX = ClientPlatform.lastBrightnessX();
                 float previousBrightnessY = ClientPlatform.lastBrightnessY();
                 float previousZLevel = mc.getItemRenderer().zOffset;
-                boolean fogEnabled = GL11.glIsEnabled(2912);
-                boolean scissorEnabled = GL11.glIsEnabled(3089);
+                boolean fogEnabled = GL11.glIsEnabled(GL11.GL_FOG);
+                boolean scissorEnabled = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
                 boolean projectionPushed = false;
                 boolean modelViewPushed = false;
                 if (scissorEnabled) {
@@ -1807,7 +1786,7 @@ public class RenderUtils implements IMinecraftInstance {
                         GLX.useProgram(0);
                     }
 
-                    GL11.glDisable(3089);
+                    GL11.glDisable(GL11.GL_SCISSOR_TEST);
                     GlStateManager.disableFog();
                     prepareGuiItemRenderState();
                     GlStateManager.depthMask(true);
@@ -1855,14 +1834,14 @@ public class RenderUtils implements IMinecraftInstance {
                     }
 
                     if (scissorEnabled) {
-                        GL11.glEnable(3089);
+                        GL11.glEnable(GL11.GL_SCISSOR_TEST);
                         GL11.glScissor(
                                 GUI_ITEM_SCISSOR.get(0),
                                 GUI_ITEM_SCISSOR.get(1),
                                 GUI_ITEM_SCISSOR.get(2),
                                 GUI_ITEM_SCISSOR.get(3));
                     } else {
-                        GL11.glDisable(3089);
+                        GL11.glDisable(GL11.GL_SCISSOR_TEST);
                     }
 
                     prepareGuiTextureRenderState();
@@ -2118,9 +2097,9 @@ public class RenderUtils implements IMinecraftInstance {
 
     public static void drawIcon(Identifier texture, float x, float y, int size, int argbColor) {
         if (texture != null) {
-            boolean depthEnabled = GL11.glIsEnabled(2929);
-            boolean blendEnabled = GL11.glIsEnabled(3042);
-            boolean depthMask = GL11.glGetBoolean(2930);
+            boolean depthEnabled = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+            boolean blendEnabled = GL11.glIsEnabled(GL11.GL_BLEND);
+            boolean depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
             prepareGuiTextureRenderState();
             mc.getTextureManager().bind(texture);
             float a = (argbColor >>> 24 & 0xFF) / 255.0F;
@@ -2224,10 +2203,10 @@ public class RenderUtils implements IMinecraftInstance {
         float f9 = var14 - r;
         GL11.glPushAttrib(0);
         GL11.glScaled(0.5, 0.5, 0.5);
-        GL11.glEnable(3042);
-        GL11.glDisable(3553);
-        GL11.glEnable(2848);
-        GL11.glBegin(9);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glBegin(GL11.GL_POLYGON);
         setColor(color);
 
         for (int n = 0; n <= 30; n++) {
@@ -2247,10 +2226,10 @@ public class RenderUtils implements IMinecraftInstance {
         }
 
         GL11.glEnd();
-        GL11.glEnable(3553);
-        GL11.glDisable(3042);
-        GL11.glDisable(2848);
-        GL11.glEnable(3553);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glScaled(2.0, 2.0, 2.0);
         GL11.glPopAttrib();
         resetColor();
@@ -2307,7 +2286,7 @@ public class RenderUtils implements IMinecraftInstance {
     }
 
     public static void quad(double x, double y, double w, double h) {
-        GL11.glBegin(7);
+        GL11.glBegin(GL11.GL_QUADS);
         GL11.glTexCoord2f(0.0F, 0.0F);
         GL11.glVertex2d(x, y + h);
         GL11.glTexCoord2f(1.0F, 0.0F);
@@ -2573,10 +2552,10 @@ public class RenderUtils implements IMinecraftInstance {
         f4 *= 2.0F;
         GL11.glPushAttrib(1);
         GL11.glScaled(0.5, 0.5, 0.5);
-        GL11.glEnable(3042);
-        GL11.glDisable(3553);
-        GL11.glEnable(2848);
-        GL11.glBegin(9);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glBegin(GL11.GL_POLYGON);
         setColor(n);
         float f6 = f + f5;
         float f7 = f2 + f5;
@@ -2601,9 +2580,9 @@ public class RenderUtils implements IMinecraftInstance {
 
         GL11.glEnd();
         GL11.glPushMatrix();
-        GL11.glShadeModel(7425);
+        GL11.glShadeModel(GL11.GL_SMOOTH);
         GL11.glLineWidth(2.0F);
-        GL11.glBegin(2);
+        GL11.glBegin(GL11.GL_LINE_LOOP);
         if (n2 != 0) {
             setColor(n2);
         }
@@ -2630,14 +2609,14 @@ public class RenderUtils implements IMinecraftInstance {
 
         GL11.glEnd();
         GL11.glPopMatrix();
-        GL11.glEnable(3553);
-        GL11.glDisable(3042);
-        GL11.glDisable(2848);
-        GL11.glEnable(3553);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glScaled(2.0, 2.0, 2.0);
         GL11.glPopAttrib();
         GL11.glLineWidth(1.0F);
-        GL11.glShadeModel(7424);
+        GL11.glShadeModel(GL11.GL_FLAT);
         resetColor();
     }
 
@@ -2656,18 +2635,18 @@ public class RenderUtils implements IMinecraftInstance {
         float f7 = var15 + f5;
         float f8 = var16 - f5;
         float f9 = var17 - f5;
-        GL11.glEnable(3042);
-        GL11.glDisable(3553);
-        GL11.glBlendFunc(770, 771);
-        GL11.glEnable(2848);
-        GL11.glShadeModel(7425);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glShadeModel(GL11.GL_SMOOTH);
         GL11.glPushAttrib(0);
         GL11.glScaled(0.5, 0.5, 0.5);
-        GL11.glEnable(3042);
-        GL11.glDisable(3553);
-        GL11.glEnable(2848);
-        GL11.glShadeModel(7425);
-        GL11.glBegin(9);
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glEnable(GL11.GL_LINE_SMOOTH);
+        GL11.glShadeModel(GL11.GL_SMOOTH);
+        GL11.glBegin(GL11.GL_POLYGON);
         setColor(n);
 
         for (int i = 0; i <= 30; i++) {
@@ -2693,17 +2672,17 @@ public class RenderUtils implements IMinecraftInstance {
         }
 
         GL11.glEnd();
-        GL11.glEnable(3553);
-        GL11.glDisable(3042);
-        GL11.glDisable(2848);
-        GL11.glDisable(3042);
-        GL11.glEnable(3553);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glScaled(2.0, 2.0, 2.0);
         GL11.glPopAttrib();
-        GL11.glEnable(3553);
-        GL11.glDisable(3042);
-        GL11.glDisable(2848);
-        GL11.glShadeModel(7424);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_LINE_SMOOTH);
+        GL11.glShadeModel(GL11.GL_FLAT);
         resetColor();
     }
 

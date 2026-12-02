@@ -29,6 +29,7 @@ import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.mixin.impl.accessor.IAccessorPlayerControllerMP;
 import pool.party.feral.platform.ClientPlatform;
 import pool.party.feral.utility.IMinecraftInstance;
+import pool.party.feral.utility.Utils;
 
 public final class ScaffoldSupport implements IMinecraftInstance {
     private static volatile long lastSetback;
@@ -92,10 +93,6 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         public static boolean isReplaceableSnow(BlockPos pos) {
             return getBlock(pos) == Blocks.SNOW_LAYER
                     && Blocks.SNOW_LAYER.canBeReplaced(IMinecraftInstance.mc.world, pos);
-        }
-
-        public static boolean isPlaceable(Block block) {
-            return pool.party.feral.utility.BlockUtils.isNormalBlock(block);
         }
 
         public static boolean isBlockItem(ItemStack itemStack) {
@@ -192,7 +189,7 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         public static boolean isScaffoldBlock(ItemStack itemStack) {
             if (ScaffoldSupport.BlockUtils.isBlockItem(itemStack) && itemStack.size > 0) {
                 Block block = ((BlockItem) itemStack.getItem()).getBlock();
-                return ScaffoldSupport.BlockUtils.isPlaceable(block) && block != Blocks.PUMPKIN;
+                return pool.party.feral.utility.BlockUtils.isNormalBlock(block) && block != Blocks.PUMPKIN;
             } else {
                 return false;
             }
@@ -339,14 +336,6 @@ public final class ScaffoldSupport implements IMinecraftInstance {
             return (int) Math.round(IMinecraftInstance.mc.player.velocityY % 10.0 * 10000.0);
         }
 
-        public static float forwardInput() {
-            return pool.party.feral.utility.Utils.forwardInput();
-        }
-
-        public static float strafeInput() {
-            return pool.party.feral.utility.Utils.strafeInput();
-        }
-
         public static boolean isMoving() {
             return IMinecraftInstance.mc.player.input.movementForward != 0.0F
                     || IMinecraftInstance.mc.player.input.movementSideways != 0.0F;
@@ -417,7 +406,7 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         }
 
         public static ScaffoldSupport.MoveDirection direction() {
-            return direction(forwardInput(), strafeInput());
+            return direction(Utils.forwardInput(), Utils.strafeInput());
         }
 
         public static boolean diagonalYaw() {
@@ -454,6 +443,21 @@ public final class ScaffoldSupport implements IMinecraftInstance {
 
         public static int speedLevel() {
             return potionLevel(StatusEffect.SPEED);
+        }
+
+        /** Extra horizontal speed per Speed level; {@code speedTwoBoost} is the "Speed boost" slider (Speed II). */
+        public static double speedBonus(double speedTwoBoost) {
+            int n = speedLevel();
+            switch (n) {
+                case 0:
+                    return 0.0;
+                case 1:
+                    return 0.05;
+                case 2:
+                    return speedTwoBoost / 10.0;
+                default:
+                    return 0.06 * n;
+            }
         }
 
         public static double perSpeedLevel(double d) {
@@ -504,7 +508,7 @@ public final class ScaffoldSupport implements IMinecraftInstance {
 
         public static HitResult rayTraceFrom(double range, double x, double y, double z, float yaw, float pitch) {
             Vec3d from = eyes(x, y, z);
-            Vec3d dir = ScaffoldSupport.RotationUtils.getVectorForRotation(yaw, pitch);
+            Vec3d dir = pool.party.feral.utility.RotationUtils.getVectorForRotation(pitch, yaw);
             Vec3d to = from.add(dir.x * range, dir.y * range, dir.z * range);
             return IMinecraftInstance.mc.world.rayTrace(from, to, false, false, false);
         }
@@ -553,19 +557,13 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         }
 
         public static double inputAngle() {
-            double d = Math.toDegrees(
-                    Math.atan2(ScaffoldSupport.PlayerUtils.strafeInput(), -ScaffoldSupport.PlayerUtils.forwardInput()));
+            double d = Math.toDegrees(Math.atan2(Utils.strafeInput(), -Utils.forwardInput()));
             return (d + 360.0) % 360.0;
         }
 
         public static double inputAngleSigned() {
-            double d = Math.toDegrees(
-                    Math.atan2(-ScaffoldSupport.PlayerUtils.strafeInput(), ScaffoldSupport.PlayerUtils.forwardInput()));
+            double d = Math.toDegrees(Math.atan2(-Utils.strafeInput(), Utils.forwardInput()));
             return d == 0.0 ? 0.0 : d;
-        }
-
-        public static Vec3d getVectorForRotation(float yaw, float pitch) {
-            return pool.party.feral.utility.RotationUtils.getVectorForRotation(pitch, yaw);
         }
 
         public static float[] searchBlockRotation(

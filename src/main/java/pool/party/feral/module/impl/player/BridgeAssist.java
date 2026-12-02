@@ -33,7 +33,6 @@ import net.minecraft.block.VineBlock;
 import net.minecraft.block.WallBlock;
 import net.minecraft.block.material.Material;
 import net.minecraft.client.entity.living.player.Input;
-import net.minecraft.client.options.KeyBinding;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.BlockPos;
@@ -141,7 +140,9 @@ public class BridgeAssist extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onRightClickMouse(RightClickMouseEvent e) {
-        if (this.whileSneaking.isToggled() && isMoving(forwardInput(), strafeInput()) && this.meetsBridgeChecks(true)) {
+        if (this.whileSneaking.isToggled()
+                && isMoving(Utils.forwardInput(), Utils.strafeInput())
+                && this.meetsBridgeChecks(true)) {
             // Count placement intent even if Align cancels this click.
             this.useClickTicks = CLICK_GRACE_TICKS;
         }
@@ -149,7 +150,7 @@ public class BridgeAssist extends Module {
                 && this.canActivate()
                 && (this.whileSneaking.isToggled() || !mc.options.sneakKey.isPressed())
                 && this.shouldEdgeSneak()
-                && isMisaligned(forwardInput(), strafeInput())) {
+                && isMisaligned(Utils.forwardInput(), Utils.strafeInput())) {
             e.setCanceled(true);
         }
     }
@@ -180,7 +181,7 @@ public class BridgeAssist extends Module {
 
     private boolean isNearEdge() {
         Box box = mc.player.getShape();
-        float strafe = strafeInput() * 0.98F, forward = forwardInput() * 0.98F;
+        float strafe = Utils.strafeInput() * 0.98F, forward = Utils.forwardInput() * 0.98F;
         float lengthSquared = strafe * strafe + forward * forward;
         float accelerationX = 0.0F, accelerationZ = 0.0F;
         if (lengthSquared >= 1.0E-4F) {
@@ -203,7 +204,7 @@ public class BridgeAssist extends Module {
         return mc.world.getCollisions(mc.player, support).isEmpty();
     }
 
-    private static boolean isMisaligned(int forward, int strafe) {
+    private static boolean isMisaligned(float forward, float strafe) {
         float yaw = mc.player.yaw;
         if (forward < 0) yaw += 180.0F;
         if (strafe != 0) yaw -= (forward == 0 ? 90.0F : 45.0F * forward) * strafe;
@@ -218,18 +219,6 @@ public class BridgeAssist extends Module {
         double x = xDirection >= 0.0F ? box.maxX : box.minX;
         double z = zDirection >= 0.0F ? box.maxZ : box.minZ;
         return Math.abs(Math.abs(x - Math.rint(x)) - Math.abs(z - Math.rint(z))) > 0.125;
-    }
-
-    private static int forwardInput() {
-        return axis(mc.options.forwardKey, mc.options.backKey);
-    }
-
-    private static int strafeInput() {
-        return axis(mc.options.leftKey, mc.options.rightKey);
-    }
-
-    private static int axis(KeyBinding positive, KeyBinding negative) {
-        return (positive.isPressed() ? 1 : 0) - (negative.isPressed() ? 1 : 0);
     }
 
     private static boolean isMoving(float forward, float strafe) {

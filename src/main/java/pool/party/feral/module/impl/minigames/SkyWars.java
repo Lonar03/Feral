@@ -6,14 +6,12 @@ import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.UUID;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.render.Window;
@@ -41,6 +39,7 @@ import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ClientPlatform;
 import pool.party.feral.platform.ornithe.ForgeEvents;
+import pool.party.feral.utility.CombatTargeting;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.Utils;
 
@@ -264,7 +263,8 @@ public class SkyWars extends Module {
                 Window resolution = new Window(mc);
                 this.syncClosestEnemyPosition(resolution);
                 if (showClosestEnemy) {
-                    List<PlayerEntity> enemies = this.findClosestEnemies((int) this.closestEnemy.getInput());
+                    List<PlayerEntity> enemies =
+                            CombatTargeting.closestEnemies((int) this.closestEnemy.getInput(), mc.player::distanceTo);
                     List<SkyWars.EnemyHudEntry> entries = new ArrayList<>();
 
                     for (PlayerEntity enemy : enemies) {
@@ -291,33 +291,6 @@ public class SkyWars extends Module {
         this.timeWarpPositions.clear();
         this.thrownPearl = false;
         this.resetClosestEnemyHud();
-    }
-
-    private List<PlayerEntity> findClosestEnemies(int players) {
-        Map<UUID, PlayerEntity> enemiesById = new LinkedHashMap<>();
-
-        for (PlayerEntity player : mc.world.players) {
-            if (player != null
-                    && player != mc.player
-                    && player.isAlive()
-                    && !player.isSpectator()
-                    && !AntiBot.isBot(player)
-                    && !Utils.isTeammate(player)
-                    && !Utils.isFriended(player)) {
-                UUID playerId = player.getUuid();
-                PlayerEntity existing = enemiesById.get(playerId);
-                if (existing == null
-                        || player.ticks < existing.ticks
-                        || player.ticks == existing.ticks && player.getNetworkId() > existing.getNetworkId()) {
-                    enemiesById.put(playerId, player);
-                }
-            }
-        }
-
-        List<PlayerEntity> enemies = new ArrayList<>(enemiesById.values());
-        enemies.sort(Comparator.comparingDouble(mc.player::distanceTo));
-        int amount = Math.min(Math.max(players, 0), enemies.size());
-        return new ArrayList<>(enemies.subList(0, amount));
     }
 
     private void resetClosestEnemyHud() {

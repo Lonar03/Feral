@@ -1,5 +1,12 @@
 package pool.party.feral.utility;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.ToDoubleFunction;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.player.PlayerEntity;
 import net.minecraft.world.HitResult;
@@ -88,6 +95,28 @@ public final class CombatTargeting implements IMinecraftInstance {
                     ? false
                     : !ignoreTeammates || !Utils.isTeammate(player);
         }
+    }
+
+    /**
+     * Up to {@code players} living, non-spectator enemies (no bots, teammates or friends), nearest first by
+     * {@code distance}. A UUID seen twice (Hypixel's duplicate entities) keeps the newest entity.
+     */
+    public static List<PlayerEntity> closestEnemies(int players, ToDoubleFunction<PlayerEntity> distance) {
+        Map<UUID, PlayerEntity> enemiesById = new LinkedHashMap<>();
+        for (PlayerEntity player : mc.world.players) {
+            if (isTrackablePlayer(player, true) && player.isAlive() && !player.isSpectator()) {
+                PlayerEntity existing = enemiesById.get(player.getUuid());
+                if (existing == null
+                        || player.ticks < existing.ticks
+                        || player.ticks == existing.ticks && player.getNetworkId() > existing.getNetworkId()) {
+                    enemiesById.put(player.getUuid(), player);
+                }
+            }
+        }
+
+        List<PlayerEntity> enemies = new ArrayList<>(enemiesById.values());
+        enemies.sort(Comparator.comparingDouble(distance));
+        return new ArrayList<>(enemies.subList(0, Math.min(Math.max(players, 0), enemies.size())));
     }
 
     public static boolean isWithinRange(PlayerEntity player, double maxDistanceSq) {

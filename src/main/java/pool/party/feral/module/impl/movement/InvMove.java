@@ -59,6 +59,15 @@ public class InvMove extends Module {
     private Packet legitClosePacket;
     private final ConcurrentLinkedQueue<Packet> blinkedPackets = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<Packet> legitPackets = new ConcurrentLinkedQueue<>();
+    /** Both mode sliders can be turned off, which sets them to -1. */
+    private static final int DISABLED = -1;
+
+    private static final int INV_VANILLA = 0;
+    private static final int INV_LEGIT = 1;
+    private static final int INV_BLINK = 2;
+    private static final int INV_CLOSE = 3;
+    private static final int OTHER_VANILLA = 0;
+    private static final int OTHER_BLINK = 1;
     private final String[] INVENTORY_MODES = new String[] {"Vanilla", "Legit", "Blink", "Close"};
     private final String[] CHEST_AND_OTHER_MODES = new String[] {"Vanilla", "Blink"};
 
@@ -115,16 +124,17 @@ public class InvMove extends Module {
 
     @Override
     public void guiUpdate() {
-        this.interactDelay.setVisible(this.inventory.getInput() == 1.0, this);
-        this.delayOpenPacket.setVisible(this.inventory.getInput() == 1.0, this);
-        this.allowInteractions.setVisible(this.inventory.getInput() == 0 && this.chestAndOthers.getInput() == 0, this);
+        this.interactDelay.setVisible(this.inventory.is(INV_LEGIT), this);
+        this.delayOpenPacket.setVisible(this.inventory.is(INV_LEGIT), this);
+        this.allowInteractions.setVisible(
+                this.inventory.is(INV_VANILLA) && this.chestAndOthers.is(OTHER_VANILLA), this);
     }
 
     public boolean canInteractInServerGui() {
         return this.isEnabled()
                 && this.allowInteractions.isToggled()
-                && this.inventory.getInput() == 0
-                && this.chestAndOthers.getInput() == 0;
+                && this.inventory.is(INV_VANILLA)
+                && this.chestAndOthers.is(OTHER_VANILLA);
     }
 
     /** Automation must not bypass or interleave with a deferred open, click or close. */
@@ -389,7 +399,7 @@ public class InvMove extends Module {
             if (!legitInventoryClose && !pendingLegitClick && this.legitClosePacket == null) {
                 this.legitInventorySession = false;
                 if (this.canBlink()) {
-                    if (this.inventory.getInput() == 3.0) {
+                    if (this.inventory.is(INV_CLOSE)) {
                         PacketUtils.sendPacketNoEvent(new ClientStatusC2SPacket(Status.OPEN_INVENTORY_ACHIEVEMENT));
                     }
 
@@ -430,10 +440,10 @@ public class InvMove extends Module {
         }
 
         if (Settings.inInventory()) {
-            if (this.inventory.getInput() == -1.0) {
+            if (this.inventory.is(DISABLED)) {
                 return false;
             }
-        } else if (this.chestAndOthers.getInput() == -1.0 && !(mc.screen instanceof ClickGui)
+        } else if (this.chestAndOthers.is(DISABLED) && !(mc.screen instanceof ClickGui)
                 || mc.screen instanceof ChatScreen) {
             return false;
         }
@@ -442,12 +452,12 @@ public class InvMove extends Module {
     }
 
     private boolean canBlink() {
-        if (mc.screen == null && this.inventory.getInput() != 3.0) {
+        if (mc.screen == null && !this.inventory.is(INV_CLOSE)) {
             return false;
         } else {
-            return (!(mc.screen instanceof SurvivalInventoryScreen) || this.inventory.getInput() != 2.0)
-                            && (this.inventory.getInput() != 3.0 || mc.screen != null)
-                    ? this.chestAndOthers.getInput() == 1.0
+            return (!(mc.screen instanceof SurvivalInventoryScreen) || !this.inventory.is(INV_BLINK))
+                            && (!this.inventory.is(INV_CLOSE) || mc.screen != null)
+                    ? this.chestAndOthers.is(OTHER_BLINK)
                             && !(mc.screen instanceof ClickGui)
                             && !(mc.screen instanceof ChatScreen)
                     : true;
@@ -455,7 +465,7 @@ public class InvMove extends Module {
     }
 
     private boolean isLegitInventoryMode() {
-        return this.inventory.getInput() == 1.0;
+        return this.inventory.is(INV_LEGIT);
     }
 
     private boolean shouldDelayOpenPacket() {

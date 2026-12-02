@@ -415,17 +415,7 @@ public class Tower extends Module {
     }
 
     private static double speedBonus() {
-        int n = ScaffoldSupport.PlayerUtils.speedLevel();
-        switch (n) {
-            case 0:
-                return 0.0;
-            case 1:
-                return 0.05;
-            case 2:
-                return speedBoost.getInput() / 10.0;
-            default:
-                return 0.06 * n;
-        }
+        return ScaffoldSupport.PlayerUtils.speedBonus(speedBoost.getInput());
     }
 
     public static void setFromScaffold(ButtonSetting tower) {

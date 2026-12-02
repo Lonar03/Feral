@@ -54,12 +54,14 @@ import pool.party.feral.module.setting.impl.StringListSetting;
 import pool.party.feral.module.setting.impl.TextSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.IMinecraftInstance;
+import pool.party.feral.utility.KeyValueFile;
 import pool.party.feral.utility.Utils;
 
 public class ProfileManager implements IMinecraftInstance {
     private static final String DEFAULT_PROFILE_NAME = "default";
     private static final char[] INVALID_PROFILE_NAME_CHARS = new char[] {'\\', '/', ':', '*', '?', '"', '<', '>', '|'};
     private static final String CONFIG_DIR = new File(FeralFiles.DIR, "settings.txt").getPath();
+    private static final KeyValueFile CONFIG = new KeyValueFile(CONFIG_DIR);
     private static final String SEPARATOR = ":";
     private static final String SEPARATOR_FULL = ": ";
     private static final String DEFAULT_PROFILE_KEY = "default-profile";
@@ -309,8 +311,8 @@ public class ProfileManager implements IMinecraftInstance {
         }
 
         if (module instanceof HUD) {
-            moduleInformation.addProperty("posX", HUD.posX);
-            moduleInformation.addProperty("posY", HUD.posY);
+            moduleInformation.addProperty("posX", HUD.getPosX());
+            moduleInformation.addProperty("posY", HUD.getPosY());
             moduleInformation.addProperty("relPosX", HUD.getRelativePosX());
             moduleInformation.addProperty("relPosY", HUD.getRelativePosY());
         } else if (module instanceof TargetHUD) {
@@ -548,10 +550,10 @@ public class ProfileManager implements IMinecraftInstance {
                 } else if (moduleInformation.has("posX") || moduleInformation.has("posY")) {
                     float hudX = moduleInformation.has("posX")
                             ? moduleInformation.get("posX").getAsFloat()
-                            : HUD.posX;
+                            : HUD.getPosX();
                     float hudY = moduleInformation.has("posY")
                             ? moduleInformation.get("posY").getAsFloat()
-                            : HUD.posY;
+                            : HUD.getPosY();
                     HUD.setAbsolutePosition(hudX, hudY);
                 }
             } else if (module.getName().equals("TargetHUD")) {
@@ -1081,67 +1083,12 @@ public class ProfileManager implements IMinecraftInstance {
         this.setSetting("default-profile", null);
     }
 
-    private void ensureConfigFileExists() throws IOException {
-        Path configPath = Paths.get(CONFIG_DIR);
-        if (Files.notExists(configPath)) {
-            Files.createDirectories(configPath.getParent());
-            Files.createFile(configPath);
-        }
-    }
-
     private boolean setSetting(String key, String value) {
-        if (key != null && !key.isEmpty()) {
-            key = key.replace(":", "");
-            String entry = key + ": " + (value == null ? "" : value);
-
-            try {
-                this.ensureConfigFileExists();
-                Path configPath = new File(CONFIG_DIR).toPath();
-                List<String> lines = new ArrayList<>(Files.readAllLines(configPath));
-                boolean keyExists = false;
-
-                for (int i = 0; i < lines.size(); i++) {
-                    String line = lines.get(i);
-                    if (line.startsWith(key + ": ")) {
-                        if (value != null && !value.isEmpty()) {
-                            lines.set(i, entry);
-                        } else {
-                            lines.remove(i);
-                        }
-
-                        keyExists = true;
-                        break;
-                    }
-                }
-
-                if (!keyExists && value != null && !value.isEmpty()) {
-                    lines.add(entry);
-                }
-
-                Files.write(configPath, lines);
-                return true;
-            } catch (IOException ex) {
-                return false;
-            }
-        } else {
-            return false;
-        }
+        return value == null || value.isEmpty() ? CONFIG.remove(key) : CONFIG.set(key, value);
     }
 
     private String retrieveSetting(String key) {
-        try {
-            this.ensureConfigFileExists();
-            Path configPath = new File(CONFIG_DIR).toPath();
-
-            for (String line : Files.readAllLines(configPath)) {
-                if (line.startsWith(key + ": ")) {
-                    return line.substring((key + ": ").length());
-                }
-            }
-        } catch (IOException var6) {
-        }
-
-        return null;
+        return CONFIG.get(key);
     }
 
     private String validateProfileName(String profileName, String currentName) {

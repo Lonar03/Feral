@@ -2,10 +2,7 @@ package pool.party.feral.module.impl.render;
 
 import java.util.ArrayList;
 import java.util.List;
-import net.minecraft.block.Block;
-import net.minecraft.block.LiquidBlock;
 import net.minecraft.block.material.Material;
-import net.minecraft.block.state.BlockState;
 import net.minecraft.client.render.entity.EntityRenderDispatcher;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.ArmorStandEntity;
@@ -21,7 +18,6 @@ import net.minecraft.item.Items;
 import net.minecraft.item.PotionItem;
 import net.minecraft.network.packet.s2c.play.EntityVelocityS2CPacket;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.BlockPos.Mutable;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
@@ -87,6 +83,7 @@ public class Trajectories extends Module {
     private static final double COLLISION_EPSILON_SQ = 1.0E-7;
     private static final double ENTITY_HIT_EXPANSION = 0.3;
     private static final float BEDBUG_SNOWBALL_VELOCITY = 1.75F;
+    private static final int TARGET_CROSS = 0;
 
     public Trajectories() {
         super("Trajectories", Module.category.render);
@@ -150,7 +147,7 @@ public class Trajectories extends Module {
         float partialTicks = event.partialTicks;
         this.projectileRenderer.updateWorld();
         this.projectileRenderer.configureTarget(
-                this.target.getInput() == 0.0,
+                this.target.is(TARGET_CROSS),
                 this.autoScale.isToggled(),
                 (float) this.lineThickness.getInput(),
                 this.enableBowDepth.isToggled());
@@ -245,46 +242,9 @@ public class Trajectories extends Module {
     private Trajectories.FluidState sampleFluidState(
             double posX, double posY, double posZ, Trajectories.TrajectoryProps props) {
         Box entityBox = this.getEntityBox(posX, posY, posZ, props);
-        Box waterCheckBox = entityBox.grown(0.0, -0.4F, 0.0).contract(0.001, 0.001, 0.001);
-        int minX = MathHelper.floor(waterCheckBox.minX);
-        int maxX = MathHelper.floor(waterCheckBox.maxX + 1.0);
-        int minY = MathHelper.floor(waterCheckBox.minY);
-        int maxY = MathHelper.floor(waterCheckBox.maxY + 1.0);
-        int minZ = MathHelper.floor(waterCheckBox.minZ);
-        int maxZ = MathHelper.floor(waterCheckBox.maxZ + 1.0);
-        if (!mc.world.isAreaLoaded(new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), true)) {
-            return new Trajectories.FluidState(false, false, new Vec3d(0.0, 0.0, 0.0));
-        }
-
-        boolean inWater = false;
-        Vec3d flowDirection = new Vec3d(0.0, 0.0, 0.0);
-        Mutable mutablePos = new Mutable();
-
-        for (int x = minX; x < maxX; x++) {
-            for (int y = minY; y < maxY; y++) {
-                for (int z = minZ; z < maxZ; z++) {
-                    mutablePos.set(x, y, z);
-                    BlockState blockState = mc.world.getBlockState(mutablePos);
-                    if (blockState.getBlock().getMaterial() == Material.WATER) {
-                        double liquidSurfaceY =
-                                y + 1 - LiquidBlock.getHeightLoss((Integer) blockState.get(LiquidBlock.LEVEL));
-                        if (maxY >= liquidSurfaceY) {
-                            inWater = true;
-                            flowDirection = blockState
-                                    .getBlock()
-                                    .applyMaterialDrag(mc.world, mutablePos, mc.player, flowDirection);
-                        }
-                    }
-                }
-            }
-        }
-
-        if (flowDirection.length() > 0.0) {
-            flowDirection = flowDirection.normalize();
-        }
-
+        ProjectileTrajectoryRenderer.FluidState water = ProjectileTrajectoryRenderer.sampleWater(entityBox, mc.player);
         boolean inLava = mc.world.containsMaterial(entityBox.grown(-0.1F, -0.4F, -0.1F), Material.LAVA);
-        return new Trajectories.FluidState(inWater, inLava, flowDirection);
+        return new Trajectories.FluidState(water.inWater, inLava, water.flowDirection);
     }
 
     private Box getEntityBox(double posX, double posY, double posZ, Trajectories.TrajectoryProps props) {
@@ -365,95 +325,6 @@ public class Trajectories extends Module {
 
     private Box expandEntityCollisionBox(Box box) {
         return box.grown(0.3, 0.3, 0.3);
-    }
-
-    private Box getBlockSweepBounds(Vec3d start, Vec3d end) {
-        return new Box(
-                Math.min(start.x, end.x),
-                Math.min(start.y, end.y),
-                Math.min(start.z, end.z),
-                Math.max(start.x, end.x),
-                Math.max(start.y, end.y),
-                Math.max(start.z, end.z));
-    }
-
-    private Box getVanillaProjectileBounds(Block block, BlockPos pos) {
-        block.updateShape(mc.world, pos);
-        return block.getOutlineShape(mc.world, pos);
-    }
-
-    private Box intersectBoxes(Box first, Box second) {
-        double minX = Math.max(first.minX, second.minX);
-        double minY = Math.max(first.minY, second.minY);
-        double minZ = Math.max(first.minZ, second.minZ);
-        double maxX = Math.min(first.maxX, second.maxX);
-        double maxY = Math.min(first.maxY, second.maxY);
-        double maxZ = Math.min(first.maxZ, second.maxZ);
-        return !(maxX - minX <= 1.0E-7) && !(maxY - minY <= 1.0E-7) && !(maxZ - minZ <= 1.0E-7)
-                ? new Box(minX, minY, minZ, maxX, maxY, maxZ)
-                : null;
-    }
-
-    private Trajectories.BlockCollisionResult rayTraceBlockCollisionBoxes(
-            Vec3d start, Vec3d end, Trajectories.TrajectoryProps props) {
-        Box sweepBounds = this.getBlockSweepBounds(start, end);
-        int minX = MathHelper.floor(sweepBounds.minX);
-        int maxX = MathHelper.floor(sweepBounds.maxX + 1.0);
-        int minY = MathHelper.floor(sweepBounds.minY);
-        int maxY = MathHelper.floor(sweepBounds.maxY + 1.0);
-        int minZ = MathHelper.floor(sweepBounds.minZ);
-        int maxZ = MathHelper.floor(sweepBounds.maxZ + 1.0);
-        if (!mc.world.isAreaLoaded(new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), true)) {
-            return new Trajectories.BlockCollisionResult(null, Double.MAX_VALUE);
-        }
-
-        List<Box> collisionBoxes = new ArrayList<>();
-        Mutable mutablePos = new Mutable();
-        HitResult bestHit = null;
-        double bestDistanceSq = Double.MAX_VALUE;
-
-        for (int x = minX; x < maxX; x++) {
-            for (int y = minY; y < maxY; y++) {
-                for (int z = minZ; z < maxZ; z++) {
-                    mutablePos.set(x, y, z);
-                    BlockState blockState = mc.world.getBlockState(mutablePos);
-                    Block block = blockState.getBlock();
-                    if ((!props.ignoreBlockWithoutBoundingBox
-                                    || block.getCollisionShape(mc.world, mutablePos, blockState) != null)
-                            && block.canRayTrace(blockState, false)) {
-                        collisionBoxes.clear();
-                        Box vanillaProjectileBounds = this.getVanillaProjectileBounds(block, mutablePos);
-                        block.addCollisions(mc.world, mutablePos, blockState, sweepBounds, collisionBoxes, null);
-
-                        for (Box collisionBox : collisionBoxes) {
-                            Box projectileCollisionBox = this.intersectBoxes(collisionBox, vanillaProjectileBounds);
-                            if (projectileCollisionBox != null) {
-                                HitResult hit = projectileCollisionBox.clip(start, end);
-                                if (hit != null) {
-                                    double distanceSq = start.squaredDistanceTo(hit.facePos);
-                                    if (distanceSq + 1.0E-7 < bestDistanceSq) {
-                                        bestDistanceSq = distanceSq;
-                                        bestHit = new HitResult(hit.facePos, hit.face, new BlockPos(mutablePos));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        return new Trajectories.BlockCollisionResult(bestHit, bestDistanceSq);
-    }
-
-    private Trajectories.BlockCollisionResult getNearestBlockCollision(
-            Vec3d start, Vec3d end, Trajectories.TrajectoryProps props) {
-        HitResult vanillaHit = mc.world.rayTrace(start, end, false, props.ignoreBlockWithoutBoundingBox, false);
-        double vanillaDistanceSq = vanillaHit != null ? start.squaredDistanceTo(vanillaHit.facePos) : Double.MAX_VALUE;
-        Trajectories.BlockCollisionResult collisionBoxHit = this.rayTraceBlockCollisionBoxes(start, end, props);
-        return collisionBoxHit.hit != null && collisionBoxHit.distanceSq + 1.0E-7 < vanillaDistanceSq
-                ? collisionBoxHit
-                : new Trajectories.BlockCollisionResult(vanillaHit, vanillaDistanceSq);
     }
 
     private List<double[]> clipRenderPoints(List<double[]> renderPoints, double hiddenDistance) {
@@ -542,16 +413,9 @@ public class Trajectories extends Module {
                                 || player.hasItemInUse() && !(velocity < 0.1)) {
                             float yaw = (float) Math.toRadians(player.yaw);
                             float pitch = (float) Math.toRadians(player.pitch);
-                            double posX = player.prevX
-                                    + (player.x - player.prevX) * partialTicks
-                                    - MathHelper.cos(yaw) * 0.16F;
-                            double posY = player.prevY
-                                    + (player.y - player.prevY) * partialTicks
-                                    + player.getEyeHeight()
-                                    - 0.1;
-                            double posZ = player.prevZ
-                                    + (player.z - player.prevZ) * partialTicks
-                                    - MathHelper.sin(yaw) * 0.16F;
+                            double posX = RenderUtils.lerpX(player, partialTicks) - MathHelper.cos(yaw) * 0.16F;
+                            double posY = RenderUtils.lerpY(player, partialTicks) + player.getEyeHeight() - 0.1;
+                            double posZ = RenderUtils.lerpZ(player, partialTicks) - MathHelper.sin(yaw) * 0.16F;
                             double hiddenRenderDistance = mc.options.perspective == 0 ? 0.5 : 0.0;
                             double motX = -MathHelper.sin(yaw) * MathHelper.cos(pitch);
                             double motY = -MathHelper.sin(pitch);
@@ -606,8 +470,9 @@ public class Trajectories extends Module {
                                 double nextZ = posZ + motZ;
                                 Vec3d start = new Vec3d(posX, posY, posZ);
                                 Vec3d end = new Vec3d(nextX, nextY, nextZ);
-                                Trajectories.BlockCollisionResult blockCollision =
-                                        this.getNearestBlockCollision(start, end, props);
+                                ProjectileTrajectoryRenderer.BlockCollisionResult blockCollision =
+                                        ProjectileTrajectoryRenderer.getNearestBlockCollision(
+                                                start, end, props.ignoreBlockWithoutBoundingBox);
                                 HitResult blockMop = blockCollision.hit;
                                 double blockDistSq = blockCollision.distanceSq;
                                 Vec3d clampedEnd = blockMop != null
@@ -753,21 +618,21 @@ public class Trajectories extends Module {
                             float g = (color >> 8 & 0xFF) / 255.0F;
                             float b = (color & 0xFF) / 255.0F;
                             GL11.glPushMatrix();
-                            GL11.glEnable(2848);
-                            GL11.glBlendFunc(770, 771);
-                            GL11.glEnable(3042);
-                            GL11.glDisable(3553);
+                            GL11.glEnable(GL11.GL_LINE_SMOOTH);
+                            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                            GL11.glEnable(GL11.GL_BLEND);
+                            GL11.glDisable(GL11.GL_TEXTURE_2D);
                             if (item == Items.BOW && this.enableBowDepth.isToggled()) {
-                                GL11.glEnable(2929);
+                                GL11.glEnable(GL11.GL_DEPTH_TEST);
                             } else {
-                                GL11.glDisable(2929);
+                                GL11.glDisable(GL11.GL_DEPTH_TEST);
                             }
 
                             GL11.glDepthMask(false);
                             float lineW = (float) this.lineThickness.getInput();
                             GL11.glColor4f(r, g, b, 1.0F);
                             GL11.glLineWidth(lineW);
-                            GL11.glBegin(3);
+                            GL11.glBegin(GL11.GL_LINE_STRIP);
                             boolean first = true;
 
                             for (double[] pt : this.clipRenderPoints(renderPoints, hiddenRenderDistance)) {
@@ -781,9 +646,9 @@ public class Trajectories extends Module {
 
                             GL11.glEnd();
                             if (hitEntity != null && this.highlightEntities.isToggled() && hitEntityBox != null) {
-                                double ex = hitEntity.prevX + (hitEntity.x - hitEntity.prevX) * partialTicks;
-                                double ey = hitEntity.prevY + (hitEntity.y - hitEntity.prevY) * partialTicks;
-                                double ez = hitEntity.prevZ + (hitEntity.z - hitEntity.prevZ) * partialTicks;
+                                double ex = RenderUtils.lerpX(hitEntity, partialTicks);
+                                double ey = RenderUtils.lerpY(hitEntity, partialTicks);
+                                double ez = RenderUtils.lerpZ(hitEntity, partialTicks);
                                 Box renderBox = new Box(
                                         hitEntityBox.minX - hitEntity.x + ex,
                                         hitEntityBox.minY - hitEntity.y + ey,
@@ -807,11 +672,11 @@ public class Trajectories extends Module {
                                         hitPos, hitFace, rm.cameraX, rm.cameraY, rm.cameraZ, r, g, b, hitType);
                             }
 
-                            GL11.glDisable(3042);
-                            GL11.glEnable(3553);
-                            GL11.glEnable(2929);
+                            GL11.glDisable(GL11.GL_BLEND);
+                            GL11.glEnable(GL11.GL_TEXTURE_2D);
+                            GL11.glEnable(GL11.GL_DEPTH_TEST);
                             GL11.glDepthMask(true);
-                            GL11.glDisable(2848);
+                            GL11.glDisable(GL11.GL_LINE_SMOOTH);
                             GL11.glPopMatrix();
                         }
                     }
@@ -830,7 +695,7 @@ public class Trajectories extends Module {
             float g,
             float b,
             int hitType) {
-        if (this.target.getInput() == 0.0) {
+        if (this.target.is(TARGET_CROSS)) {
             ProjectileTrajectoryRenderer.renderCrossIndicator(
                     hitPos, hitFace, camX, camY, camZ, r, g, b, this.autoScale.isToggled(), (float)
                             this.lineThickness.getInput());
@@ -855,7 +720,7 @@ public class Trajectories extends Module {
             double crossSize = hitType == 1 ? 0.5 : 0.3;
             GL11.glLineWidth(1.5F);
             GL11.glColor4f(r, g, b, 1.0F);
-            GL11.glBegin(1);
+            GL11.glBegin(GL11.GL_LINES);
             GL11.glVertex3d(x - crossSize, y, z);
             GL11.glVertex3d(x + crossSize, y, z);
             GL11.glVertex3d(x, y - crossSize, z);
@@ -863,16 +728,6 @@ public class Trajectories extends Module {
             GL11.glVertex3d(x, y, z - crossSize);
             GL11.glVertex3d(x, y, z + crossSize);
             GL11.glEnd();
-        }
-    }
-
-    private static final class BlockCollisionResult {
-        final HitResult hit;
-        final double distanceSq;
-
-        BlockCollisionResult(HitResult hit, double distanceSq) {
-            this.hit = hit;
-            this.distanceSq = distanceSq;
         }
     }
 
