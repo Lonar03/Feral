@@ -16,7 +16,7 @@ import keystrokesmod.module.setting.Setting;
 final class RavenProfileCompat {
     private RavenProfileCompat() {}
 
-    /** Coalesce the two old rows before their states can overwrite each other in the loader. */
+    /** Merges legacy SafeWalk and Void Motion Stop profile entries into one SafeWalk entry. */
     static JsonArray mergeSafeWalk(JsonArray modules, JsonObject defaults) {
         JsonArray result = new JsonArray();
         JsonObject current = null, oldSafeWalk = null, voidMotion = null;

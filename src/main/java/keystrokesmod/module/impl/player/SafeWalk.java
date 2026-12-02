@@ -37,6 +37,7 @@ import keystrokesmod.platform.ornithe.ForgeEvents.SubscribeEvent;
 import keystrokesmod.utility.FrozenPlayerRenderer;
 import keystrokesmod.utility.SimulatedPlayer;
 import keystrokesmod.utility.Utils;
+import keystrokesmod.utility.scaffold.ScaffoldSupport.PlayerUtils;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.material.Material;
@@ -176,10 +177,8 @@ public final class SafeWalk extends Module {
     public void onUpdate() {
         if (this.activeMode != SNEAK) return;
         double multiplier = this.motion.getInput();
-        if (multiplier != 1 && this.sneakAllowed() && this.player.onGround && Utils.isMoving()) {
-            this.player.velocityX *= multiplier;
-            this.player.velocityZ *= multiplier;
-        }
+        if (multiplier != 1 && this.sneakAllowed() && this.player.onGround && Utils.isMoving())
+            PlayerUtils.multiplyMotion(multiplier);
     }
 
     @SubscribeEvent
@@ -238,10 +237,10 @@ public final class SafeWalk extends Module {
 
     private boolean handleLegitInput(PrePlayerInputEvent event) {
         LocalClientPlayerEntity p = this.player;
+        // Validate the jump requested by earlier input listeners as well as manual input.
+        boolean jump = event.isJump();
         if (p == null || p.onGround) this.landingGhost = null;
-        if (this.ignore()
-                || Scaffold.ownsPlacement()
-                || !event.isJump() && p.onGround && (event.isSneak() || Scaffold.canSafeWalk())) {
+        if (this.ignore() || !jump && p.onGround && (event.isSneak() || Scaffold.canSafeWalk())) {
             this.landingGhost = null;
             return false;
         }
@@ -261,8 +260,7 @@ public final class SafeWalk extends Module {
 
         Terrain terrain = this.terrain();
         LegitPlanner planner = new LegitPlanner(terrain, ladder);
-        boolean jump = event.isOriginalJump();
-        int horizon = p.onGround && !mc.options.jumpKey.isPressed() && !p.input.jumping ? 3 : ladder ? 2 : 7;
+        int horizon = p.onGround && !jump ? 3 : ladder ? 2 : 7;
         boolean foundPath =
                 planner.tryPath(event, jump, true, horizon) || jump && planner.tryPath(event, false, false, horizon);
         boolean rescue = !foundPath && this.blockClutch.isToggled();
@@ -285,7 +283,6 @@ public final class SafeWalk extends Module {
                 || this.context.isServerGui()
                 || Freecam.freeEntity != null
                 || this.ignore()
-                || Scaffold.ownsPlacement()
                 || this.hasAlternativeSupport()
                 || this.player.isInLava()
                 || this.disableOnForward.isToggled() && Utils.isBindDown(mc.options.forwardKey)
@@ -300,14 +297,10 @@ public final class SafeWalk extends Module {
         Vec3d feet = new Vec3d(p.x, p.getShape().minY, p.z);
         Terrain terrain = this.terrain();
         if (!terrain.hasStepSupport(feet, feet.y, 0)) return true;
-        if (event.getForward() == 0
-                && event.getStrafe() == 0
-                && Math.abs(p.velocityX) < MOTION_EPSILON
-                && Math.abs(p.velocityZ) < MOTION_EPSILON) return false;
-
-        Input input = new Input();
-        setInput(input, event.getForward(), event.getStrafe(), false);
-        SimulatedPlayer step = this.orientWalkingPreview(SimulatedPlayer.forWalkingPreview(input));
+        float forward = event.getForward(), strafe = event.getStrafe();
+        if (forward == 0 && strafe == 0 && belowMovementCutoff(p.velocityX, p.velocityZ)) return false;
+        SimulatedPlayer step =
+                this.steerWalkingPreview(SimulatedPlayer.forWalkingPreview(new Input()), forward, strafe, false);
         step.tick();
         return !terrain.hasStepSupport(step.getPos(), feet.y, terrain.half);
     }
@@ -336,7 +329,8 @@ public final class SafeWalk extends Module {
                 || this.context.antiVoidTrackerIgnore()
                 || enabled(ModuleManager.fly)
                 || enabled(ModuleManager.longJump)
-                || this.activeMode == LEGIT && (enabled(ModuleManager.speed) || enabled(ModuleManager.bHop));
+                || this.activeMode == LEGIT && (enabled(ModuleManager.speed) || enabled(ModuleManager.bHop))
+                || (this.activeMode == LEGIT || this.activeMode == SNEAK) && Scaffold.ownsPlacement();
     }
 
     private static boolean enabled(Module module) {
@@ -523,6 +517,10 @@ public final class SafeWalk extends Module {
         return p.onGround && (Math.hypot(p.velocityX, p.velocityZ) == 0 || p.isSneaking());
     }
 
+    private static boolean belowMovementCutoff(double x, double z) {
+        return Math.abs(x) < MOTION_EPSILON && Math.abs(z) < MOTION_EPSILON;
+    }
+
     private SimulatedPlayer preview(boolean roundInput) {
         Input input = new Input();
         setInput(input, this.player.input.movementForward, this.player.input.movementSideways, false);
@@ -537,7 +535,8 @@ public final class SafeWalk extends Module {
         input.sneaking = false;
     }
 
-    private SimulatedPlayer orientWalkingPreview(SimulatedPlayer sim) {
+    private SimulatedPlayer steerWalkingPreview(SimulatedPlayer sim, float forward, float strafe, boolean jump) {
+        setInput(sim.movementInput, forward, strafe, jump);
         RotationHelper rotations = RotationHelper.get();
         Float sentYaw = rotations.fixMovement() ? rotations.getServerYaw() : null;
         if (sentYaw != null) {
@@ -790,7 +789,7 @@ public final class SafeWalk extends Module {
 
         private SimulatedPlayer steer(float forward, float strafe, boolean jump) {
             if (this.steeringSeed == null) this.steeringSeed = SimulatedPlayer.forWalkingPreview(new Input());
-            return orientWalkingPreview(this.branch(this.steeringSeed, forward, strafe, jump));
+            return steerWalkingPreview(this.steeringSeed.fork(), forward, strafe, jump);
         }
 
         /** Take one step and verify that releasing the input would still stop safely. */
@@ -804,7 +803,7 @@ public final class SafeWalk extends Module {
             setInput(sim.movementInput, 0, 0, false);
             for (int tick = 0; tick < 48 && !this.terrain.unsafe(sim.getPos()); tick++) {
                 // Vanilla rounds off smaller horizontal velocities before moving again.
-                if (Math.abs(sim.motionX) < MOTION_EPSILON && Math.abs(sim.motionZ) < MOTION_EPSILON) return true;
+                if (belowMovementCutoff(sim.motionX, sim.motionZ)) return true;
                 sim.tick();
             }
             return false;

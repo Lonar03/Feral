@@ -5,6 +5,7 @@ import java.util.Locale;
 import keystrokesmod.event.PreUpdateEvent;
 import keystrokesmod.helper.LocrawHelper;
 import keystrokesmod.module.Module;
+import keystrokesmod.module.ModuleManager;
 import keystrokesmod.module.setting.impl.ButtonSetting;
 import keystrokesmod.module.setting.impl.DescriptionSetting;
 import keystrokesmod.module.setting.impl.KeySetting;
@@ -194,6 +195,11 @@ public class AutoToss extends Module {
 
     // ---- toss flow --------------------------------------------------------
 
+    static boolean ownsInventory() {
+        AutoToss module = (AutoToss) ModuleManager.getModule(AutoToss.class);
+        return module != null && module.isEnabled() && module.tossing;
+    }
+
     private void startToss() {
         if (this.tossing) {
             return;
@@ -233,8 +239,8 @@ public class AutoToss extends Module {
             }
         }
 
-        this.tossing = false;
         mc.player.closeMenu();
+        this.tossing = false;
     }
 
     /** Presses the inventory key, like the vanilla key would (works when it's unbound too). */

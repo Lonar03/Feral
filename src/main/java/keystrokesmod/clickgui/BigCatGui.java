@@ -154,7 +154,6 @@ public final class BigCatGui extends ScriptDefaults {
     private int frameId = 0;
 
     /* ---------------------------------------------------------- list settings */
-    private String listSearchKey = null;
     private keystrokesmod.module.Module listSearchMod = null;
     private keystrokesmod.module.setting.Setting listSearchSetting = null;
     private String listQuery = "";
@@ -2594,14 +2593,13 @@ public final class BigCatGui extends ScriptDefaults {
         commitEdit();
         bindKey = null;
         bindModule = null;
-        String key = listKey(mod, st);
-        if (!key.equals(listSearchKey)) {
+        if (!listOpen || !isFocusedList(st)) {
             listQuery = "";
+            listDropRows.clear();
             listCollapseGroup();
         }
         listSearchMod = mod;
         listSearchSetting = st;
-        listSearchKey = key;
         listRowsKey = null;
         listOpen = true;
         sawListFocus = true;
@@ -2620,15 +2618,14 @@ public final class BigCatGui extends ScriptDefaults {
     /** Starts the closing animation: the panel keeps its rows until it has shrunk away. */
     private void listBlur() {
         listOpen = false;
-        listSearchKey = null; // next focus starts from a fresh query
     }
 
     /** Drops all list state (used when the menu closes or the animation has finished). */
     private void listFinalizeClose() {
         listOpen = false;
-        listSearchKey = null;
         listSearchMod = null;
         listSearchSetting = null;
+        listQuery = "";
         listExpandedGroup = null;
         listExpandedLabel = null;
         listExpandedAll = null;
@@ -2850,9 +2847,12 @@ public final class BigCatGui extends ScriptDefaults {
 
     /** Animated height of the results panel, including its trailing gap while open. */
     private float listDropAnimH(keystrokesmod.module.Module mod, keystrokesmod.module.setting.Setting st) {
+        boolean owns = isFocusedList(st);
         int rows = listDropRows.size();
-        boolean open = listOpen && isFocusedList(st) && rows > 0;
-        return listAnim.height(listDropKey(mod, st), open ? listPanelFullH(rows) + 4f * s : 0f);
+        float target = owns && listOpen && rows > 0 ? listPanelFullH(rows) + 4f * s : 0f;
+        float height = listAnim.height(listDropKey(mod, st), target);
+        // Never paint the new owner's results in an outgoing dropdown.
+        return owns ? height : 0f;
     }
 
     /** Animated height of the selected-entries panel. */
@@ -2901,10 +2901,11 @@ public final class BigCatGui extends ScriptDefaults {
     /** Search text + caret, drawn inside an already-painted field box. */
     private void drawListField(
             keystrokesmod.module.setting.Setting st, float x, float boxY, float w, float boxH, boolean focused) {
-        String shown = trimLeft(fSmall, listQuery, w - 19f * s);
+        String query = focused ? listQuery : "";
+        String shown = trimLeft(fSmall, query, w - 19f * s);
         float tx = x + 8f * s;
         float cy = boxY + boxH / 2f;
-        if (listQuery.length() == 0) {
+        if (query.isEmpty()) {
             txt(fSmall, trim(fSmall, listPlaceholder(st), w - 16f * s), tx, cy, cTextFaint);
         } else {
             txt(fSmall, shown, tx, cy, cText);
