@@ -26,4 +26,4 @@ Feral is built on top of **Raven bS**. The base code, modules, the click GUI and
 - [Adjust](https://github.com/yxzeroo/openadjust) (openadjust, rebuilt source by yxzeroo), the Zombies boss wave table, Scaffold (Adjust), Auto Block (Adjust), Head Hitter and Bed Defense
 - Meowtils by tatp, AutoGG/AutoGL, AutoChannel, AntiInvis, NickBot, Murder Mystery detective finder and name icons, Account Hider's custom skin and the Bed Wars height overlay (map heights by Marmottons) (ported and modified; Meowtils' license allows using a limited set of its code with credit)
 - Sk1er LLC's Keystrokes mod (Fyu, boomboompower, Sk1er), the layout, custom keys and config format of the Keystrokes module
-- Crafty Girls (Apache 2.0), the default font (see `assets/keystrokesmod/fonts/`)
+- Crafty Girls (Apache 2.0), the default font (see `assets/feral/fonts/`)
