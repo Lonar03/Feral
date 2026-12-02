@@ -938,8 +938,7 @@ public class BedWars extends Module {
                 && mc.player.menu instanceof ChestMenu
                 && Mouse.getEventButton() == 0
                 && Mouse.getEventButtonState()
-                && !Screen.isShiftDown()
-                && (ModuleManager.inventory == null || !ModuleManager.inventory.shouldCancelManualInventoryInput())) {
+                && !Screen.isShiftDown()) {
             ChestMenu container = (ChestMenu) mc.player.menu;
             Inventory chest = container.getChest();
             if (SHOPS.contains(chest.getName())) {

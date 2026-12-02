@@ -72,12 +72,15 @@ public class MixinNetHandlerPlayClient {
                                     "Lnet/minecraft/network/PacketUtils;ensureOnSameThread(Lnet/minecraft/network/packet/Packet;Lnet/minecraft/network/handler/PacketHandler;Lnet/minecraft/util/BlockableEventLoop;)V",
                             shift = Shift.AFTER))
     private void feral$trackSetSlot(InventoryMenuSlotContentS2CPacket packet, CallbackInfo ci) {
-        if (ModuleManager.inventory != null) {
-            ModuleManager.inventory.onMenuSlot(packet.getMenuId(), packet.getSlotId(), packet.getItem());
-        }
-
         if (ModuleManager.autoSwap != null) {
             ModuleManager.autoSwap.processSetSlot(packet);
+        }
+    }
+
+    @Inject(method = "handleInventoryMenuSlotContent", at = @At("RETURN"))
+    private void feral$cursorApplied(InventoryMenuSlotContentS2CPacket packet, CallbackInfo ci) {
+        if (packet.getMenuId() == -1 && ModuleManager.inventory != null) {
+            ModuleManager.inventory.onCursorApplied();
         }
     }
 
@@ -93,14 +96,13 @@ public class MixinNetHandlerPlayClient {
         if (ModuleManager.autoSwap != null) {
             ModuleManager.autoSwap.processWindowItems(packet);
         }
-
-        if (ModuleManager.inventory != null) {
-            ModuleManager.inventory.onMenuContents(packet.getMenuId(), packet.getItems());
-        }
     }
 
     @Inject(method = "handleInventoryMenuContent", at = @At("RETURN"))
     private void feral$inventoryContentsApplied(InventoryMenuContentS2CPacket packet, CallbackInfo ci) {
+        if (ModuleManager.inventory != null) {
+            ModuleManager.inventory.onMenuContents(packet.getMenuId());
+        }
         ForgeEvents.MinecraftForge.EVENT_BUS.post(new ReceivePacketEvent.InventoryApplied(packet));
     }
 

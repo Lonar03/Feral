@@ -4,56 +4,69 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 public class InventoryItemListSetting extends ItemListSetting {
     private static final int DEFAULT_ASSIGNED_SLOT = 1;
-    private final Map<String, Integer> assignedSlots = new HashMap<>();
+    private final Map<String, Integer> assignedSlots;
+    private final boolean priorityOrdered;
 
     public InventoryItemListSetting(String name) {
-        super(name);
+        this(null, name, false);
     }
 
     public InventoryItemListSetting(String name, String... legacyProfileKeys) {
-        super(name, legacyProfileKeys);
+        this(null, name, false, legacyProfileKeys);
     }
 
     public InventoryItemListSetting(GroupSetting group, String name) {
-        super(group, name);
+        this(group, name, false);
     }
 
     public InventoryItemListSetting(GroupSetting group, String name, String... legacyProfileKeys) {
+        this(group, name, false, legacyProfileKeys);
+    }
+
+    public InventoryItemListSetting(
+            GroupSetting group, String name, boolean priorityOrdered, String... legacyProfileKeys) {
         super(group, name, legacyProfileKeys);
+        this.priorityOrdered = priorityOrdered;
+        this.assignedSlots = priorityOrdered ? Collections.emptyMap() : new HashMap<>();
+    }
+
+    public boolean isPriorityOrdered() {
+        return this.priorityOrdered;
     }
 
     @Override
     public void addItem(String storageId) {
         if (storageId != null && !storageId.isEmpty() && !this.containsItem(storageId)) {
             super.addItem(storageId);
-            this.assignedSlots.put(storageId, 1);
+            if (!this.priorityOrdered) this.assignedSlots.put(storageId, DEFAULT_ASSIGNED_SLOT);
         }
     }
 
     @Override
     public void removeItem(String storageId) {
         super.removeItem(storageId);
-        this.assignedSlots.remove(storageId);
+        if (!this.priorityOrdered) this.assignedSlots.remove(storageId);
     }
 
     public Integer getAssignedSlot(String storageId) {
         if (storageId != null && this.getItems().contains(storageId)) {
             Integer slot = this.assignedSlots.get(storageId);
-            return slot != null ? slot : 1;
+            return slot != null ? slot : DEFAULT_ASSIGNED_SLOT;
         } else {
             return null;
         }
     }
 
     public void setAssignedSlot(String storageId, Integer slot) {
-        if (storageId != null && this.getItems().contains(storageId)) {
-            this.assignedSlots.put(storageId, slot != null && slot >= 1 && slot <= 9 ? slot : 1);
+        if (!this.priorityOrdered && storageId != null && this.getItems().contains(storageId)) {
+            this.assignedSlots.put(storageId, slot != null && slot >= 1 && slot <= 9 ? slot : DEFAULT_ASSIGNED_SLOT);
         }
     }
 
@@ -91,7 +104,7 @@ public class InventoryItemListSetting extends ItemListSetting {
 
         if (key != null) {
             this.getItems().clear();
-            this.assignedSlots.clear();
+            if (!this.priorityOrdered) this.assignedSlots.clear();
             JsonElement element = data.get(key);
             if (element.isJsonArray()) {
                 for (JsonElement entry : element.getAsJsonArray()) {
@@ -100,7 +113,7 @@ public class InventoryItemListSetting extends ItemListSetting {
                             String storageId = entry.getAsString();
                             if (storageId != null && !storageId.isEmpty() && !this.containsItem(storageId)) {
                                 super.addItem(storageId);
-                                this.assignedSlots.put(storageId, 1);
+                                if (!this.priorityOrdered) this.assignedSlots.put(storageId, DEFAULT_ASSIGNED_SLOT);
                             }
                         } else if (entry.isJsonObject()) {
                             JsonObject object = entry.getAsJsonObject();
@@ -108,15 +121,19 @@ public class InventoryItemListSetting extends ItemListSetting {
                                 String storageId = object.get("id").getAsString();
                                 if (storageId != null && !storageId.isEmpty() && !this.containsItem(storageId)) {
                                     super.addItem(storageId);
-                                    int slot = 1;
-                                    if (object.has("slot") && object.get("slot").isJsonPrimitive()) {
-                                        int configuredSlot = object.get("slot").getAsInt();
-                                        if (configuredSlot >= 1 && configuredSlot <= 9) {
-                                            slot = configuredSlot;
+                                    if (!this.priorityOrdered) {
+                                        int slot = DEFAULT_ASSIGNED_SLOT;
+                                        if (object.has("slot")
+                                                && object.get("slot").isJsonPrimitive()) {
+                                            int configuredSlot =
+                                                    object.get("slot").getAsInt();
+                                            if (configuredSlot >= 1 && configuredSlot <= 9) {
+                                                slot = configuredSlot;
+                                            }
                                         }
-                                    }
 
-                                    this.assignedSlots.put(storageId, slot);
+                                        this.assignedSlots.put(storageId, slot);
+                                    }
                                 }
                             }
                         }
@@ -128,6 +145,10 @@ public class InventoryItemListSetting extends ItemListSetting {
 
     @Override
     public JsonArray toJsonArray() {
+        if (this.priorityOrdered) {
+            return super.toJsonArray();
+        }
+
         JsonArray array = new JsonArray();
 
         for (String storageId : this.getItems()) {

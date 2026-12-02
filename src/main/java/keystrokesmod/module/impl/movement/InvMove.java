@@ -127,6 +127,17 @@ public class InvMove extends Module {
                 && this.chestAndOthers.getInput() == 0;
     }
 
+    /** Automation must not bypass or interleave with a deferred open, click or close. */
+    public boolean allowsVanillaMenuAutomation() {
+        return !this.isEnabled()
+                || !this.canBlink()
+                        && !(mc.screen instanceof SurvivalInventoryScreen && this.isLegitInventoryMode())
+                        && this.delayedOpenPacket == null
+                        && this.legitClosePacket == null
+                        && this.legitPackets.isEmpty()
+                        && this.blinkedPackets.isEmpty();
+    }
+
     @Override
     public String getInfo() {
         int mode = (int) this.inventory.getInput();
@@ -340,8 +351,6 @@ public class InvMove extends Module {
                 e.setCanceled(true);
             }
         } else if (e.getPacket() instanceof InventoryMenuClickSlotC2SPacket) {
-            boolean inventoryManagerClick =
-                    ModuleManager.inventory != null && ModuleManager.inventory.isSendingInventoryClick();
             if (this.isLegitInventoryMode() && mc.screen instanceof SurvivalInventoryScreen) {
                 this.legitInventorySession = true;
                 this.movementReleaseTicks = Math.max(this.movementReleaseTicks, this.getMovementReleaseTicks());
@@ -356,7 +365,7 @@ public class InvMove extends Module {
                 this.ticks = 0;
             }
 
-            if (!inventoryManagerClick && this.canBlink()) {
+            if (this.canBlink()) {
                 this.blinkedPackets.add(e.getPacket());
                 e.setCanceled(true);
             }
@@ -461,10 +470,6 @@ public class InvMove extends Module {
 
     private int getMovementReleaseTicks() {
         return (int) (this.interactDelay.getInput() / 50.0);
-    }
-
-    public boolean isCloseInventoryMode() {
-        return this.inventory.getInput() == 3.0;
     }
 
     private boolean shouldReleaseMovement() {

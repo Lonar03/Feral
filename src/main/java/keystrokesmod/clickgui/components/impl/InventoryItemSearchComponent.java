@@ -17,7 +17,7 @@ public class InventoryItemSearchComponent extends AbstractItemSearchComponent<In
     private static final float SLOT_BOX_GAP = 3.0F;
     private static final float DRAG_SCROLL_EDGE = 10.0F;
     private static final float DRAG_SCROLL_SPEED = 3.0F;
-    private List<InventoryItemSearchComponent.InventorySelectedRowData> selectedRowsCache;
+    private List<SelectedRowData> selectedRowsCache;
     private String listeningStorageId;
     private String draggingStorageId;
     private float dragGrabOffsetY;
@@ -109,20 +109,21 @@ public class InventoryItemSearchComponent extends AbstractItemSearchComponent<In
                     }
                 }
 
-                this.selectedRowsCache.add(new InventoryItemSearchComponent.InventorySelectedRowData(
+                this.selectedRowsCache.add(new SelectedRowData(
                         storageId,
                         ItemSearchIndex.getDisplayName(storageId),
                         ItemSearchIndex.getItemStack(storageId),
-                        cyclingStacks,
-                        this.setting.getAssignedSlot(storageId)));
+                        cyclingStacks));
             }
         }
 
         for (int i = firstRow; i < end; i++) {
-            InventoryItemSearchComponent.InventorySelectedRowData row = this.selectedRowsCache.get(i);
+            SelectedRowData row = this.selectedRowsCache.get(i);
             float rowTop = this.getSelectedTop(layout) - offsetPx + i * 12.0F;
             int bg = row.storageId.equals(this.draggingStorageId) ? -14013892 : (i % 2 == 0 ? -15066582 : -14803410);
-            this.renderSelectedRow(row, layout.left, layout.right, rowTop, bg);
+            String pill =
+                    this.setting.isPriorityOrdered() ? Integer.toString(i + 1) : this.getSlotPillLabel(row.storageId);
+            this.renderSelectedRow(row, pill, layout.left, layout.right, rowTop, bg);
         }
     }
 
@@ -148,7 +149,7 @@ public class InventoryItemSearchComponent extends AbstractItemSearchComponent<In
             return true;
         }
 
-        if (this.isOverSlotPill(mouseX, mouseY, rowTop, layout.right, storageId)) {
+        if (!this.setting.isPriorityOrdered() && this.isOverSlotPill(mouseX, mouseY, rowTop, layout.right, storageId)) {
             this.listeningStorageId = storageId;
             this.draggingStorageId = null;
             return true;
@@ -156,9 +157,7 @@ public class InventoryItemSearchComponent extends AbstractItemSearchComponent<In
 
         this.draggingStorageId = storageId;
         this.dragGrabOffsetY = mouseY - rowTop;
-        if (!this.isPointInSlotPill(mouseX, mouseY, layout)) {
-            this.listeningStorageId = null;
-        }
+        this.listeningStorageId = null;
 
         return true;
     }
@@ -175,31 +174,24 @@ public class InventoryItemSearchComponent extends AbstractItemSearchComponent<In
     }
 
     private void renderSelectedRow(
-            InventoryItemSearchComponent.InventorySelectedRowData row,
-            float left,
-            float right,
-            float rowTop,
-            int bgColor) {
+            SelectedRowData row, String pill, float left, float right, float rowTop, int bgColor) {
         RenderUtils.drawRect(left, rowTop, right, rowTop + 12.0F - 1.0F, bgColor);
         this.renderItemInRow(this.getPreviewStack(row), left + 2.0F, rowTop);
-        this.drawListRowText(
-                row.displayName != null ? row.displayName : "", left + 13.0F, rowTop, right - 12f, -3355444);
         float closeX = right - 6.0F - 3.0F;
         float slotRight = closeX - 3.0F;
-        float slotLeft = slotRight - this.getSlotPillWidth(row.storageId);
-        this.renderSlotPill(row, slotLeft, slotRight, rowTop);
+        float slotLeft = slotRight - this.getSlotPillWidth(pill);
+        this.drawListRowText(
+                row.displayName != null ? row.displayName : "", left + 13.0F, rowTop, slotLeft - 2.0F, -3355444);
+        this.renderSlotPill(pill, row.storageId.equals(this.listeningStorageId), slotLeft, slotRight, rowTop);
         this.renderCloseIcon(right, rowTop);
     }
 
-    private void renderSlotPill(
-            InventoryItemSearchComponent.InventorySelectedRowData row, float left, float right, float rowTop) {
-        boolean listening = row.storageId.equals(this.listeningStorageId);
+    private void renderSlotPill(String label, boolean listening, float left, float right, float rowTop) {
         int fill = listening ? -13281926 : -14399130;
         float top = rowTop + 2.0F;
         float bottom = rowTop + 12.0F - 3.0F;
         RenderUtils.drawRect(left, top, right, bottom, -15657956);
         RenderUtils.drawRect(left + 1.0F, top + 1.0F, right - 1.0F, bottom - 1.0F, fill);
-        String label = this.getSlotPillLabel(row.storageId);
         FeralFontRenderer renderer = Gui.getClickGuiSettingFontRenderer();
         float textWidth = renderer.getStringWidth(label) * 0.5F;
         float textX = left + (right - left - textWidth) / 2.0F;
@@ -239,10 +231,25 @@ public class InventoryItemSearchComponent extends AbstractItemSearchComponent<In
                     desiredIndex = Math.max(0, Math.min(desiredIndex, orderedItems.size() - 1));
                     if (desiredIndex != currentIndex) {
                         this.setting.moveItem(this.draggingStorageId, desiredIndex);
-                        this.invalidateSelectedRows();
+                        this.moveCachedRow(orderedItems, currentIndex, desiredIndex);
                         this.markUnsaved();
                     }
                 }
+            }
+        }
+    }
+
+    private void moveCachedRow(List<String> items, int from, int to) {
+        List<SelectedRowData> rows = this.selectedRowsCache;
+        if (rows == null || rows.size() != items.size()) {
+            this.invalidateSelectedRows();
+            return;
+        }
+        rows.add(to, rows.remove(from));
+        for (int i = 0; i < items.size(); i++) {
+            if (!rows.get(i).storageId.equals(items.get(i))) {
+                this.invalidateSelectedRows();
+                return;
             }
         }
     }
@@ -263,25 +270,13 @@ public class InventoryItemSearchComponent extends AbstractItemSearchComponent<In
         }
     }
 
-    private boolean isPointInSlotPill(int mouseX, int mouseY, AbstractTextInputComponent.Layout layout) {
-        int rowIndex = this.getSelectedRowIndex(mouseX, mouseY, layout);
-        if (rowIndex < 0) {
-            return false;
-        }
-
-        String storageId = this.setting.getItems().get(rowIndex);
-        float rowTop = this.getSelectedTop(layout) - this.selectedScrollAnim.getValue() + rowIndex * 12.0F;
-        return this.isOverSlotPill(mouseX, mouseY, rowTop, layout.right, storageId);
-    }
-
     private boolean isOverSlotPill(int mouseX, int mouseY, float rowTop, float right, String storageId) {
         float slotRight = right - 6.0F - 3.0F - 3.0F;
-        float slotLeft = slotRight - this.getSlotPillWidth(storageId);
+        float slotLeft = slotRight - this.getSlotPillWidth(this.getSlotPillLabel(storageId));
         return mouseX >= slotLeft && mouseX <= slotRight && mouseY >= rowTop + 1.0F && mouseY <= rowTop + 12.0F - 1.0F;
     }
 
-    private float getSlotPillWidth(String storageId) {
-        String label = this.getSlotPillLabel(storageId);
+    private float getSlotPillWidth(String label) {
         FeralFontRenderer renderer = Gui.getClickGuiSettingFontRenderer();
         float textWidth = renderer.getStringWidth(label) * 0.5F;
         return Math.max(9.0F, textWidth + 6.0F);
@@ -306,19 +301,5 @@ public class InventoryItemSearchComponent extends AbstractItemSearchComponent<In
         }
 
         return -1;
-    }
-
-    private static final class InventorySelectedRowData extends AbstractSearchListComponent.SelectedRowData {
-        final Integer assignedSlot;
-
-        private InventorySelectedRowData(
-                String storageId,
-                String displayName,
-                ItemStack stack,
-                List<ItemStack> cyclingStacks,
-                Integer assignedSlot) {
-            super(storageId, displayName, stack, cyclingStacks);
-            this.assignedSlot = assignedSlot;
-        }
     }
 }
