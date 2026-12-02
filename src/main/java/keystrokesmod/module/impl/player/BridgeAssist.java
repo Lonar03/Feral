@@ -120,12 +120,7 @@ public class BridgeAssist extends Module {
         }
 
         // Skip manual slowdown; the ordinary post-input handler still controls edge sneak.
-        if (!safeWalkOwnsSneak()) e.setSneak(false);
-    }
-
-    private static boolean safeWalkOwnsSneak() {
-        SafeWalk safeWalk = ModuleManager.safeWalk;
-        return safeWalk != null && safeWalk.isEnabled() && safeWalk.sneak.isToggled() && safeWalk.isSneaking;
+        if (!SafeWalk.ownsSneak()) e.setSneak(false);
     }
 
     private void reset() {

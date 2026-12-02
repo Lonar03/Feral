@@ -100,7 +100,7 @@ public class Speed extends Module {
         private final boolean jump = Utils.jumpDown();
         private final boolean forward = Utils.isBindDown(mc.options.forwardKey);
         private final boolean sneak = Utils.isBindDown(mc.options.sneakKey);
-        private final boolean safeWalk = SafeWalk.canSafeWalk();
+        private final boolean safeWalk = SafeWalk.hasEdgeProtection();
         private final boolean bhop = ModuleManager.bHop != null && ModuleManager.bHop.isEnabled();
         private final boolean longJump = LongJump.function;
         private final int maxHurtTime = mc.player.damagedTimer;
@@ -169,7 +169,7 @@ public class Speed extends Module {
         } else if (mc.player.y % 1.0 != 0.0 && edgeY >= 10 && !this.allowedBlocks()) {
             this.requireJump = true;
             return false;
-        } else if (SafeWalk.canSafeWalk()) {
+        } else if (SafeWalk.hasEdgeProtection()) {
             this.requireJump = true;
             return false;
         } else if (ModuleManager.bHop.isEnabled()) {

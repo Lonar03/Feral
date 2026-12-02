@@ -109,7 +109,6 @@ import keystrokesmod.module.impl.player.SafeWalk;
 import keystrokesmod.module.impl.player.Scaffold;
 import keystrokesmod.module.impl.player.ScaffoldAdjust;
 import keystrokesmod.module.impl.player.Tower;
-import keystrokesmod.module.impl.player.VoidMotionStop;
 import keystrokesmod.module.impl.player.WaterBucket;
 import keystrokesmod.module.impl.player.WaterDrain;
 import keystrokesmod.module.impl.render.AntiDebuff;
@@ -350,7 +349,6 @@ public class ModuleManager {
         this.addModule(hideWindow = new HideWindow());
         this.addModule(inventory = new InvManager());
         this.addModule(noFall = new NoFall());
-        this.addModule(new VoidMotionStop());
         this.addModule(new AutoToss());
         this.addModule(noRotate = new NoRotate());
         this.addModule(new Jump45());

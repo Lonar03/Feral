@@ -312,7 +312,7 @@ public class Clutch extends Module {
             this.clearAim(true);
             this.disablePlacing(false);
         }
-        // Void Motion Stop already checked the fall using its configured depth.
+        // SafeWalk already checked the fall using its configured depth.
         if (mc.screen == null && active && (rescue || this.canClutchHere())) {
             BlockPos below = new BlockPos(
                     MathHelper.floor(mc.player.x), MathHelper.floor(mc.player.y) - 1, MathHelper.floor(mc.player.z));

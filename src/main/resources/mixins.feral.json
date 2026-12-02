@@ -38,7 +38,6 @@
         "render.MixinRenderPlayer",
         "render.MixinTileEntityChestRenderer",
         "render.MixinTileEntityEnderChestRenderer",
-        "client.MixinGameSettings",
         "client.MixinItemStack",
         "client.MixinBlockItem",
         "client.MixinDoorItem",
