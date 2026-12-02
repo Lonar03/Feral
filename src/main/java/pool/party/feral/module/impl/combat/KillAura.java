@@ -13,13 +13,12 @@ import net.minecraft.entity.living.ArmorStandEntity;
 import net.minecraft.entity.living.LivingEntity;
 import net.minecraft.entity.living.mob.GolemEntity;
 import net.minecraft.entity.living.mob.IronGolemEntity;
-import net.minecraft.entity.living.mob.PathFinderMobEntity;
+import net.minecraft.entity.living.mob.MobEntity;
 import net.minecraft.entity.living.mob.monster.GhastEntity;
 import net.minecraft.entity.living.mob.monster.GiantEntity;
 import net.minecraft.entity.living.mob.monster.MonsterEntity;
 import net.minecraft.entity.living.mob.monster.SilverfishEntity;
 import net.minecraft.entity.living.mob.monster.SlimeEntity;
-import net.minecraft.entity.living.mob.monster.ZombiePigmanEntity;
 import net.minecraft.entity.living.mob.monster.boss.WitherEntity;
 import net.minecraft.entity.living.mob.passive.animal.HorseBaseEntity;
 import net.minecraft.entity.living.mob.passive.animal.tameable.WolfEntity;
@@ -47,6 +46,7 @@ import pool.party.feral.module.impl.world.AntiBot;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
+import pool.party.feral.utility.HostileMobs;
 import pool.party.feral.utility.ReflectionUtils;
 import pool.party.feral.utility.RotationUtils;
 import pool.party.feral.utility.Utils;
@@ -91,7 +91,7 @@ public class KillAura extends Module {
     private final Map<Integer, Long> hitMap = new HashMap<>();
     private Long targetFirstAttackTime;
     private long targetSelectedTime;
-    private List<Entity> hostileMobs = new ArrayList<>();
+    private final HostileMobs hostileMobs = new HostileMobs();
     private Map<Integer, Boolean> golems = new HashMap<>();
     private long nextClickTime;
     private boolean clickScheduled;
@@ -333,6 +333,17 @@ public class KillAura extends Module {
             PlayerInteractEntityC2SPacket packet = (PlayerInteractEntityC2SPacket) e.getPacket();
             if (packet.getAction() == Action.ATTACK) {
                 long dispatchedAt = System.nanoTime();
+                Runnable recordMobHit = () -> {
+                    Entity hit = mc.world == null ? null : packet.getInteractTarget(mc.world);
+                    if (hit instanceof MobEntity) {
+                        this.hostileMobs.onAttack(hit.getNetworkId());
+                    }
+                };
+                if (mc.isOnSameThread()) {
+                    recordMobHit.run();
+                } else {
+                    mc.executeTask(recordMobHit);
+                }
                 Runnable recordAttack = () -> {
                     if (this.isEnabled()
                             && Utils.nullCheck()
@@ -351,25 +362,6 @@ public class KillAura extends Module {
                     mc.executeTask(recordAttack);
                 }
             }
-        }
-    }
-
-    @ForgeEvents.SubscribeEvent
-    public void onSetAttackTarget(ForgeEvents.LivingSetAttackTargetEvent e) {
-        if (e.entity != null && !this.hostileMobs.contains(e.entity)) {
-            if (!(e.target instanceof PlayerEntity) || !e.target.getName().equals(mc.player.getName())) {
-                return;
-            }
-
-            if (Utils.getBedwarsStatus() == 2 && e.entity instanceof ZombiePigmanEntity) {
-                return;
-            }
-
-            this.hostileMobs.add(e.entity);
-        }
-
-        if (e.target == null && this.hostileMobs.contains(e.entity)) {
-            this.hostileMobs.remove(e.entity);
         }
     }
 
@@ -538,18 +530,13 @@ public class KillAura extends Module {
                     return null;
                 }
             } else {
-                if (!(entity instanceof PathFinderMobEntity) || !this.attackMobs.isToggled()) {
+                if (!(entity instanceof MobEntity) || !this.attackMobs.isToggled()) {
                     return null;
                 }
 
-                PathFinderMobEntity creature = (PathFinderMobEntity) entity;
-                if (creature.goalSelector == null || creature.isNoAi() || creature.deathTicks != 0) {
-                    return null;
-                }
-
-                // Was a "net.minecraft.entity.monster." package check, which never matched the intermediary class
-                // names the game runs with. EntityMob + EntityGolem cover that package's PathFinderMobs.
-                if (!(entity instanceof MonsterEntity) && !(entity instanceof GolemEntity)) {
+                // NoAI skips Hypixel's mob NPCs (the flag is synced).
+                MobEntity mob = (MobEntity) entity;
+                if (mob.isNoAi() || mob.deathTicks != 0 || !HostileMobs.isCandidate(mob)) {
                     return null;
                 }
             }
@@ -572,11 +559,11 @@ public class KillAura extends Module {
     private KillAura.KillAuraTarget buildKillAuraTarget(
             LivingEntity entity, double distanceToBoundingBox, double maxRange) {
         boolean targetableUnicorn = entity instanceof HorseBaseEntity && BedWars.shouldTargetUnicorn();
-        if (entity instanceof PathFinderMobEntity
+        if (entity instanceof MobEntity
                 && !targetableUnicorn
                 && this.attackMobs.isToggled()
                 && !isZombiesTarget(entity)
-                && !this.isHostile((PathFinderMobEntity) entity)) {
+                && !this.isHostile((MobEntity) entity)) {
             return null;
         }
 
@@ -652,8 +639,7 @@ public class KillAura extends Module {
 
     /**
      * In a Zombies game every hostile mob is a target, like Zombies Aimbot (which also aims at these). Outside Zombies
-     * Raven's rules apply: only mobs that target you, which client-side on a server comes down to silverfish and iron
-     * golems (mob AI only runs on the server).
+     * {@link HostileMobs} decides.
      */
     private static boolean isZombiesTarget(Entity entity) {
         if (!ZombiesGameHelper.isInZombies()) {
@@ -672,7 +658,7 @@ public class KillAura extends Module {
                 || entity instanceof WolfEntity;
     }
 
-    private boolean isHostile(PathFinderMobEntity entityCreature) {
+    private boolean isHostile(MobEntity entityCreature) {
         if (SkyWars.onlyAuraHostiles()) {
             return entityCreature instanceof GiantEntity
                     ? false
@@ -686,14 +672,10 @@ public class KillAura extends Module {
             return teamColor.isEmpty() || !teamColorSelf.equals(teamColor) && !Utils.isTeammate(entityCreature);
         }
 
-        if (!(entityCreature instanceof IronGolemEntity)) {
-            return entityCreature instanceof ZombiePigmanEntity && Utils.getBedwarsStatus() != 2
-                    ? false
-                    : this.hostileMobs.contains(entityCreature);
-        }
-
-        if (Utils.getBedwarsStatus() != 2) {
-            return true;
+        // In a Bed Wars game iron golems are team summons: the team check below decides. Everything else (and golems
+        // outside Bed Wars) goes by HostileMobs' anger rules.
+        if (!(entityCreature instanceof IronGolemEntity) || Utils.getBedwarsStatus() != 2) {
+            return this.hostileMobs.isHostile(entityCreature);
         }
 
         if (this.golems.containsKey(entityCreature.getNetworkId())) {
@@ -747,6 +729,11 @@ public class KillAura extends Module {
     }
 
     private boolean attackCondition() {
+        // Easy Revive's Revive Aura owns the hit for the tick it taps a downed player.
+        if (ModuleManager.easyRevive != null && ModuleManager.easyRevive.isTapping()) {
+            return false;
+        }
+
         return (!this.disableWhileUsing.isToggled() || !mc.player.hasItemInUse())
                 && (!this.disableWhileBlocking.isToggled() || !mc.player.isSwordBlocking());
     }

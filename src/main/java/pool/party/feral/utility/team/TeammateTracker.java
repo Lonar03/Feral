@@ -56,7 +56,11 @@ public class TeammateTracker {
     public void update(boolean includeSelf) {
         this.teammates.clear();
 
-        if (LocrawHelper.isLobby()) {
+        // Lobbies have no teams, so every player would match. Also wait for /locraw right after joining (or, off
+        // Hypixel, for the ~3 s Hypixel check), otherwise the lobby shows up for a few seconds before it's known.
+        if (LocrawHelper.isLobby()
+                || LocrawHelper.isLimbo()
+                || (LocrawHelper.isPending() && !LocrawHelper.hasLocraw())) {
             this.lastKnown.clear();
             return;
         }

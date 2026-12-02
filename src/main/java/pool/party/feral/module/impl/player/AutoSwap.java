@@ -14,6 +14,7 @@ import net.minecraft.network.packet.s2c.play.InventoryMenuSlotContentS2CPacket;
 import net.minecraft.util.math.BlockPos;
 import pool.party.feral.event.PrePlayerInteractEvent;
 import pool.party.feral.event.SendPacketEvent;
+import pool.party.feral.helper.KeyInputTracker;
 import pool.party.feral.mixin.impl.accessor.IAccessorPlayerControllerMP;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.setting.impl.BlockListSetting;
@@ -25,6 +26,8 @@ import pool.party.feral.utility.Utils;
 import pool.party.feral.utility.scaffold.ScaffoldSupport;
 
 public class AutoSwap extends Module {
+    private static final long RECENT_RIGHT_CLICK_MS = 250L;
+
     private static final String[] ALLOWED_TYPES = new String[] {"Exact", "Variants", "Full", "Any"};
     private static final int EXACT = 0;
     private static final int VARIANTS = 1;
@@ -244,13 +247,24 @@ public class AutoSwap extends Module {
         }
     }
 
+    /**
+     * Right click held, or a right click sent in the last {@link #RECENT_RIGHT_CLICK_MS}. {@link KeyInputTracker} counts
+     * every place/use packet as a right click, so blocks placed by Scaffold, Tower, Clutch, Bed Defense... count too,
+     * not only the physical button (Scaffold places without you holding it).
+     */
+    private boolean isRightClicking() {
+        return Utils.isBindDown(mc.options.useKey)
+                || System.currentTimeMillis() - KeyInputTracker.getLastPress(mc.options.useKey.getKeyCode())
+                        <= RECENT_RIGHT_CLICK_MS;
+    }
+
     private boolean trySwap(boolean scaffold) {
         if (!Utils.nullCheck()) {
             this.resetState();
             return false;
         }
 
-        if (mc.focused && mc.screen == null && (!this.swapOnRmb.isToggled() || Utils.isBindDown(mc.options.useKey))) {
+        if (mc.focused && mc.screen == null && (!this.swapOnRmb.isToggled() || this.isRightClicking())) {
             int currentSlot = mc.player.inventory.selectedSlot;
             ItemStack held = mc.player.getDisplayItemInHand();
             ItemStack reference;
