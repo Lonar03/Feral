@@ -15,6 +15,7 @@ import keystrokesmod.module.setting.impl.KeySetting;
 import keystrokesmod.module.setting.impl.SliderSetting;
 import keystrokesmod.platform.ornithe.ForgeEvents;
 import keystrokesmod.utility.BlockUtils;
+import keystrokesmod.utility.BuilderPlacer;
 import keystrokesmod.utility.RotationUtils;
 import keystrokesmod.utility.Utils;
 import net.minecraft.block.Block;
@@ -34,6 +35,7 @@ import net.minecraft.world.HitResult;
 import org.lwjgl.input.Mouse;
 
 public class Clutch extends Module {
+    static final double DEFAULT_ROTATION_TOLERANCE = 25.0;
     private static final Map<String, Integer> BLOCK_SCORE = new HashMap<>();
     private static final double HALF_WIDTH = 0.3;
     private static final double[][] CORNERS = new double[][] {{-0.3, -0.3}, {0.3, -0.3}, {-0.3, 0.3}, {0.3, 0.3}};
@@ -53,7 +55,6 @@ public class Clutch extends Module {
     private final ItemListSetting itemBlacklist;
     private BlockPos placeAtBlock;
     private Direction hitSide;
-    private Vec3d hitVec;
     private boolean placeQueued;
     private boolean placing;
     private boolean slotWasSwapped;
@@ -85,7 +86,8 @@ public class Clutch extends Module {
         this.registerSetting(this.snapbackSpeed = new SliderSetting("Snapback Speed", 12.0, 0.0, 100.0, 1.0));
         this.registerSetting(this.maxDistance = new SliderSetting("Max distance", " block", 10.0, 0.0, 20.0, 1.0));
         this.registerSetting(
-                this.rotationTolerance = new SliderSetting("Rotation Tolerance", "°", 25.0, 20.0, 100.0, 1.0));
+                this.rotationTolerance =
+                        new SliderSetting("Rotation Tolerance", "°", DEFAULT_ROTATION_TOLERANCE, 20.0, 100.0, 1.0));
         this.registerSetting(
                 this.minimumFallDistance = new SliderSetting("Minimum fall distance", " block", 10.0, 3.0, 20.0, 1.0));
         this.registerSetting(this.simulateFuturePosition = new ButtonSetting("Simulate future position", true));
@@ -219,17 +221,14 @@ public class Clutch extends Module {
                             RotationUtils.serverRotations[1]);
                     if (this.placing && this.targetHitPos != null) {
                         HitResult mop = RotationUtils.rayCastBlock(this.placementReach(), smoothed[0], smoothed[1]);
-                        if (mop != null && this.targetHitPos.equals(mop.getPos()) && this.targetSide == mop.face) {
+                        if (BuilderPlacer.hitsFace(mop, this.targetHitPos, this.targetSide)) {
                             int maxBlocks = this.voidRescueAim ? 0 : (int) this.maxDistance.getInput();
                             if (maxBlocks == 0 || this.clutchBlocksPlaced < maxBlocks) {
                                 double tolerance =
                                         this.voidRescueAim ? VOID_RESCUE_TOLERANCE : this.rotationTolerance.getInput();
-                                if (Math.abs(MathHelper.wrapDegrees(smoothed[0] - RotationUtils.serverRotations[0]))
-                                                <= tolerance
-                                        && Math.abs(smoothed[1] - RotationUtils.serverRotations[1]) <= tolerance) {
+                                if (withinPlacementTolerance(smoothed, tolerance)) {
                                     this.placeAtBlock = mop.getPos();
                                     this.hitSide = mop.face;
-                                    this.hitVec = mop.facePos;
                                     this.placeQueued = true;
                                 }
                             }
@@ -255,21 +254,9 @@ public class Clutch extends Module {
                 }
 
                 HitResult mop = RotationUtils.rayCastBlock(this.placementReach(), yaw, pitch);
-                if (mop == null || !mop.getPos().equals(this.placeAtBlock) || mop.face != this.hitSide) {
-                    return;
-                }
-
-                this.hitVec = mop.facePos;
-                if (this.placeAtBlock != null
-                        && this.hitSide != null
-                        && this.hitVec != null
-                        && mc.interactionManager.useBlock(
-                                mc.player,
-                                mc.world,
-                                mc.player.getDisplayItemInHand(),
-                                this.placeAtBlock,
-                                this.hitSide,
-                                this.hitVec)) {
+                if (BuilderPlacer.hitsFace(mop, this.placeAtBlock, this.hitSide)
+                        && mop.facePos != null
+                        && BuilderPlacer.usePlacement(mc.player, mc.player.getDisplayItemInHand(), mop, false)) {
                     if (this.hitSide != Direction.UP) {
                         this.clutchBlocksPlaced++;
                     }
@@ -298,6 +285,11 @@ public class Clutch extends Module {
 
     private double placementReach() {
         return this.voidRescueAim ? VOID_RESCUE_REACH : this.reach.getInput();
+    }
+
+    static boolean withinPlacementTolerance(float[] rotation, double tolerance) {
+        return Math.abs(MathHelper.wrapDegrees(rotation[0] - RotationUtils.serverRotations[0])) <= tolerance
+                && Math.abs(rotation[1] - RotationUtils.serverRotations[1]) <= tolerance;
     }
 
     private void runPrePlayerInteract(boolean rescue) {
@@ -728,6 +720,13 @@ public class Clutch extends Module {
 
     private float[] getRotationsSmoothed(
             float currentYaw, float currentPitch, float targetYaw, float targetPitch, boolean snapback) {
+        SliderSetting setting = snapback ? this.snapbackSpeed : this.speed;
+        float maxStep = (float) (this.voidRescueAim ? setting.getMax() : setting.getInput());
+        return smoothRotation(currentYaw, currentPitch, targetYaw, targetPitch, maxStep);
+    }
+
+    static float[] smoothRotation(
+            float currentYaw, float currentPitch, float targetYaw, float targetPitch, float maxStep) {
         float curYaw = currentYaw;
         float curPitch = currentPitch;
         float deltaYaw = MathHelper.wrapDegrees(targetYaw - curYaw);
@@ -744,8 +743,6 @@ public class Clutch extends Module {
             return new float[] {curYaw, RotationUtils.clampPitch(curPitch)};
         }
 
-        SliderSetting setting = snapback ? this.snapbackSpeed : this.speed;
-        float maxStep = (float) (this.voidRescueAim ? setting.getMax() : setting.getInput());
         float factor = 1.0F - (float) randomRange(0.0, 0.2);
         maxStep *= factor;
         float totalDelta = Math.abs(deltaYaw) + Math.abs(deltaPitch);

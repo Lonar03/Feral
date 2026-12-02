@@ -93,6 +93,7 @@ import keystrokesmod.module.impl.player.BedAura;
 import keystrokesmod.module.impl.player.BedDefense;
 import keystrokesmod.module.impl.player.BridgeAssist;
 import keystrokesmod.module.impl.player.Clutch;
+import keystrokesmod.module.impl.player.Cobweb;
 import keystrokesmod.module.impl.player.DelayRemover;
 import keystrokesmod.module.impl.player.FastMine;
 import keystrokesmod.module.impl.player.FastPlace;
@@ -381,6 +382,7 @@ public class ModuleManager {
         this.addModule(scaffoldAdjust = new ScaffoldAdjust());
         this.addModule(new HeadHitter());
         this.addModule(bedDefense = new BedDefense());
+        this.addModule(new Cobweb());
         this.addModule(new Nametags());
         this.addModule(noCameraClip = new NoCameraClip());
         this.addModule(noHurtCam = new NoHurtCam());
