@@ -60,7 +60,7 @@ public final class Cobweb extends Module {
         this.registerSetting(this.teammates = new ButtonSetting(targets, "Teammates", false));
         this.registerSetting(this.enemy = new ButtonSetting(targets, "Enemy", true));
         this.registerSetting(this.invisible = new ButtonSetting(targets, "Invisible", false));
-        this.registerSetting(this.smoothing = new SliderSetting("Smoothing", "%", 90, 0, 100, 1));
+        this.registerSetting(this.smoothing = new SliderSetting("Smoothing", "%", 100, 0, 100, 1));
         this.registerSetting(this.predict = new SliderSetting("Predict", " ticks", 2, 0, 10, .5));
         this.registerSetting(this.fov = new SliderSetting("FOV", "°", 180, 0, 360, 1));
     }
@@ -109,9 +109,9 @@ public final class Cobweb extends Module {
         this.returning = plan == null;
         float yaw = this.returning ? player.yaw : plan.aim[0];
         float pitch = this.returning ? player.pitch : plan.aim[1];
-        double smooth = this.smoothing.getInput();
-        float limit = smooth == 0 ? Float.POSITIVE_INFINITY : (float) (101 - smooth);
-        float[] step = RotationUtils.stepRotation(from[0], from[1], yaw, pitch, limit);
+        // The new slider spans the old 10%–90% turn speeds.
+        float maxStep = (float) (91.0 - this.smoothing.getInput() * 0.8);
+        float[] step = RotationUtils.stepRotation(from[0], from[1], yaw, pitch, maxStep);
         if (this.returning
                 && Math.abs(MathHelper.wrapDegrees(step[0] - yaw)) < .5F
                 && Math.abs(step[1] - pitch) < .5F) {
@@ -128,14 +128,11 @@ public final class Cobweb extends Module {
         }
         event.claimExactRotations(this.aim[0], this.aim[1], false);
         RotationHelper.get().forceMovementFix = true;
-        if (this.ownsClicks()) suppressClickBindings();
+        if (this.ownsClicks()) setClickBindingsSuppressed(true);
     }
 
     private void resetAim() {
-        if (this.aim != null && Utils.tabbedIn() && !otherPlacementActive()) {
-            restoreClickBinding(mc.options.attackKey);
-            restoreClickBinding(mc.options.useKey);
-        }
+        if (this.aim != null && Utils.tabbedIn() && !otherPlacementActive()) setClickBindingsSuppressed(false);
         this.pending = null;
         this.aimPlayer = null;
         this.aim = null;
@@ -153,11 +150,10 @@ public final class Cobweb extends Module {
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void onMouse(MouseEvent event) {
-        if (event.button >= 0 && this.ownsClicks()) {
-            int key = event.button - 100;
-            if (key == mc.options.attackKey.getKeyCode() || key == mc.options.useKey.getKeyCode()) {
-                event.setCanceled(true);
-            }
+        if (event.button < 0 || !this.ownsClicks()) return;
+        int key = event.button - 100;
+        if (key == mc.options.attackKey.getKeyCode() || key == mc.options.useKey.getKeyCode()) {
+            event.setCanceled(true);
         }
     }
 
@@ -184,22 +180,18 @@ public final class Cobweb extends Module {
     @SubscribeEvent(priority = EventPriority.LAST)
     public void onPrePlayerInteract(PrePlayerInteractEvent event) {
         // Clear keyboard and synthetic clicks queued after the rotation event.
-        if (this.ownsClicks()) suppressClickBindings();
+        if (this.ownsClicks()) setClickBindingsSuppressed(true);
     }
 
-    private static void suppressClickBindings() {
-        suppressClickBinding(mc.options.attackKey);
-        suppressClickBinding(mc.options.useKey);
+    private static void setClickBindingsSuppressed(boolean suppressed) {
+        setClickBindingSuppressed(mc.options.attackKey, suppressed);
+        setClickBindingSuppressed(mc.options.useKey, suppressed);
     }
 
-    private static void suppressClickBinding(KeyBinding key) {
+    private static void setClickBindingSuppressed(KeyBinding key, boolean suppressed) {
         IAccessorKeyBinding binding = (IAccessorKeyBinding) key;
-        binding.setPressed(false);
-        binding.setPressTime(0);
-    }
-
-    private static void restoreClickBinding(KeyBinding key) {
-        ((IAccessorKeyBinding) key).setPressed(KeyInputTracker.isPhysicallyDown(key.getKeyCode()));
+        binding.setPressed(!suppressed && KeyInputTracker.isPhysicallyDown(key.getKeyCode()));
+        if (suppressed) binding.setPressTime(0);
     }
 
     @SubscribeEvent
@@ -229,8 +221,8 @@ public final class Cobweb extends Module {
         if (distanceSq(targetBox, eyes) > reachSq
                 || !this.inFov(eyes, center)
                 || inWeb(center)
-                || inWeb(plan.center)
-                || !validDestination(player, eyes, reachSq, plan.destination)
+                || inWeb(plan.predictedCenter)
+                || !validDestination(plan.support.offset(plan.face), eyes, reachSq)
                 || !canPlace(plan.support, plan.face, held)) return;
         HitResult hit = ghostHandRay(eyes, reach, yaw, pitch);
         if (!plan.hits(hit)) return;
@@ -250,12 +242,17 @@ public final class Cobweb extends Module {
             if (!this.eligible(target)) continue;
             Box box = target.getShape();
             Vec3d center = center(box);
-            if (distanceSq(box, eyes) > reachSq || !this.inFov(eyes, center) || inWeb(center)) continue;
-            Vec3d lead = ticks > 0 ? this.leads.lead(target, ticks) : null;
-            if (lead != null) box = box.moved(lead.x, lead.y, lead.z);
             double distance = distanceSq(box, eyes);
-            if (distance > nearest) continue;
-            Placement placement = findPlacement(player, target, box, eyes, reach, from, held);
+            if (distance > reachSq || !this.inFov(eyes, center) || inWeb(center)) continue;
+
+            Vec3d lead = ticks > 0 ? this.leads.lead(target, ticks) : null;
+            if (lead != null) {
+                box = box.moved(lead.x, lead.y, lead.z);
+                center = center(box);
+                distance = distanceSq(box, eyes);
+            }
+            if (distance > nearest || lead != null && inWeb(center)) continue;
+            Placement placement = findPlacement(target, box, center, eyes, reach, from, held);
             if (placement != null) {
                 best = placement;
                 nearest = distance;
@@ -306,7 +303,7 @@ public final class Cobweb extends Module {
     }
 
     private static boolean inWeb(Vec3d point) {
-        BlockPos pos = new BlockPos(point.x, point.y, point.z);
+        BlockPos pos = new BlockPos(point);
         return mc.world.isChunkLoaded(pos, false) && BlockUtils.getBlock(pos) == Blocks.WEB;
     }
 
@@ -334,11 +331,11 @@ public final class Cobweb extends Module {
                 && mc.world.getWorldBorder().contains(pos);
     }
 
-    private static boolean validDestination(LocalClientPlayerEntity player, Vec3d eyes, double reachSq, BlockPos pos) {
+    private static boolean validDestination(BlockPos pos, Vec3d eyes, double reachSq) {
         return BlockUtils.dist2PointAABB(eyes, pos) <= reachSq
                 && loaded(pos)
                 && BlockUtils.getBlock(pos).canBeReplaced(mc.world, pos)
-                && !player.getShape().intersects(BuilderPlacer.blockBox(pos));
+                && !mc.player.getShape().intersects(BuilderPlacer.blockBox(pos));
     }
 
     private static boolean canPlace(BlockPos support, Direction face, ItemStack web) {
@@ -358,21 +355,13 @@ public final class Cobweb extends Module {
     }
 
     private static Placement findPlacement(
-            LocalClientPlayerEntity player,
-            PlayerEntity target,
-            Box box,
-            Vec3d eyes,
-            double reach,
-            float[] from,
-            ItemStack web) {
-        Vec3d center = center(box);
-        if (inWeb(center)) return null;
+            PlayerEntity target, Box box, Vec3d center, Vec3d eyes, double reach, float[] from, ItemStack web) {
         Placement best = null;
         double bestScore = Double.POSITIVE_INFINITY, reachSq = reach * reach;
         BlockPos min = new BlockPos(box.minX, box.minY, box.minZ);
         BlockPos max = new BlockPos(Math.nextDown(box.maxX), Math.nextDown(box.maxY), Math.nextDown(box.maxZ));
         for (BlockPos destination : BlockPos.iterateRegionMutable(min, max)) {
-            if (!validDestination(player, eyes, reachSq, destination)) continue;
+            if (!validDestination(destination, eyes, reachSq)) continue;
             for (Direction side : SIDES) {
                 BlockPos support = destination.offset(side);
                 Direction face = side.getOpposite();
@@ -381,11 +370,12 @@ public final class Cobweb extends Module {
                 int dx = face.getOffsetX(), dy = face.getOffsetY(), dz = face.getOffsetZ();
                 for (int i = -1; i < SAMPLES.length * SAMPLES.length; i++) {
                     // First project the center onto the face; then try a small grid for partial blocks/occlusion.
-                    double u = i < 0 ? 0 : SAMPLES[i / SAMPLES.length];
-                    double v = i < 0 ? 0 : SAMPLES[i % SAMPLES.length];
-                    double x = facePoint(shape.minX, shape.maxX, dx, center.x, i < 0, u);
-                    double y = facePoint(shape.minY, shape.maxY, dy, center.y, i < 0, dx != 0 ? u : v);
-                    double z = facePoint(shape.minZ, shape.maxZ, dz, center.z, i < 0, v);
+                    boolean projected = i < 0;
+                    double u = projected ? 0 : SAMPLES[i / SAMPLES.length];
+                    double v = projected ? 0 : SAMPLES[i % SAMPLES.length];
+                    double x = facePoint(shape.minX, shape.maxX, dx, center.x, projected, u);
+                    double y = facePoint(shape.minY, shape.maxY, dy, center.y, projected, dx != 0 ? u : v);
+                    double z = facePoint(shape.minZ, shape.maxZ, dz, center.z, projected, v);
                     if ((eyes.x - x) * dx + (eyes.y - y) * dy + (eyes.z - z) * dz <= 0) break;
                     Vec3d point = new Vec3d(x, y, z);
                     if (eyes.squaredDistanceTo(point) > reachSq) continue;
@@ -398,7 +388,7 @@ public final class Cobweb extends Module {
                         bestScore = score;
                         best = new Placement(target, support, face, center, aim);
                     }
-                    if (i < 0 && point.squaredDistanceTo(hit.facePos) < 1.0E-4) break;
+                    if (projected && point.squaredDistanceTo(hit.facePos) < 1.0E-4) break;
                 }
             }
         }
@@ -413,17 +403,16 @@ public final class Cobweb extends Module {
 
     private static final class Placement {
         final PlayerEntity target;
-        final BlockPos support, destination;
+        final BlockPos support;
         final Direction face;
-        final Vec3d center;
+        final Vec3d predictedCenter;
         final float[] aim;
 
-        Placement(PlayerEntity target, BlockPos support, Direction face, Vec3d center, float[] aim) {
+        Placement(PlayerEntity target, BlockPos support, Direction face, Vec3d predictedCenter, float[] aim) {
             this.target = target;
             this.support = support;
-            this.destination = support.offset(face);
             this.face = face;
-            this.center = center;
+            this.predictedCenter = predictedCenter;
             this.aim = aim;
         }
 
