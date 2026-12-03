@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.DoubleFunction;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.client.render.entity.EntityRenderDispatcher;
 import net.minecraft.entity.FishingBobberEntity;
@@ -254,7 +255,7 @@ public final class AutoAim extends Module {
                     this.pending = automatic && !holdingRod ? Action.SWAP_TO_ROD : Action.CAST_ROD;
                 }
             }
-            if (viable(this.solution)) this.claim(event, this.solution.getYaw(), this.solution.getPitch());
+            if (viable(this.solution)) this.claim(event, this.solution.yaw, this.solution.pitch);
         }
     }
 
@@ -278,14 +279,14 @@ public final class AutoAim extends Module {
         this.planLoftStart(true);
         this.updateOutcome(true);
         AimResult shot = this.solution;
-        if (viable(shot) && shot.getTicks() <= this.flightTicks() && this.reachable(shot)) {
+        if (viable(shot) && shot.ticks <= this.flightTicks() && this.reachable(shot)) {
             boolean loft = shot.isLofted();
             int requiredDraw = this.close ? CLOSE_DRAW : FULL_DRAW;
             double tolerance = this.close ? this.closeAimTolerance() : 1.5;
             if (!event.hasExactRotations()
                     && hit(shot)
                     && (loft
-                            ? this.drawingBow() && releaseDraw == shot.getDrawTicks()
+                            ? this.drawingBow() && releaseDraw == shot.drawTicks
                             : draw >= requiredDraw
                                     && this.hitStreak >= (this.close ? 1 : 2)
                                     && withinAim(shot, tolerance))) {
@@ -295,13 +296,13 @@ public final class AutoAim extends Module {
 
             if (loft) {
                 float[] sent = RotationUtils.serverRotations;
-                int remaining = Math.max(1, shot.getDrawTicks() - draw);
-                this.smoothedYaw = sent[0] + loftStep(yawGap(shot.getYaw(), sent[0]), remaining, YAW_STEP);
-                this.smoothedPitch = sent[1] + loftStep(shot.getPitch() - sent[1], remaining, PITCH_STEP);
+                int remaining = Math.max(1, shot.drawTicks - draw);
+                this.smoothedYaw = sent[0] + loftStep(yawGap(shot.yaw, sent[0]), remaining, YAW_STEP);
+                this.smoothedPitch = sent[1] + loftStep(shot.pitch - sent[1], remaining, PITCH_STEP);
                 this.smoothing = true;
                 this.claimSmoothed(event);
             } else {
-                this.turnBow(event, shot.getYaw(), shot.getPitch(), this.close);
+                this.turnBow(event, shot.yaw, shot.pitch, this.close);
             }
         } else if (!blocked(shot)) {
             this.claimSmoothed(event);
@@ -376,7 +377,7 @@ public final class AutoAim extends Module {
                         || this.player.distanceTo(this.target) > this.closeRangeDistance.getInput() + 0.75)) return;
         if (shot.isLofted()) {
             MovementPose pose = this.motion.snapshot();
-            if (Math.min(FULL_DRAW, draw) < shot.getDrawTicks()
+            if (Math.min(FULL_DRAW, draw) < shot.drawTicks
                     || pose.sequence <= this.armedSequence
                     || !this.validBowTarget(this.target)
                     || !this.validLoft(shot, this.target, pose, draw)) return;
@@ -458,7 +459,7 @@ public final class AutoAim extends Module {
         }
         LoftStart start = this.loftStart;
         if (start != null
-                && start.matches(this.player, this.target)
+                && this.sameLoftStart(start)
                 && hit(this.solution)
                 && this.solution.isLofted()
                 && this.validBowTarget(this.target)
@@ -477,7 +478,7 @@ public final class AutoAim extends Module {
         }
         if (this.loftStart != null) this.loftStart.tick = -1;
         if (!isPartialLoft(this.solution)) return;
-        if (this.loftStart == null || !this.loftStart.matches(this.player, this.target)) {
+        if (this.loftStart == null || !this.sameLoftStart(this.loftStart)) {
             this.loftStart = new LoftStart(this.player, this.target);
         }
         int wait = this.loftWait(this.solution, now, canAimNow);
@@ -496,7 +497,7 @@ public final class AutoAim extends Module {
     }
 
     private int loftWait(AimResult shot, int now, boolean canAimNow) {
-        int draw = shot.getDrawTicks();
+        int draw = shot.drawTicks;
         float[] sent = RotationUtils.serverRotations;
         double tolerance = Math.toDegrees(Math.atan2(0.15, Math.max(1, this.player.distanceTo(this.target))));
         int maxWait = Math.max(0, this.loftStart.deadline - now);
@@ -504,11 +505,10 @@ public final class AutoAim extends Module {
             float yaw = sent[0], pitch = sent[1];
             for (int tick = canAimNow ? 0 : 1; tick < wait + draw; tick++) {
                 int remaining = Math.max(1, draw - Math.max(0, tick - wait));
-                yaw += loftStep(yawGap(shot.getYaw(), yaw), remaining, YAW_STEP);
-                pitch += loftStep(shot.getPitch() - pitch, remaining, PITCH_STEP);
+                yaw += loftStep(yawGap(shot.yaw, yaw), remaining, YAW_STEP);
+                pitch += loftStep(shot.pitch - pitch, remaining, PITCH_STEP);
             }
-            if (Math.abs(yawGap(shot.getYaw(), yaw)) <= tolerance && Math.abs(shot.getPitch() - pitch) <= tolerance)
-                return wait;
+            if (Math.abs(yawGap(shot.yaw, yaw)) <= tolerance && Math.abs(shot.pitch - pitch) <= tolerance) return wait;
         }
         return -1;
     }
@@ -518,8 +518,15 @@ public final class AutoAim extends Module {
         return shot != null
                 && this.bow.isToggled()
                 && this.currentContext()
-                && this.player.inventory.selectedSlot == shot.slot
-                && this.player.getItemInHand() == shot.heldStack;
+                && this.holdingAt(shot.slot, shot.heldStack);
+    }
+
+    private boolean sameLoftStart(LoftStart start) {
+        return start.target == this.target && this.holdingAt(start.slot, start.stack);
+    }
+
+    private boolean holdingAt(int slot, ItemStack stack) {
+        return this.player.inventory.selectedSlot == slot && this.player.getItemInHand() == stack;
     }
 
     private void clearLoftShot() {
@@ -550,7 +557,7 @@ public final class AutoAim extends Module {
             }
         } else if (this.castActive) {
             this.rodState = RodState.CAST;
-            int travel = this.solution == null ? 20 : this.solution.getTicks();
+            int travel = this.solution == null ? 20 : this.solution.ticks;
             DoubleFunction<TargetPrediction> forecast =
                     this.target == null ? null : this.leads.forecast(this.target, false);
             boolean missed = hook.ticks > 3 && !this.hookApproaching(hook, forecast);
@@ -583,7 +590,7 @@ public final class AutoAim extends Module {
         double latency = this.latency();
         for (int tick = 1; tick <= 24; tick++) {
             Vec3d end = start.add(velocity);
-            HitResult block = this.world.rayTrace(start, end, false, true, false);
+            HitResult block = traceBlock(this.world, start, end);
             TargetPrediction lead = forecast.apply(latency + tick);
             if (lead == null) return true;
             Box bounds = targetBox(this.target, lead.getX(), lead.getY(), lead.getZ())
@@ -751,7 +758,7 @@ public final class AutoAim extends Module {
     }
 
     private boolean reachable(AimResult result) {
-        TargetPrediction lead = result.getPrediction();
+        TargetPrediction lead = result.prediction;
         if (lead == null || !result.isLofted() && lead.getConfidence() < 0.18) return false;
         if (lead.hasTerrainPath() || this.target != null && this.leads.hasObservedAirborne(this.target)) return true;
         double height = this.target == null ? 0 : lead.getY() - this.target.lastKnownY / 32.0;
@@ -803,8 +810,7 @@ public final class AutoAim extends Module {
 
     private static boolean withinAim(AimResult shot, double tolerance) {
         float[] sent = RotationUtils.serverRotations;
-        return Math.abs(yawGap(shot.getYaw(), sent[0])) <= tolerance
-                && Math.abs(shot.getPitch() - sent[1]) <= tolerance;
+        return Math.abs(yawGap(shot.yaw, sent[0])) <= tolerance && Math.abs(shot.pitch - sent[1]) <= tolerance;
     }
 
     private static float yawGap(float target, float current) {
@@ -823,19 +829,19 @@ public final class AutoAim extends Module {
     }
 
     private static boolean viable(AimResult shot) {
-        return hit(shot) || shot != null && shot.getType() == AimResult.Type.LOW_CONFIDENCE;
+        return hit(shot) || shot != null && shot.type == AimResult.Type.LOW_CONFIDENCE;
     }
 
     private static boolean hit(AimResult shot) {
-        return shot != null && shot.getType() == AimResult.Type.HIT;
+        return shot != null && shot.type == AimResult.Type.HIT;
     }
 
     private static boolean blocked(AimResult shot) {
-        return shot != null && shot.getType() == AimResult.Type.BLOCKED;
+        return shot != null && shot.type == AimResult.Type.BLOCKED;
     }
 
     private static boolean isPartialLoft(AimResult shot) {
-        return hit(shot) && shot.isLofted() && shot.getDrawTicks() < FULL_DRAW;
+        return hit(shot) && shot.isLofted() && shot.drawTicks < FULL_DRAW;
     }
 
     private boolean currentContext() {
@@ -927,7 +933,7 @@ public final class AutoAim extends Module {
                 || !this.drawingBow()
                 || this.target == null
                 || this.solution == null
-                || this.solution.getPrediction() == null) return;
+                || this.solution.prediction == null) return;
         MovementPose pose = this.motion.snapshot();
         this.bowPreview = this.solver.previewBowPath(
                 this.world,
@@ -955,13 +961,13 @@ public final class AutoAim extends Module {
                 && this.target != null
                 && !this.target.removed
                 && this.solution != null
-                && this.solution.getPrediction() != null;
+                && this.solution.prediction != null;
     }
 
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void onRenderWorld(RenderWorldLastEvent event) {
         if (!this.visualise.isToggled() || !this.currentContext() || this.target == null) return;
-        TargetPrediction lead = this.solution == null ? null : this.solution.getPrediction();
+        TargetPrediction lead = this.solution == null ? null : this.solution.prediction;
         if (lead == null) {
             if (!this.triedFallbackPreview) {
                 this.triedFallbackPreview = true;
@@ -1000,7 +1006,7 @@ public final class AutoAim extends Module {
     private Vec3d visualPosition(TargetPrediction lead) {
         if (lead.hasTerrainPath()) return new Vec3d(lead.getX(), lead.getY(), lead.getZ());
         double x = this.target.lastKnownX / 32.0, y = this.target.lastKnownY / 32.0, z = this.target.lastKnownZ / 32.0;
-        double ticks = this.latency() + (this.solution == null ? 10 : this.solution.getTicks());
+        double ticks = this.latency() + (this.solution == null ? 10 : this.solution.ticks);
         double max = MathHelper.clamp(1.25 + ticks * 0.38, 2, 8);
         double dx = lead.getX() - x, dz = lead.getZ() - z, distance = Math.sqrt(dx * dx + dz * dz);
         if (distance > max) {
@@ -1011,7 +1017,7 @@ public final class AutoAim extends Module {
     }
 
     private Box aimMarker(Box targetBounds, double blend) {
-        Vec3d aim = viable(this.solution) ? this.solution.getAimPoint() : null;
+        Vec3d aim = viable(this.solution) ? this.solution.aimPoint : null;
         if (aim == null) return null;
         double half = Math.min(0.14, Math.min(this.target.width * 0.5, this.target.height * 0.5));
         if (this.solution.isLofted()) {
@@ -1033,8 +1039,8 @@ public final class AutoAim extends Module {
     }
 
     private void drawBowPath(EntityRenderDispatcher camera) {
-        float confidence =
-                (float) MathHelper.clamp(this.solution.getConfidence() / Math.max(0.01, this.confidence()), 0, 1);
+        float confidence = (float)
+                MathHelper.clamp(this.solution.prediction.getConfidence() / Math.max(0.01, this.confidence()), 0, 1);
         GL11.glColor4f(Math.min(1, 2 * (1 - confidence)), Math.min(1, 2 * confidence), 0.1F, 1);
         GL11.glEnable(GL11.GL_LINE_SMOOTH);
         GL11.glBegin(GL11.GL_LINE_STRIP);
@@ -1070,6 +1076,10 @@ public final class AutoAim extends Module {
         return new Box(x - half, y, z - half, x + half, y + target.height, z + half);
     }
 
+    private static HitResult traceBlock(World world, Vec3d start, Vec3d end) {
+        return world == null ? null : world.rayTrace(start, end, false, true, false);
+    }
+
     private enum Action {
         RELEASE_BOW,
         CLOSE_BOW,
@@ -1092,10 +1102,13 @@ public final class AutoAim extends Module {
         private Vec3d position;
         private float yaw = Float.NaN, pitch = Float.NaN;
 
+        MovementHistory() {}
+
         @SubscribeEvent(priority = EventPriority.LAST)
         public synchronized void onDispatch(DispatchPacketEvent event) {
-            LocalClientPlayerEntity local = mc.player;
-            World level = mc.world;
+            Minecraft client = client();
+            LocalClientPlayerEntity local = client.player;
+            World level = client.world;
             if (!(event.getPacket() instanceof PlayerMoveC2SPacket)
                     || local == null
                     || level == null
@@ -1138,9 +1151,14 @@ public final class AutoAim extends Module {
         }
 
         synchronized MovementPose snapshot() {
-            return this.player == mc.player && this.world == mc.world
+            Minecraft client = client();
+            return this.player == client.player && this.world == client.world
                     ? new MovementPose(this.sequence, this.position, this.yaw, this.pitch)
                     : new MovementPose(this.sequence, null, Float.NaN, Float.NaN);
+        }
+
+        private static Minecraft client() {
+            return mc;
         }
     }
 
@@ -1168,12 +1186,6 @@ public final class AutoAim extends Module {
             this.stack = player.getItemInHand();
             this.slot = player.inventory.selectedSlot;
             this.deadline = player.ticks + 8;
-        }
-
-        boolean matches(LocalClientPlayerEntity player, PlayerEntity target) {
-            return this.target == target
-                    && this.stack == player.getItemInHand()
-                    && this.slot == player.inventory.selectedSlot;
         }
     }
 
@@ -1209,19 +1221,17 @@ public final class AutoAim extends Module {
             IMPOSSIBLE
         }
 
-        private final Type type;
-        private final float yaw, pitch;
-        private final int ticks, drawTicks;
-        private final double confidence;
-        private final TargetPrediction prediction;
-        private final Vec3d aimPoint;
+        final Type type;
+        final float yaw, pitch;
+        final int ticks, drawTicks;
+        final TargetPrediction prediction;
+        final Vec3d aimPoint;
 
         AimResult(
                 Type type,
                 float yaw,
                 float pitch,
                 int ticks,
-                double confidence,
                 TargetPrediction prediction,
                 Vec3d aimPoint,
                 int drawTicks) {
@@ -1229,46 +1239,13 @@ public final class AutoAim extends Module {
             this.yaw = yaw;
             this.pitch = pitch;
             this.ticks = ticks;
-            this.confidence = confidence;
             this.prediction = prediction;
             this.aimPoint = aimPoint;
             this.drawTicks = drawTicks;
         }
 
-        Type getType() {
-            return this.type;
-        }
-
-        float getYaw() {
-            return this.yaw;
-        }
-
-        float getPitch() {
-            return this.pitch;
-        }
-
-        int getTicks() {
-            return this.ticks;
-        }
-
-        double getConfidence() {
-            return this.confidence;
-        }
-
-        TargetPrediction getPrediction() {
-            return this.prediction;
-        }
-
-        Vec3d getAimPoint() {
-            return this.aimPoint;
-        }
-
         boolean isLofted() {
             return this.drawTicks > 0;
-        }
-
-        int getDrawTicks() {
-            return this.drawTicks;
         }
     }
 
@@ -1284,6 +1261,7 @@ public final class AutoAim extends Module {
         private static final double[][] LOFT_POINTS = {
             {0, 0.5, 0}, {0, 0.85, 0}, {-0.35, 0.65, 0}, {0.35, 0.65, 0}, {0, 0.65, -0.35}, {0, 0.65, 0.35}
         };
+        private static final List<double[]> SURFACE_POINTS = surfacePoints();
         private final PlayerLeadTracker leads;
 
         AimSolver(PlayerLeadTracker leads) {
@@ -1353,7 +1331,7 @@ public final class AutoAim extends Module {
                     if (candidate == null || candidate.distanceError > 0.055) continue;
                     if (bestAttempt == null || candidate.distanceError < bestAttempt.distanceError)
                         bestAttempt = candidate;
-                    if (bestShot != null && charge >= bestShot.getDrawTicks()) continue;
+                    if (bestShot != null && charge >= bestShot.drawTicks) continue;
                     double verticalSpeed = -Math.sin(Math.toRadians(candidate.pitch)) * speed;
                     double drag = Projectile.BOW.drag;
                     double dragPower = Math.pow(drag, ticks);
@@ -1362,8 +1340,8 @@ public final class AutoAim extends Module {
                     }
                     traces++;
                     pointTraces++;
-                    Trace trace = trace(
-                            world, shooter, target, candidate, speed, launchDelay, ticks, forecast, null, true, false);
+                    Trace trace =
+                            trace(world, shooter, target, candidate, speed, launchDelay, forecast, null, true, false);
                     if (center && trace.hit != null) {
                         double progress = square(trace.hit.x - shooter.x) + square(trace.hit.z - shooter.z);
                         if (progress > furthestProgress + 0.01) {
@@ -1371,7 +1349,7 @@ public final class AutoAim extends Module {
                             alternativeStart = Math.max(4, ticks - 2);
                         }
                     }
-                    if (trace.hits && !trace.blocked) {
+                    if (trace.hitTarget()) {
                         bestShot = result(AimResult.Type.HIT, candidate, charge);
                         if (charge == minimumDraw) return bestShot;
                     }
@@ -1384,14 +1362,8 @@ public final class AutoAim extends Module {
             if (shooter.canSee(target)) return false;
             TargetPrediction current = new TargetPrediction(target.x, target.y, target.z, 0, 1, "", "");
             if (exposed(world, shooter, target, current, CENTER)) return false;
-            for (double x : OFFSETS) {
-                for (double y : HEIGHTS) {
-                    for (double z : OFFSETS) {
-                        if (onSurface(x, y, z) && exposed(world, shooter, target, current, new double[] {x, y, z})) {
-                            return false;
-                        }
-                    }
-                }
+            for (double[] point : SURFACE_POINTS) {
+                if (exposed(world, shooter, target, current, point)) return false;
             }
             return true;
         }
@@ -1409,23 +1381,12 @@ public final class AutoAim extends Module {
             if (!validLaunch(world, shooter, target, position, yaw, pitch)
                     || shot == null
                     || !shot.isLofted()
-                    || Math.min(FULL_DRAW, drawTicks) < shot.getDrawTicks()) return false;
+                    || Math.min(FULL_DRAW, drawTicks) < shot.drawTicks) return false;
             Forecast forecast = new Forecast(this.leads, target, Projectile.BOW);
-            if (forecast.predict(latency + shot.getTicks()) == null) return false;
-            Candidate candidate = new Candidate(yaw, pitch, shot.getTicks(), 0);
-            Trace trace = trace(
-                    world,
-                    shooter,
-                    target,
-                    candidate,
-                    arrowSpeed(Math.min(FULL_DRAW, drawTicks)),
-                    latency,
-                    shot.getTicks(),
-                    forecast,
-                    position,
-                    true,
-                    false);
-            return trace.hits && !trace.blocked;
+            if (forecast.predict(latency + shot.ticks) == null) return false;
+            Candidate pose = new Candidate(yaw, pitch, shot.ticks, 0);
+            return trace(world, shooter, target, pose, arrowSpeed(drawTicks), latency, forecast, position, true, false)
+                    .hitTarget();
         }
 
         List<Vec3d> previewBowPath(
@@ -1441,17 +1402,15 @@ public final class AutoAim extends Module {
             if (!validLaunch(world, shooter, target, position, yaw, pitch) || drawTicks <= 0) {
                 return Collections.emptyList();
             }
-            Forecast forecast = new Forecast(this.leads, target, Projectile.BOW);
-            Candidate candidate = new Candidate(yaw, pitch, maxFlightTicks, 0);
+            Candidate pose = new Candidate(yaw, pitch, Math.min(Projectile.BOW.maxTicks - 2, maxFlightTicks), 0);
             return trace(
                             world,
                             shooter,
                             target,
-                            candidate,
-                            arrowSpeed(Math.min(FULL_DRAW, drawTicks)),
+                            pose,
+                            arrowSpeed(drawTicks),
                             latency,
-                            Math.min(Projectile.BOW.maxTicks - 2, maxFlightTicks),
-                            forecast,
+                            new Forecast(this.leads, target, Projectile.BOW),
                             position,
                             true,
                             true)
@@ -1480,20 +1439,9 @@ public final class AutoAim extends Module {
             Forecast forecast = new Forecast(this.leads, target, projectile);
             Candidate bestHit = null, bestNonHit = null;
             for (Candidate candidate : buildCandidates(shooter, target, speed, latency, forecast)) {
-                Trace trace = trace(
-                        world,
-                        shooter,
-                        target,
-                        candidate,
-                        speed,
-                        latency,
-                        candidate.travelTicks,
-                        forecast,
-                        null,
-                        false,
-                        false);
+                Trace trace = traceSwept(world, shooter, target, candidate, speed, latency, forecast);
                 candidate.blocked = trace.blocked;
-                if (trace.hits && !trace.blocked) {
+                if (trace.hitTarget()) {
                     if (bestHit == null || candidate.exactTicks < bestHit.exactTicks) bestHit = candidate;
                 } else if (bestNonHit == null || candidate.distanceError < bestNonHit.distanceError) {
                     bestNonHit = candidate;
@@ -1516,14 +1464,7 @@ public final class AutoAim extends Module {
                 double latency,
                 Candidate blocked,
                 Forecast forecast) {
-            List<double[]> points = new ArrayList<>();
-            for (double x : OFFSETS) {
-                for (double y : HEIGHTS) {
-                    for (double z : OFFSETS) {
-                        if (onSurface(x, y, z)) points.add(new double[] {x, y, z});
-                    }
-                }
-            }
+            List<double[]> points = new ArrayList<>(SURFACE_POINTS);
             points.sort((a, b) -> {
                 int order = Double.compare(pointDistance(target, a), pointDistance(target, b));
                 if (order == 0) order = Double.compare(a[1], b[1]);
@@ -1559,20 +1500,8 @@ public final class AutoAim extends Module {
                     for (Candidate candidate : options) {
                         if (traces == EXPOSED_TRACES) break;
                         traces++;
-                        Trace trace = trace(
-                                world,
-                                shooter,
-                                target,
-                                candidate,
-                                speed,
-                                latency,
-                                candidate.travelTicks,
-                                forecast,
-                                null,
-                                false,
-                                false);
-                        if (trace.hits
-                                && !trace.blocked
+                        Trace trace = traceSwept(world, shooter, target, candidate, speed, latency, forecast);
+                        if (trace.hitTarget()
                                 && (found == null
                                         || candidate.exactTicks < found.exactTicks
                                         || candidate.exactTicks == found.exactTicks
@@ -1610,13 +1539,21 @@ public final class AutoAim extends Module {
             }
             Candidate refined = aimAt(shooter, target, speed, latency, found.exactTicks, exposedPoint, forecast);
             if (refined == null || !exposed(world, shooter, target, refined.prediction, exposedPoint)) return found;
-            Trace trace = trace(
-                    world, shooter, target, refined, speed, latency, refined.travelTicks, forecast, null, false, false);
-            return trace.hits && !trace.blocked ? refined : found;
+            Trace trace = traceSwept(world, shooter, target, refined, speed, latency, forecast);
+            return trace.hitTarget() ? refined : found;
         }
 
-        private static boolean onSurface(double x, double y, double z) {
-            return Math.abs(x) == 0.5 || Math.abs(z) == 0.5 || y == 0 || y == 1;
+        private static List<double[]> surfacePoints() {
+            List<double[]> points = new ArrayList<>();
+            for (double x : OFFSETS) {
+                for (double y : HEIGHTS) {
+                    for (double z : OFFSETS) {
+                        if (Math.abs(x) == 0.5 || Math.abs(z) == 0.5 || y == 0 || y == 1)
+                            points.add(new double[] {x, y, z});
+                    }
+                }
+            }
+            return points;
         }
 
         private static double pointDistance(PlayerEntity target, double[] point) {
@@ -1628,15 +1565,9 @@ public final class AutoAim extends Module {
         private static boolean exposed(
                 World world, PlayerEntity shooter, PlayerEntity target, TargetPrediction prediction, double[] point) {
             Vec3d aim = aimPoint(target, prediction, point);
-            return aim != null
-                    && (world == null
-                            || world.rayTrace(
-                                            new Vec3d(shooter.x, shooter.y + shooter.getEyeHeight(), shooter.z),
-                                            aim,
-                                            false,
-                                            true,
-                                            false)
-                                    == null);
+            if (aim == null || world == null) return aim != null;
+            Vec3d eyes = new Vec3d(shooter.x, shooter.y + shooter.getEyeHeight(), shooter.z);
+            return traceBlock(world, eyes, aim) == null;
         }
 
         private static Vec3d aimPoint(PlayerEntity target, TargetPrediction prediction, double[] point) {
@@ -1740,6 +1671,17 @@ public final class AutoAim extends Module {
             return candidate;
         }
 
+        private static Trace traceSwept(
+                World world,
+                PlayerEntity shooter,
+                PlayerEntity target,
+                Candidate candidate,
+                double speed,
+                double latency,
+                Forecast forecast) {
+            return trace(world, shooter, target, candidate, speed, latency, forecast, null, false, false);
+        }
+
         private static Trace trace(
                 World world,
                 PlayerEntity shooter,
@@ -1747,7 +1689,6 @@ public final class AutoAim extends Module {
                 Candidate candidate,
                 double speed,
                 double latency,
-                int ticks,
                 Forecast forecast,
                 Vec3d release,
                 boolean precise,
@@ -1763,31 +1704,29 @@ public final class AutoAim extends Module {
             double vz = Math.cos(yaw) * Math.cos(pitch) * speed;
             List<Vec3d> path = preview ? new ArrayList<>() : Collections.emptyList();
             if (preview) path.add(start);
-            for (int tick = 1; tick <= ticks + 2; tick++) {
+            for (int tick = 1; tick <= candidate.travelTicks + 2; tick++) {
                 Vec3d end = start.add(vx, vy, vz);
-                HitResult obstruction = world == null ? null : world.rayTrace(start, end, false, true, false);
+                HitResult obstruction = traceBlock(world, start, end);
                 TargetPrediction before = forecast.predict(latency + tick - 1.0);
                 TargetPrediction after = forecast.predict(latency + tick);
                 if (before == null || after == null) break;
-                Box a = predictedBox(target, before);
-                double expansion = projectile.expansion;
+                Box bounds = predictedBox(target, before);
+                if (!precise) bounds = bounds.union(predictedBox(target, after));
+                bounds = bounds.grown(0.3, 0.3, 0.3);
                 Vec3d hit;
                 if (precise) {
-                    hit = movingHit(start, end, a.grown(expansion, expansion, expansion), before, after);
+                    hit = movingHit(start, end, bounds, before, after);
                 } else {
-                    Box swept = a.union(predictedBox(target, after)).grown(expansion, expansion, expansion);
-                    HitResult targetHit = swept.clip(start, end);
+                    HitResult targetHit = bounds.clip(start, end);
                     hit = targetHit == null ? null : targetHit.facePos;
                 }
-                if (hit != null
+                boolean hitsTarget = hit != null
                         && (obstruction == null
-                                || start.squaredDistanceTo(hit) <= start.squaredDistanceTo(obstruction.facePos))) {
-                    if (preview) path.add(hit);
-                    return new Trace(true, false, path, hit);
-                }
-                if (obstruction != null) {
-                    if (preview) path.add(obstruction.facePos);
-                    return new Trace(false, true, path, obstruction.facePos);
+                                || start.squaredDistanceTo(hit) <= start.squaredDistanceTo(obstruction.facePos));
+                if (hitsTarget || obstruction != null) {
+                    Vec3d impact = hitsTarget ? hit : obstruction.facePos;
+                    if (preview) path.add(impact);
+                    return new Trace(!hitsTarget, path, impact);
                 }
                 if (preview) path.add(end);
                 start = end;
@@ -1795,7 +1734,7 @@ public final class AutoAim extends Module {
                 vy = vy * projectile.drag - projectile.gravity;
                 vz *= projectile.drag;
             }
-            return new Trace(false, false, path, null);
+            return new Trace(false, path, null);
         }
 
         private static Vec3d movingHit(
@@ -1834,12 +1773,12 @@ public final class AutoAim extends Module {
 
         private static AimResult blockedBow(Candidate candidate) {
             return candidate == null
-                    ? new AimResult(AimResult.Type.BLOCKED, 0, 0, 0, 0, null, null, 0)
+                    ? new AimResult(AimResult.Type.BLOCKED, 0, 0, 0, null, null, 0)
                     : result(AimResult.Type.BLOCKED, candidate, 0);
         }
 
         private static AimResult impossible() {
-            return new AimResult(AimResult.Type.IMPOSSIBLE, 0, 0, 0, 0, null, null, 0);
+            return new AimResult(AimResult.Type.IMPOSSIBLE, 0, 0, 0, null, null, 0);
         }
 
         private static AimResult result(AimResult.Type type, Candidate candidate, int charge) {
@@ -1848,22 +1787,20 @@ public final class AutoAim extends Module {
                     candidate.yaw,
                     candidate.pitch,
                     candidate.travelTicks,
-                    candidate.prediction.getConfidence(),
                     candidate.prediction,
                     candidate.aimPoint,
                     charge);
         }
 
         private enum Projectile {
-            BOW(0.99, 0.05, 0.3, 70),
-            ROD(0.92, 0.04, 0.3, 35);
-            final double drag, gravity, expansion;
+            BOW(0.99, 0.05, 70),
+            ROD(0.92, 0.04, 35);
+            final double drag, gravity;
             final int maxTicks;
 
-            Projectile(double drag, double gravity, double expansion, int maxTicks) {
+            Projectile(double drag, double gravity, int maxTicks) {
                 this.drag = drag;
                 this.gravity = gravity;
-                this.expansion = expansion;
                 this.maxTicks = maxTicks;
             }
         }
@@ -1888,15 +1825,18 @@ public final class AutoAim extends Module {
         }
 
         private static final class Trace {
-            final boolean hits, blocked;
+            final boolean blocked;
             final List<Vec3d> path;
             final Vec3d hit;
 
-            Trace(boolean hits, boolean blocked, List<Vec3d> path, Vec3d hit) {
-                this.hits = hits;
+            Trace(boolean blocked, List<Vec3d> path, Vec3d hit) {
                 this.blocked = blocked;
                 this.path = path;
                 this.hit = hit;
+            }
+
+            boolean hitTarget() {
+                return this.hit != null && !this.blocked;
             }
         }
 
