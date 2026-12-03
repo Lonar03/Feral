@@ -28,7 +28,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pool.party.feral.event.PostMotionEvent;
 import pool.party.feral.event.PostUpdateEvent;
 import pool.party.feral.event.PreMotionEvent;
-import pool.party.feral.event.PreMovementPacketEvent;
 import pool.party.feral.event.PreUpdateEvent;
 import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.module.ModuleManager;
@@ -179,7 +178,6 @@ public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
             this.sentSneaking = flag1;
         }
 
-        ForgeEvents.MinecraftForge.EVENT_BUS.post(new PreMovementPacketEvent());
         if (this.isCamera() || Freecam.freeEntity != null) {
             if (PreMotionEvent.setRenderYaw()) {
                 RotationUtils.setRenderYaw(preMotionEvent.getYaw());

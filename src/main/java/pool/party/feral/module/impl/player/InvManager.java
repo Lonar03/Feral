@@ -129,7 +129,9 @@ public class InvManager extends Module {
         if (this.handledTick) return;
         this.handledTick = true;
         SurvivalInventoryScreen screen = openInventory();
-        if (screen == null || AutoToss.ownsInventory()) {
+        if (screen == null
+                || AutoToss.ownsInventory()
+                || ModuleManager.noReload != null && ModuleManager.noReload.ownsInventory()) {
             this.outsideInventory();
             this.clearScreen();
             this.manualScreen = null;
@@ -145,7 +147,7 @@ public class InvManager extends Module {
         boolean manual = this.manualScreen == screen || Mouse.isButtonDown(0) || Mouse.isButtonDown(1);
         this.manualScreen = null;
         if (manual
-                || ModuleManager.invmove != null && !ModuleManager.invmove.allowsVanillaMenuAutomation()
+                || ModuleManager.invWalk != null && !ModuleManager.invWalk.allowsVanillaMenuAutomation()
                 || Feral.lagHandler != null && Feral.lagHandler.isBuffering()) {
             return;
         }

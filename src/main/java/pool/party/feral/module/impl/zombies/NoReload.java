@@ -87,6 +87,10 @@ public class NoReload extends Module {
         this.step = Step.IDLE;
     }
 
+    public boolean ownsInventory() {
+        return this.step != Step.IDLE;
+    }
+
     @SubscribeEvent
     public void onClientTick(ClientTickEvent event) {
         if (event.phase != Phase.START || !Utils.nullCheck()) {
@@ -121,10 +125,10 @@ public class NoReload extends Module {
             return;
         }
 
+        this.next(Step.PRESS_GUN_KEY);
         mc.player.networkHandler.sendPacket(
                 new ClientStatusC2SPacket(ClientStatusC2SPacket.Status.OPEN_INVENTORY_ACHIEVEMENT));
         mc.openScreen(new SurvivalInventoryScreen(mc.player));
-        this.next(Step.PRESS_GUN_KEY);
     }
 
     private void advance() {

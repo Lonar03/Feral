@@ -16,9 +16,11 @@ public class MixinGuiContainer {
                             value = "INVOKE",
                             target = "Lnet/minecraft/client/entity/living/player/LocalClientPlayerEntity;closeMenu()V"),
             cancellable = true)
-    private void feral$keepInventoryOnKey(char typedChar, int keyCode, CallbackInfo ci) {
-        if (ModuleManager.keepInventory != null
-                && ModuleManager.keepInventory.handleCloseKey((InventoryMenuScreen) (Object) this, keyCode)) {
+    private void feral$handleInventoryCloseKey(char typedChar, int keyCode, CallbackInfo ci) {
+        InventoryMenuScreen screen = (InventoryMenuScreen) (Object) this;
+        if (ModuleManager.keepInventory != null && ModuleManager.keepInventory.handleCloseKey(screen, keyCode)) {
+            ci.cancel();
+        } else if (ModuleManager.invWalk != null && ModuleManager.invWalk.handleCloseKey(screen, keyCode)) {
             ci.cancel();
         }
     }
