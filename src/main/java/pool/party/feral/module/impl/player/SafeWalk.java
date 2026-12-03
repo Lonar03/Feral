@@ -1281,7 +1281,7 @@ public final class SafeWalk extends Module {
         }
 
         private synchronized boolean isServerGui() {
-            return serverGui && !(ModuleManager.invmove != null && ModuleManager.invmove.canInteractInServerGui());
+            return serverGui;
         }
 
         @SubscribeEvent

@@ -195,7 +195,7 @@ public class AutoToss extends Module {
 
     // ---- toss flow --------------------------------------------------------
 
-    static boolean ownsInventory() {
+    public static boolean ownsInventory() {
         AutoToss module = (AutoToss) ModuleManager.getModule(AutoToss.class);
         return module != null && module.isEnabled() && module.tossing;
     }

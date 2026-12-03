@@ -48,7 +48,7 @@ import pool.party.feral.module.impl.movement.Boost;
 import pool.party.feral.module.impl.movement.Dolphin;
 import pool.party.feral.module.impl.movement.Fly;
 import pool.party.feral.module.impl.movement.InstantStop;
-import pool.party.feral.module.impl.movement.InvMove;
+import pool.party.feral.module.impl.movement.InvWalk;
 import pool.party.feral.module.impl.movement.Jump45;
 import pool.party.feral.module.impl.movement.KeepSprint;
 import pool.party.feral.module.impl.movement.LongJump;
@@ -174,7 +174,7 @@ public class ModuleManager {
     public static NickBot nickBot;
     public static FastPlace fastPlace;
     public static MurderMystery murderMystery;
-    public static InvMove invmove;
+    public static InvWalk invWalk;
     public static SkyWars skyWars;
     public static AntiFireball antiFireball;
     public static BedAura bedAura;
@@ -305,7 +305,7 @@ public class ModuleManager {
         this.addModule(new Boost());
         this.addModule(new Dolphin());
         this.addModule(fly = new Fly());
-        this.addModule(invmove = new InvMove());
+        this.addModule(invWalk = new InvWalk());
         this.addModule(keepSprint = new KeepSprint());
         this.addModule(longJump = new LongJump());
         this.addModule(noSlow = new NoSlow());

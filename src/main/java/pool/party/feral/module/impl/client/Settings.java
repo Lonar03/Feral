@@ -1,7 +1,5 @@
 package pool.party.feral.module.impl.client;
 
-import net.minecraft.client.gui.screen.game.ChatScreen;
-import net.minecraft.client.gui.screen.game.inventory.SurvivalInventoryScreen;
 import pool.party.feral.Feral;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
@@ -126,11 +124,5 @@ public class Settings extends Module {
         }
 
         Utils.sendMessage(message);
-    }
-
-    public static boolean inInventory() {
-        return mc.screen instanceof SurvivalInventoryScreen
-                ? true
-                : mc.screen instanceof ChatScreen && setChatAsInventory.isToggled();
     }
 }
