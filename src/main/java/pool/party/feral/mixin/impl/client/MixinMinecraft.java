@@ -1,5 +1,7 @@
 package pool.party.feral.mixin.impl.client;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.client.gui.screen.Screen;
@@ -9,6 +11,7 @@ import net.minecraft.network.packet.c2s.play.ArmSwingC2SPacket;
 import net.minecraft.world.HitResult;
 import org.lwjgl.input.Keyboard;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.At.Shift;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -135,10 +138,25 @@ public class MixinMinecraft {
         }
     }
 
+    @Unique
+    private boolean feral$vanillaUse;
+
+    @WrapOperation(method = "tick", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;doUse()V"))
+    private void feral$markVanillaUse(Minecraft client, Operation<Void> original) {
+        this.feral$vanillaUse = true;
+        try {
+            original.call(client);
+        } finally {
+            this.feral$vanillaUse = false;
+        }
+    }
+
     @Inject(method = "doUse", at = @At("HEAD"), cancellable = true)
     public void injectRightClickMouse(CallbackInfo ci) {
+        boolean vanillaInput = this.feral$vanillaUse;
+        this.feral$vanillaUse = false;
         if (ModuleManager.bedDefense != null) ModuleManager.bedDefense.refreshManualPick();
-        RightClickMouseEvent event = new RightClickMouseEvent();
+        RightClickMouseEvent event = new RightClickMouseEvent(vanillaInput);
         ForgeEvents.MinecraftForge.EVENT_BUS.post(event);
         if (event.isCanceled()) {
             ci.cancel();
