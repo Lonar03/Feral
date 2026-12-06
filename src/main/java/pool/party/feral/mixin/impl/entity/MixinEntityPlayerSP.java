@@ -379,7 +379,9 @@ public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
             this.setSprinting(true);
         }
 
-        boolean sneakHeld = this.minecraft.options.sneakKey.isPressed() || this.input.sneaking && SafeWalk.ownsSneak();
+        boolean sneakHeld = this.input.sneaking && SafeWalk.ownsSneak()
+                || this.minecraft.options.sneakKey.isPressed()
+                        && (ModuleManager.scaffoldAdjust == null || !ModuleManager.scaffoldAdjust.isJumpTellyActive());
         if (this.isSprinting()
                 && (!sprintDirectionAllowed
                         || !flag3

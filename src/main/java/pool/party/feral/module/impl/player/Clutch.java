@@ -152,6 +152,37 @@ public class Clutch extends Module {
                 && mc.player.ticks <= this.voidRescueUntil;
     }
 
+    boolean ownsVoidRescue() {
+        return this.hasVoidRescueRequest()
+                || this.voidRescueAim && this.voidRescuePlayer != null && this.voidRescuePlayer == mc.player;
+    }
+
+    private boolean tellyHasPriority() {
+        return ModuleManager.scaffoldAdjust != null
+                && ModuleManager.scaffoldAdjust.isJumpTellyFlight()
+                && !this.ownsVoidRescue();
+    }
+
+    private boolean yieldToTelly() {
+        if (!this.tellyHasPriority()) return false;
+
+        if (this.placing
+                || this.resetting
+                || this.hasAim
+                || this.placeQueued
+                || this.slotWasSwapped
+                || this.autoClickerWasOn
+                || this.plannedSlot != -1) {
+            this.resetPlacement();
+        }
+        this.autoClutchActive = false;
+        this.autoClutchChecking = false;
+        this.autoClutchLandedGuard = false;
+        this.autoClutchCheckCounter = 0;
+        if (mc.player != null) this.prevHurtTime = mc.player.damagedTimer;
+        return true;
+    }
+
     private void discardStaleVoidRescue() {
         if (this.voidRescuePlayer != null && this.voidRescuePlayer != mc.player) {
             if (this.voidRescueAim) this.resetPlacement();
@@ -179,6 +210,7 @@ public class Clutch extends Module {
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onClientRotation(ClientRotationEvent e) {
         this.discardStaleVoidRescue();
+        if (this.yieldToTelly()) return;
         boolean rescue = this.hasVoidRescueRequest();
         if (!rescue && !this.voidRescueAim) {
             this.releaseVoidRescue();
@@ -244,6 +276,7 @@ public class Clutch extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onPreUpdate(PreUpdateEvent e) {
+        if (this.yieldToTelly()) return;
         if (Utils.nullCheck() && this.placeQueued) {
             this.placeQueued = false;
             if (this.voidRescueAim ? this.hasVoidRescueRequest() && mc.screen == null : this.canClutchHere()) {
@@ -270,6 +303,7 @@ public class Clutch extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGHEST)
     public void onMouse(ForgeEvents.MouseEvent e) {
+        if (this.yieldToTelly()) return;
         if ((this.placing || this.resetting || this.hasAim) && e.button > -1) {
             int keyCode = e.button - 100;
             if (keyCode == mc.options.attackKey.getKeyCode() || keyCode == mc.options.useKey.getKeyCode()) {
@@ -279,6 +313,7 @@ public class Clutch extends Module {
     }
 
     public boolean isActiveWindow() {
+        if (this.tellyHasPriority()) return false;
         return (this.isEnabled() || this.voidRescueAim)
                 && (this.placing || this.resetting || this.hasAim || this.placeQueued);
     }

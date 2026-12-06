@@ -80,11 +80,20 @@ public class ScaffoldAdjust extends Module {
     private static final int ROTATION_MODE_ORGANIC = 3;
     private static final int ROTATION_MODE_INSTANT = 4;
     private static final String[] MODES = new String[] {"Normal", "Hypixel"};
+    private static final String[] TELLY_MODES = new String[] {"Standard", "Legit Telly"};
     private static final String[] NO_ASCEND_MODES = new String[] {"Flat", "Buffer"};
     private static final String[] ROTATION_MODES = new String[] {"Linear", "Distributed", "Step", "Organic", "Instant"};
     private static final String[] TOWER_MOVEMENTS = new String[] {"Normal", "Stop", "Center"};
     private static final float[] BACK_WEIGHTS = new float[] {0.17F, 0.66F, 0.17F};
+    private static final float[] TELLY_BACK_WEIGHTS = new float[] {0.28F, 0.72F};
+    private static final float[] TELLY_DIAGONAL_BACK_WEIGHTS = new float[] {0.5F, 0.5F};
+    private static final RotModel TELLY_APPROACH_TURN = new LinearAngle(72.0);
+    private static final RotModel TELLY_SWEEP_TURN = new LinearAngle(24.0);
     private static final float[] FORWARD_WEIGHTS = new float[] {0.4F, 0.6F};
+    private static final int JUMP_TELLY_APPROACH_TICKS = 5;
+    private static final int JUMP_TELLY_PLACE_TICKS = 4;
+    private static final int JUMP_TELLY_LOOKAHEAD_TICKS = 8;
+    private static final double TELLY_TOUCHDOWN = 2.9;
     private static final Random RANDOM = new Random();
     // Adjust: ServiceUtil.movementAdjustment, a random double rolled once per session
     private static final double MOVEMENT_ADJUSTMENT = RANDOM.nextDouble();
@@ -100,6 +109,8 @@ public class ScaffoldAdjust extends Module {
 
     // ---------------------------------------------------------------- settings
     private final SliderSetting mode;
+    private final ButtonSetting jumpTelly;
+    private final SliderSetting tellyMode;
     private final ButtonSetting rotationsEnabled;
     private final SliderSetting rotationMode;
     private final SliderSetting maxAngle;
@@ -132,8 +143,7 @@ public class ScaffoldAdjust extends Module {
     // ---------------------------------------------------------------- state (ScaffoldModule)
     private Target placement;
     private Target lastPlacement;
-    private BlockPos lastPlacePos;
-    private BlockPos lastPlaceBox;
+    private Target renderedPlacement;
     private Target predicted;
     private float targetYaw;
     private float targetPitch;
@@ -165,9 +175,19 @@ public class ScaffoldAdjust extends Module {
     private BlockPos lastGroundSupport;
     private int stageTicks;
     private int forwardTicks;
+    private float lastForwardYaw;
     private boolean towering;
     // Normal mode tower
     private boolean placedUp;
+    // Jump Telly
+    private boolean jumpTellyApproach;
+    private LocalClientPlayerEntity jumpTellyPlayer;
+    private int jumpTellyFeetY;
+    private boolean jumpTellyPlaced;
+    private int jumpTellyLandingTicks;
+    private boolean jumpTellySweep;
+    private Target jumpTellySweepAim;
+    private TellyAim tellyAim;
     // PlacementTracker
     private final List<Record> records = new ArrayList<>();
     private Vec3d pendingPos;
@@ -182,6 +202,8 @@ public class ScaffoldAdjust extends Module {
         super("Scaffold (Adjust)", Module.category.player);
         this.registerSetting(new DescriptionSetting("Adjust's scaffold"));
         this.registerSetting(this.mode = new SliderSetting("Mode", 1, MODES));
+        this.registerSetting(this.jumpTelly = new ButtonSetting("Jump Telly", false, "Telly on jump"));
+        this.registerSetting(this.tellyMode = new SliderSetting("Telly mode", 0, TELLY_MODES));
         GroupSetting rotations = new GroupSetting("Rotations");
         this.registerSetting(rotations);
         this.registerSetting(this.rotationsEnabled = new ButtonSetting(rotations, "Enabled", true));
@@ -244,7 +266,9 @@ public class ScaffoldAdjust extends Module {
         this.driftIntensity.setVisible(!this.isHypixel() && rotationMode == 3, this);
         this.jitterIntensity.setVisible(!this.isHypixel() && rotationMode == 3, this);
         this.extend.setVisible(!this.isHypixel(), this);
-        this.ascendOnJump.setVisible(!this.isHypixel(), this);
+        this.jumpTelly.setVisible(this.isHypixel(), this);
+        this.tellyMode.setVisible(this.isHypixel() && this.jumpTelly.isToggled(), this);
+        this.ascendOnJump.setVisible(!this.isHypixel() || this.jumpTelly.isToggled(), this);
         this.towerMovement.setVisible(!this.isHypixel(), this);
         this.unSneakDelay.setVisible(this.safeWalkSneak.isToggled(), this);
         this.earlySneak.setVisible(this.safeWalkSneak.isToggled(), this);
@@ -305,12 +329,15 @@ public class ScaffoldAdjust extends Module {
     }
 
     private void resetState() {
+        this.jumpTellyApproach = false;
+        this.jumpTellyPlayer = null;
+        this.jumpTellyPlaced = false;
+        this.tellyAim = null;
         this.placeReady = false;
         this.ticksSincePlace = 100;
         this.placement = null;
         this.lastPlacement = null;
-        this.lastPlacePos = null;
-        this.lastPlaceBox = null;
+        this.renderedPlacement = null;
         this.predicted = null;
         this.hasAngles = false;
         this.firstTurn = false;
@@ -359,10 +386,153 @@ public class ScaffoldAdjust extends Module {
         }
         this.requested = false;
         this.nextRotation = null;
-        this.tickTower();
+        boolean continuingTelly = this.jumpTellyApproach
+                || this.jumpTellyPlayer == player && player.onGround && player.y >= this.jumpTellyFeetY;
+        this.jumpTellyApproach = false;
+        boolean tellyFlight = this.isJumpTellyFlight();
+        boolean legitTelly = this.tellyMode.getInput() == 1.0;
+        if (!tellyFlight) {
+            LocalClientPlayerEntity previousTellyPlayer = this.jumpTellyPlayer;
+            boolean correct = previousTellyPlayer == player && this.needsTellyCorrection(player);
+            this.jumpTellyPlayer = null;
+            this.jumpTellyPlaced = false;
+            this.jumpTellyApproach = this.approachesJumpTellyEdge(player, continuingTelly);
+            if (!this.jumpTellyApproach || !legitTelly) {
+                this.tellyAim = null;
+            } else if (this.tellyAim == null || previousTellyPlayer != null) {
+                this.tellyAim = new TellyAim(this.targetPitch, correct);
+            }
+        } else if (this.voidRescueActive()) {
+            this.jumpTellyPlayer = null;
+            this.tellyAim = null;
+            return;
+        } else if (!legitTelly) {
+            this.tellyAim = null;
+        } else if (this.tellyAim != null) {
+            this.tellyAim.airborneFootprint = player.getShape();
+        }
+        if (tellyFlight || this.jumpTellyApproach) {
+            this.towering = false;
+            this.towerKeyOnGround = false;
+        } else {
+            this.tickTower();
+        }
         this.onTick();
         this.finishRotation();
         this.onPlaceStage();
+    }
+
+    private boolean needsTellyCorrection(LocalClientPlayerEntity player) {
+        if (this.tellyAim == null || this.tellyAim.airborneFootprint == null || !player.onGround) {
+            return false;
+        }
+        if (player.y == this.jumpTellyFeetY) {
+            return true;
+        }
+        if (player.y != this.jumpTellyFeetY + 1) {
+            return false;
+        }
+        // Only a narrow contact at touchdown counts. Forward motion afterward can leave the step normally.
+        Box footprint = this.tellyAim.airborneFootprint;
+        double overlap = 0.0;
+        for (BlockPos block : this.tellyAim.raisedBlocks) {
+            if (hasCollision(block)) {
+                overlap = Math.max(overlap, landingOverlap(footprint, block));
+            }
+        }
+        return overlap > 0.0 && overlap < 0.05;
+    }
+
+    private static double landingOverlap(Box footprint, BlockPos step) {
+        double overlapX = Math.min(footprint.maxX, step.getX() + 1.0) - Math.max(footprint.minX, step.getX());
+        double overlapZ = Math.min(footprint.maxZ, step.getZ() + 1.0) - Math.max(footprint.minZ, step.getZ());
+        return Math.min(overlapX, overlapZ);
+    }
+
+    private boolean isJumpTellyAvailable() {
+        return this.isEnabled()
+                && this.isHypixel()
+                && this.jumpTelly.isToggled()
+                && this.autoJump.isToggled()
+                && this.ascendOnJump.isToggled()
+                && this.rotationsEnabled.isToggled()
+                && Utils.nullCheck()
+                && mc.focused
+                && mc.screen == null
+                && Freecam.freeEntity == null
+                && mc.player.vehicle == null
+                && !mc.player.abilities.flying
+                && !mc.player.isInWater()
+                && !mc.player.isInLava();
+    }
+
+    private boolean approachesJumpTellyEdge(LocalClientPlayerEntity player, boolean continuing) {
+        if (!player.onGround
+                || !mc.options.jumpKey.isPressed()
+                || !this.isMoving()
+                || !this.isJumpTellyAvailable()
+                || this.rejectTicks >= 1
+                || !this.canPlaceNow()
+                || player.hasStatusEffect(StatusEffect.SPEED)
+                || player.hasStatusEffect(StatusEffect.JUMP_BOOST)
+                || this.voidRescueActive()) {
+            return false;
+        }
+        double feetY = player.getShape().minY;
+        int level = (int) Math.round(feetY);
+        if (level >= 255
+                || Math.abs(feetY - level) > 1.0E-6
+                || isColliding(player.getShape().moved(0.0, 1.0, 0.0))) {
+            return false;
+        }
+        if (!this.isUsableBlock(player.getDisplayItemInHand())
+                && (!this.changeSlot.isToggled() || this.getBlockCount() == 0)) {
+            return false;
+        }
+        // Walk the intended route without jumping to see if Scaffold has a gap to extend across.
+        SimulatedPlayer sim = SimulatedPlayer.forWalkingPreview(tellyMovementKeys());
+        int lookahead = continuing ? JUMP_TELLY_LOOKAHEAD_TICKS : JUMP_TELLY_APPROACH_TICKS;
+        for (int tick = 0; tick < lookahead; tick++) {
+            sim.tick();
+        }
+        Box next = sim.getEntityBoundingBox();
+        Vec3d pos = sim.getPos();
+        if (next.minY > level + 1.0E-6 || !canReplace(new BlockPos(pos.x, level - 1, pos.z))) {
+            return false;
+        }
+        // Keep a chain armed when the intended path leaves the deck even if slowed feet still overlap it.
+        if (continuing) {
+            return true;
+        }
+        // Check the final horizontal footprint, since onGround is resolved before that movement.
+        Box support = new Box(next.minX, level - 1.0E-6, next.minZ, next.maxX, level, next.maxZ);
+        return !isColliding(support);
+    }
+
+    private boolean hasManualJumpInput() {
+        // The bind arms the landing step, but the normal auto-jump still decides when to jump.
+        return mc.options.jumpKey.isPressed() && !this.isJumpTellyActive();
+    }
+
+    boolean isJumpTellyFlight() {
+        return this.jumpTellyPlayer != null
+                && this.jumpTellyPlayer == mc.player
+                && !mc.player.onGround
+                && mc.player.getShape().minY > this.jumpTellyFeetY
+                && this.isJumpTellyAvailable();
+    }
+
+    public boolean isJumpTellyActive() {
+        return this.isJumpTellyFlight()
+                || this.jumpTellyApproach
+                        && mc.options.jumpKey.isPressed()
+                        && this.isJumpTellyAvailable()
+                        && mc.player.onGround;
+    }
+
+    private boolean voidRescueActive() {
+        Clutch clutch = (Clutch) ModuleManager.getModule(Clutch.class);
+        return clutch != null && clutch.ownsVoidRescue();
     }
 
     // Adjust: ScaffoldModule.onTick (PreClientTickEvent)
@@ -371,9 +541,18 @@ public class ScaffoldAdjust extends Module {
         this.placement = null;
         this.removeExpired();
         this.noAscendActive = this.isNoAscendActive(true);
-        Integer ground = this.predict(this.currentRotation(this.targetYaw, this.targetPitch));
-        boolean nearGround = ground != null && ground < 5;
-        boolean hasBlock = this.selectBlock(nearGround);
+        // Pick a stack before takeoff so the five placements can share it.
+        boolean sweptSlot = this.tellyAim != null
+                && this.canPlaceNow()
+                && this.selectBlock(
+                        true,
+                        !player.abilities.creativeMode
+                                        && this.tellyAim.foundation == null
+                                        && this.isStraightTellyInput()
+                                ? 5
+                                : 1);
+        Integer ground = this.predict();
+        boolean hasBlock = sweptSlot || this.selectBlock(ground != null && ground < 5);
         if (hasBlock) {
             this.validSlotTicks++;
             // Adjust waits one extra tick after switching on Hypixel
@@ -395,11 +574,12 @@ public class ScaffoldAdjust extends Module {
                         this.startSneak();
                     }
                 }
-                if (ground != null && ground <= this.getExtend()) {
+                if (ground != null
+                        && ground <= this.getExtend()
+                        && !(this.jumpTellyApproach && this.isStraightSprintTelly())) {
                     this.placement = this.predicted;
                     if (this.placement != null) {
-                        this.lastPlacePos = this.placement.pos;
-                        this.lastPlaceBox = this.placement.placedPos;
+                        this.renderedPlacement = this.placement;
                     }
                 }
             }
@@ -409,15 +589,34 @@ public class ScaffoldAdjust extends Module {
 
         boolean rotatedThisTick = false;
         if (this.isRotationWindowActive() && this.rotationsEnabled.isToggled()) {
-            boolean lookForward = this.shouldLookForward();
+            boolean tellyTarget =
+                    this.jumpTellyLandingTicks > 0 && (this.placement != null || this.jumpTellySweepAim != null);
+            boolean needsBackTurn = tellyTarget && (this.tellyAim != null || !this.isJumpTellyStep(this.placement));
+            boolean lookForward = this.shouldLookForward(needsBackTurn);
             boolean airborne = player.onGround || this.willLandOnBlock(player.velocityY) || lookForward;
             if (player.onGround) {
                 this.firstTurn = true;
             }
             boolean forward = this.shouldRotateForward(!airborne);
-            if (forward && airborne) {
-                this.rotateTowardsMovement(this.getForwardRotationModel(), this.targetPitch, 0.3F);
-                this.fastForward = true;
+            if (this.placement != null && this.jumpTellySweep) {
+                // This target already resolved the exact ray within the sweep's turn limit.
+                this.rotateTo(Instant.INSTANCE, this.placement.yaw, this.placement.pitch);
+                rotatedThisTick = true;
+            } else if (this.jumpTellySweepAim != null) {
+                this.rotateTo(TELLY_SWEEP_TURN, this.jumpTellySweepAim.yaw, this.jumpTellySweepAim.pitch);
+                this.targetYaw = this.nextRotation[0];
+                this.targetPitch = this.nextRotation[1];
+                rotatedThisTick = true;
+            } else if (forward && airborne && !tellyTarget) {
+                this.rotateTowardsMovement(this.getForwardRotationModel());
+                if (this.tellyAim != null && this.isJumpTellyFlight() && !this.canTurnAwayFromTelly()) {
+                    this.rotateTo(Instant.INSTANCE, this.serverYaw(), this.serverPitch());
+                    this.startBackTurn();
+                    this.fastForward = false;
+                    rotatedThisTick = true;
+                } else {
+                    this.fastForward = true;
+                }
             } else {
                 if (!forward) {
                     this.fastForward = false;
@@ -460,8 +659,7 @@ public class ScaffoldAdjust extends Module {
             }
         }
         if (this.placeReady && this.placement != null) {
-            this.lastPlacePos = this.placement.pos;
-            this.lastPlaceBox = this.placement.placedPos;
+            this.renderedPlacement = this.placement;
             this.handlePlacement(this.placement);
         }
     }
@@ -475,29 +673,56 @@ public class ScaffoldAdjust extends Module {
         if (!BlockUtils.canPlaceBlockOnSide(held, target.pos, target.facing)) {
             return;
         }
+        BlockItem item = (BlockItem) held.getItem();
+        BlockPos placedPos = target.placedPos;
+        boolean highTop = this.jumpTellySweep && placedPos.getY() > this.jumpTellyFeetY;
+        boolean raised;
+        if (this.jumpTellySweep && !highTop) {
+            TellyPlacement.Landing landing =
+                    this.predictTellySweep(this.newJumpTellySim(target.yaw, target.pitch, placedPos), target, item);
+            if (landing == null) {
+                return;
+            }
+            raised = landing.landsOver(placedPos);
+        } else {
+            raised = this.isJumpTellyStep(target);
+            if (raised && !this.willLandOnJumpTellyBlock(target, item)) {
+                return;
+            }
+        }
         boolean placed =
                 mc.interactionManager.useBlock(player, mc.world, held, target.pos, target.facing, target.facePos);
         if (placed) {
+            if ((raised || this.tellyAim != null) && hasCollision(placedPos)) {
+                this.jumpTellyPlaced |= raised;
+                if (highTop) {
+                    this.tellyAim.capPlaced = true;
+                } else if (this.tellyAim != null && (this.jumpTellySweep || raised)) {
+                    this.tellyAim.raisedBlocks.add(placedPos);
+                } else if (this.tellyAim != null
+                        && placedPos.getY() == this.jumpTellyFeetY - 1
+                        && this.isJumpTellyFlight()) {
+                    this.tellyAim.foundation = placedPos;
+                }
+            }
             if (this.clientsideSwing.isToggled()) {
                 player.swingArm();
             } else {
                 mc.getNetworkHandler().sendPacket(new ArmSwingC2SPacket());
             }
         }
-        this.lastPlacement = target;
-        if (this.isHypixel()) {
-            // Adjust: placementLimiter, nothing to do here
-        } else if (this.canTowerNow() && target.facing == Direction.UP) {
-            this.placedUp = true;
+        if (!this.jumpTellySweep || placed) {
+            if (!highTop) {
+                this.lastPlacement = target;
+            }
+            if (!this.isHypixel() && this.canTowerNow() && target.facing == Direction.UP) {
+                this.placedUp = true;
+            }
+            this.trackPlacement(target);
         }
-        this.trackPlacement(target);
     }
 
     // ================================================================ rotation handling
-
-    private float[] currentRotation(float yaw, float pitch) {
-        return new float[] {yaw, pitch};
-    }
 
     private float serverYaw() {
         return RotationUtils.serverRotations[0];
@@ -543,7 +768,9 @@ public class ScaffoldAdjust extends Module {
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onClientRotation(ClientRotationEvent e) {
-        if (this.nextRotation != null && Utils.nullCheck()) {
+        if (this.nextRotation != null
+                && Utils.nullCheck()
+                && !(this.jumpTellyPlayer == mc.player && this.voidRescueActive())) {
             e.claimExactRotations(this.nextRotation[0], this.nextRotation[1], false);
         }
     }
@@ -614,19 +841,63 @@ public class ScaffoldAdjust extends Module {
         } else {
             this.firstTurn = true;
         }
-        RotFn fn = rot -> applyModel(model, current, rot);
-        this.placement = this.recompute(this.placement, fn);
+        Target planned = this.placement;
+        this.placement = this.recompute(planned, rot -> applyModel(model, current, rot));
+        if (this.placement == null
+                && planned != null
+                && this.tellyAim != null
+                && this.jumpTellyLandingTicks > 0
+                && this.jumpTellyLandingTicks <= (this.isJumpTellyStep(planned) ? 1 : 2)) {
+            // A face can become reachable one tick before the block is needed. Finish the turn
+            // only if the new ray hits the planned cell; the landing check still controls the click.
+            this.placement = this.recompute(planned, rot -> applyModel(Instant.INSTANCE, current, rot));
+        }
         if (this.placement == null) {
             this.rotateTo(model, this.targetYaw, this.targetPitch);
             return;
         }
         if (this.useRaycast()) {
+            if (this.tellyAim != null && this.isJumpTellyFlight()) {
+                this.placement = this.varyTellyPlacement(this.placement, current);
+            }
             this.targetYaw = this.placement.yaw;
             this.targetPitch = this.placement.pitch;
             this.rotateTo(Instant.INSTANCE, this.targetYaw, this.targetPitch);
         } else {
             this.rotateTo(model, this.targetYaw, this.targetPitch);
         }
+    }
+
+    private Target varyTellyPlacement(Target target, float[] current) {
+        if (this.tellyAim.correcting) {
+            return target;
+        }
+        Vec3d eyes = mc.player.getEyePosition(1.0F);
+        boolean step = this.isJumpTellyStep(target);
+        ItemStack held = mc.player.getDisplayItemInHand();
+        Input originalInput = this.jumpTellyMovement(target.yaw, target.placedPos);
+        Set<BlockPos> targets = Collections.singleton(target.placedPos);
+        for (float scale = 1.0F; scale >= 0.25F; scale *= 0.5F) {
+            float[] wanted = {
+                target.yaw + this.tellyAim.placementYaw * scale, target.pitch + this.tellyAim.placementPitch * scale
+            };
+            Target varied = this.raycastPlacement(eyes, applyModel(Instant.INSTANCE, current, wanted), targets, null);
+            if (varied == null || !varied.pos.equals(target.pos) || varied.facing != target.facing) {
+                continue;
+            }
+            Input variedInput = this.jumpTellyMovement(varied.yaw, target.placedPos);
+            if (variedInput.movementForward != originalInput.movementForward
+                    || variedInput.movementSideways != originalInput.movementSideways) {
+                continue;
+            }
+            if (!step
+                    || held != null
+                            && held.getItem() instanceof BlockItem
+                            && this.willLandOnJumpTellyBlock(varied, (BlockItem) held.getItem())) {
+                return varied;
+            }
+        }
+        return target;
     }
 
     private int simulateRotationTicks(float[] target) {
@@ -647,25 +918,28 @@ public class ScaffoldAdjust extends Module {
         return 4;
     }
 
-    private void rotateTowardsMovement(RotModel model, float pitch, float yawSpread) {
+    private void rotateTowardsMovement(RotModel model) {
         float yaw = mc.player.yaw;
-        boolean back = mc.options.backKey.isPressed();
-        if (mc.options.forwardKey.isPressed() || back) {
-            if (back) {
-                yaw += 180.0F;
-            }
+        float pitch = this.targetPitch;
+        if (this.tellyAim != null) {
+            yaw = this.getMovementDirection(yaw) + this.tellyAim.forwardYaw;
+            pitch = this.tellyAim.forwardPitch;
         } else {
-            if (mc.options.leftKey.isPressed()) {
-                yaw -= 90.0F;
+            if (mc.options.backKey.isPressed()) {
+                yaw += 180.0F;
+            } else if (!mc.options.forwardKey.isPressed()) {
+                if (mc.options.leftKey.isPressed()) {
+                    yaw -= 90.0F;
+                }
+                if (mc.options.rightKey.isPressed()) {
+                    yaw += 90.0F;
+                }
             }
-            if (mc.options.rightKey.isPressed()) {
-                yaw += 90.0F;
-            }
+            yaw += (RANDOM.nextFloat() * 2.0F - 1.0F) * 0.3F;
+            pitch += (RANDOM.nextFloat() - 0.5F) * 0.03F;
         }
-        yaw += (RANDOM.nextFloat() * 2.0F - 1.0F) * yawSpread;
-        float randomPitch = pitch + (RANDOM.nextFloat() - 0.5F) * 0.03F;
         this.lastForwardYaw = yaw;
-        this.rotateTo(model, yaw, randomPitch);
+        this.rotateTo(model, yaw, pitch);
     }
 
     // ================================================================ checks
@@ -679,6 +953,17 @@ public class ScaffoldAdjust extends Module {
             return false;
         }
         return !mc.options.attackKey.isPressed();
+    }
+
+    private boolean canTurnAwayFromTelly() {
+        if (this.stage != Stage.RETURN) {
+            return true;
+        }
+        TellyPlacement.Landing landing = TellyPlacement.predict(
+                this.newJumpTellySim(this.nextRotation[0], this.nextRotation[1], this.lastPlacedPos()),
+                this.jumpTellyFeetY + 1,
+                JUMP_TELLY_PLACE_TICKS);
+        return landing != null && landing.supported;
     }
 
     private boolean willLandOnBlock(double dy) {
@@ -712,15 +997,13 @@ public class ScaffoldAdjust extends Module {
         if (isColliding(player.getShape().moved(0.0, 1.0, 0.0))) {
             return false;
         }
-        if (!mc.options.jumpKey.isPressed()) {
-            if (!this.isNoAscendActive(false) || !this.autoJump.isToggled()) {
-                return false;
-            }
+        if (!this.hasManualJumpInput() && (!this.isNoAscendActive(false) || !this.autoJump.isToggled())) {
+            return false;
         }
         if (!this.isMoving() || !this.isSprintKeyDown() || this.rejectTicks >= 1) {
             return false;
         }
-        return this.noAscendEnabled.isToggled();
+        return this.noAscendEnabled.isToggled() || this.isJumpTellyActive();
     }
 
     private boolean allowForwardTurn() {
@@ -728,7 +1011,7 @@ public class ScaffoldAdjust extends Module {
             return true;
         }
         // Hypixel mode: no ascend on jump is forced, so holding jump never turns forward
-        if (mc.options.jumpKey.isPressed()) {
+        if (this.hasManualJumpInput()) {
             return false;
         }
         if (!this.snap.isToggled()) {
@@ -739,7 +1022,7 @@ public class ScaffoldAdjust extends Module {
     }
 
     private boolean isNoAscendActive(boolean retainAirborne) {
-        if (!this.noAscendEnabled.isToggled() || this.hasPending()) {
+        if ((!this.noAscendEnabled.isToggled() && !this.isJumpTellyActive()) || this.hasPending()) {
             return false;
         }
         LocalClientPlayerEntity player = mc.player;
@@ -747,7 +1030,7 @@ public class ScaffoldAdjust extends Module {
             return false;
         }
         boolean force = retainAirborne && this.noAscendActive && !player.onGround;
-        if (mc.options.jumpKey.isPressed() && (this.isHypixel() || this.ascendOnJump.isToggled())) {
+        if (this.hasManualJumpInput() && (this.isHypixel() || this.ascendOnJump.isToggled())) {
             return false;
         }
         if (this.towering) {
@@ -825,28 +1108,37 @@ public class ScaffoldAdjust extends Module {
      */
     public double optimizeMoveDirection(double desired) {
         LocalClientPlayerEntity player = mc.player;
-        if (!this.centerMovement.isToggled()
-                || player == null
-                || this.stableYaw.isToggled() && player.onGround && !this.isJumpingInput()
-                || this.lastPlacement == null
-                || this.lastPlacement.placedPos == null) {
+        if (player == null || this.stableYaw.isToggled() && player.onGround && !this.isJumpingInput()) {
             return desired;
         }
-        BlockPos pos = this.lastPlacement.placedPos;
-        double dx = player.x - (pos.getX() + 0.5);
-        double dz = player.z - (pos.getZ() + 0.5);
+        return this.optimizeMoveDirection(desired, this.lastPlacedPos(), player.x, player.z);
+    }
+
+    private BlockPos lastPlacedPos() {
+        return this.lastPlacement == null ? null : this.lastPlacement.placedPos;
+    }
+
+    private double optimizeMoveDirection(double desired, BlockPos pos, double x, double z) {
+        if (!this.centerMovement.isToggled() || pos == null) {
+            return desired;
+        }
+        double dx = x - (pos.getX() + 0.5);
+        double dz = z - (pos.getZ() + 0.5);
+        if (this.tellyAim != null && this.isJumpTellyFlight() && this.isStraightTellyInput()) {
+            // Stay in the row's lane even after passing the center of the last block.
+            return tellyLaneYaw(desired, dx, dz, mc.player.getHorizontalFacing());
+        }
         if (Math.sqrt(dx * dx + dz * dz) <= 0.001) {
             return desired;
         }
-        float towardCenter = yawBetween(
-                new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5),
-                new Vec3d(player.x, player.y, player.z));
+        float towardCenter =
+                yawBetween(new Vec3d(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5), new Vec3d(x, 0.0, z));
         double difference = Math.abs(MathHelper.wrapDegrees(towardCenter - desired));
         return difference > 10.0 && difference <= 55.0 ? towardCenter : desired;
     }
 
     private boolean isJumpingInput() {
-        return mc.options.jumpKey.isPressed() || mc.player.input != null && mc.player.input.jumping;
+        return this.hasManualJumpInput() || mc.player.input != null && mc.player.input.jumping;
     }
 
     // Adjust: ScaffoldSettings.getExtend, Hypixel mode has no extend
@@ -870,11 +1162,18 @@ public class ScaffoldAdjust extends Module {
         return !sim.onGround;
     }
 
-    private boolean shouldLookForward() {
+    private boolean shouldLookForward(boolean needsTellySupport) {
         if (!this.isHypixel()) {
             return false;
         }
         if (!this.shouldRotateForward(false)) {
+            // Releasing sprint mid-jump should not interrupt an already-started placement turn.
+            if (this.tellyAim != null
+                    && !mc.player.onGround
+                    && this.stage == Stage.BACK
+                    && this.stageTicks < TELLY_BACK_WEIGHTS.length) {
+                return false;
+            }
             this.stage = Stage.NONE;
             this.stageTicks = 0;
             this.forwardTicks = 0;
@@ -893,6 +1192,12 @@ public class ScaffoldAdjust extends Module {
             }
             return false;
         }
+        if (needsTellySupport || this.isStraightSprintTelly() && this.tellyAim.isOpening()) {
+            if (this.stage != Stage.BACK) {
+                this.startBackTurn();
+            }
+            return false;
+        }
         switch (this.stage) {
             case BACK:
                 if (this.predictLandingTick() != null) {
@@ -903,16 +1208,14 @@ public class ScaffoldAdjust extends Module {
                 return false;
             case RETURN:
                 if (this.predictLandingTick() == null) {
-                    this.stage = Stage.BACK;
-                    this.stageTicks = 0;
-                    this.forwardTicks = 0;
+                    this.startBackTurn();
                     return false;
                 }
                 return true;
             default:
                 boolean outOfReach = !this.noAscendActive;
                 if (this.noAscendActive) {
-                    BlockPos lastPlaced = this.lastPlacement != null ? this.lastPlacement.placedPos : null;
+                    BlockPos lastPlaced = this.lastPlacedPos();
                     double reach = mc.interactionManager.getReach();
                     SimulatedPlayer sim = newSim(player.input);
                     Set<BlockPos> airColumns = new HashSet<>();
@@ -957,11 +1260,15 @@ public class ScaffoldAdjust extends Module {
                         return true;
                     }
                 }
-                this.stage = Stage.BACK;
-                this.stageTicks = 0;
-                this.forwardTicks = 0;
+                this.startBackTurn();
                 return false;
         }
+    }
+
+    private void startBackTurn() {
+        this.stage = Stage.BACK;
+        this.stageTicks = 0;
+        this.forwardTicks = 0;
     }
 
     private RotModel getForwardRotationModel() {
@@ -975,12 +1282,26 @@ public class ScaffoldAdjust extends Module {
         if (remaining >= 2) {
             return new Weighted(FORWARD_WEIGHTS, remaining);
         }
+        if (this.tellyAim != null && !mc.player.onGround && this.stage == Stage.RETURN) {
+            return TELLY_APPROACH_TURN;
+        }
         return Instant.INSTANCE;
     }
 
     private RotModel getPlaceRotationModel() {
-        if (this.isHypixel() && this.stage == Stage.BACK && this.stageTicks < 3 && !mc.player.onGround) {
-            return new Weighted(BACK_WEIGHTS, 3 - this.stageTicks);
+        if (this.isHypixel() && this.stage == Stage.BACK && !mc.player.onGround) {
+            float[] weights = this.tellyAim != null ? TELLY_BACK_WEIGHTS : BACK_WEIGHTS;
+            if (this.tellyAim != null && this.tellyAim.isOpening()) {
+                if (!this.isStraightTellyInput()) {
+                    // A diagonal can need one more side face. Share the opening turn across two ticks.
+                    weights = TELLY_DIAGONAL_BACK_WEIGHTS;
+                } else if (this.stageTicks > 0) {
+                    return TELLY_APPROACH_TURN;
+                }
+            }
+            if (this.stageTicks < weights.length) {
+                return new Weighted(weights, weights.length - this.stageTicks);
+            }
         }
         return null;
     }
@@ -993,7 +1314,7 @@ public class ScaffoldAdjust extends Module {
         if (player.isInWater() || player.isInLava() || player.hasStatusEffect(StatusEffect.JUMP_BOOST)) {
             return false;
         }
-        return mc.options.jumpKey.isPressed();
+        return this.hasManualJumpInput();
     }
 
     // Adjust: HypixelScaffoldMode.onMotion (MoveFlyingEvent post) / NormalScaffoldMode.onMotion
@@ -1051,14 +1372,19 @@ public class ScaffoldAdjust extends Module {
             return;
         }
         LocalClientPlayerEntity player = mc.player;
+        boolean tellyRequested = mc.options.jumpKey.isPressed() && this.isJumpTellyActive();
+        if (tellyRequested) {
+            e.setJump(false);
+        }
         // Adjust: ScaffoldModule.onMoveInput: auto jump while going flat (runs before the Hypixel jump hold below)
         boolean canAutoJump = this.isHypixel() ? this.rejectTicks < 1 : player.onGround && this.onGroundTicks >= 1;
-        if (this.isRotationWindowActive()
+        boolean autoJumping = this.isRotationWindowActive()
                 && this.noAscendActive
                 && !this.hasPending()
                 && !player.abilities.flying
                 && this.autoJump.isToggled()
-                && canAutoJump) {
+                && canAutoJump;
+        if (autoJumping) {
             ((IAccessorEntityLivingBase) player).setJumpTicks(0);
             e.setJump(true);
         }
@@ -1081,9 +1407,173 @@ public class ScaffoldAdjust extends Module {
             e.setForward(0.0F);
             e.setStrafe(0.0F);
         }
+        if (tellyRequested && autoJumping && e.isJump() && player.onGround && !this.voidRescueActive()) {
+            if (this.shouldWaitForTellyTakeoff(e)) {
+                e.setJump(false);
+                return;
+            }
+            this.jumpTellyPlayer = player;
+            this.jumpTellyFeetY = (int) Math.round(player.getShape().minY);
+            this.jumpTellyPlaced = false;
+            if (this.tellyAim != null && this.isStraightTellyInput()) {
+                this.tellyAim.takeoffDirection = player.getHorizontalFacing();
+            }
+        }
     }
 
-    private float lastForwardYaw;
+    private boolean shouldWaitForTellyTakeoff(PrePlayerInputEvent e) {
+        if (!this.isStraightSprintTelly() || this.nextRotation == null) {
+            return false;
+        }
+        LocalClientPlayerEntity player = mc.player;
+        Direction forward = player.getHorizontalFacing();
+        BlockPos support = new BlockPos(player.x, player.y - 1.0, player.z);
+        if (!hasCollision(support)) {
+            support = support.offset(forward.getOpposite());
+            BlockPos landedOn = this.lastPlacedPos();
+            if (!hasCollision(support) && landedOn != null) {
+                // A diagonal landing can carry the center off two edges in the landing tick.
+                if (landedOn.getY() == support.getY()
+                        && Math.abs(landedOn.getX() + 0.5 - player.x) < 1.2
+                        && Math.abs(landedOn.getZ() + 0.5 - player.z) < 1.2) {
+                    support = landedOn;
+                }
+            }
+        }
+        for (int step = 0; step < JUMP_TELLY_APPROACH_TICKS && hasCollision(support); step++) {
+            BlockPos gap = support.offset(forward);
+            if (canReplace(gap)) {
+                return this.prepareTellyTakeoff(gap, forward, e);
+            }
+            support = gap;
+        }
+        return false;
+    }
+
+    private boolean isStraightSprintTelly() {
+        return this.tellyAim != null && this.isStraightTellyInput() && this.shouldRotateForward(false);
+    }
+
+    private boolean prepareTellyTakeoff(BlockPos foundation, Direction forward, PrePlayerInputEvent e) {
+        float yaw = this.nextRotation[0];
+        Input input = this.jumpTellyMovement(yaw, this.lastPlacedPos());
+        SimulatedPlayer runway = SimulatedPlayer.forWalkingPreview(input);
+        runway.rotationYaw = yaw;
+        float backward = mc.player.yaw + (wrap(this.targetYaw - yaw) < 0.0F ? -1.0F : 1.0F) * 165.0F;
+        Vec3d center = new Vec3d(foundation).add(0.5, 0.0, 0.5);
+        Vec3d touchdown = this.previewTellyTakeoff(runway.fork(), center, forward, backward);
+        double error = tellyTakeoffError(touchdown, forward);
+        LocalClientPlayerEntity player = mc.player;
+        double approachAcross = tellyAcross(
+                player.x + 2.0 * player.velocityX - foundation.getX() - 0.5,
+                player.z + 2.0 * player.velocityZ - foundation.getZ() - 0.5,
+                forward);
+        double landingAcross = touchdown == null ? 0.0 : tellyAcross(touchdown.x, touchdown.z, forward);
+        boolean offLane = Math.abs(approachAcross) > 0.45;
+        double waitInwardError = Double.POSITIVE_INFINITY;
+        float inwardStrafe = 0.0F;
+        float takeoffStrafe = 0.0F;
+        if (touchdown != null
+                && (tellyAlong(touchdown, forward) > 3.12 || Math.abs(landingAcross) > 0.30 || offLane)
+                && input.movementForward > 0.0F
+                && input.movementSideways == 0.0F
+                && e.getStrafe() == 0.0F
+                && Math.abs(wrap(yaw - player.yaw)) < 5.0F) {
+            // A forward-diagonal stride can shorten the jump and pull it back into the lane.
+            double across = offLane ? approachAcross : landingAcross;
+            inwardStrafe = across > 0.0 ? -1.0F : 1.0F;
+            SimulatedPlayer inward = runway.fork();
+            inward.movementInput.movementSideways = inwardStrafe;
+            double direction = Math.toDegrees(RotationHelper.getDirection(player.yaw, e.getForward(), inwardStrafe));
+            RotationHelper.remapMovementToDirection(inward.movementInput, yaw, this.optimizeMoveDirection(direction));
+            if (inward.movementInput.movementForward > 0.0F) {
+                Vec3d adjusted = this.previewTellyTakeoff(inward.fork(), center, forward, backward);
+                double adjustedError = tellyTakeoffError(adjusted, forward) + 0.05;
+                if (adjustedError < error) {
+                    error = adjustedError;
+                    takeoffStrafe = inwardStrafe;
+                }
+                if (offLane) {
+                    inward.tick();
+                    if (isOnRunway(inward, player.y)) {
+                        inward.movementInput.movementSideways = input.movementSideways;
+                        inward.movementInput.movementForward = input.movementForward;
+                        Vec3d later = this.previewTellyTakeoff(inward, center, forward, backward);
+                        waitInwardError = tellyTakeoffError(later, forward) + 0.07;
+                    }
+                }
+            }
+        }
+        for (int wait = 1; wait <= JUMP_TELLY_APPROACH_TICKS; wait++) {
+            runway.tick();
+            if (!isOnRunway(runway, player.y)) {
+                break;
+            }
+            Vec3d later = this.previewTellyTakeoff(runway.fork(), center, forward, backward);
+            if (tellyTakeoffError(later, forward) + 0.05 * wait < Math.min(error, waitInwardError)) {
+                return true;
+            }
+        }
+        boolean waitInward = waitInwardError < error;
+        if (waitInward || takeoffStrafe != 0.0F) {
+            e.setStrafe(waitInward ? inwardStrafe : takeoffStrafe);
+        }
+        return waitInward;
+    }
+
+    private static boolean isOnRunway(SimulatedPlayer sim, double y) {
+        return sim.onGround && !sim.isCollidedHorizontally && sim.getPos().y == y;
+    }
+
+    private Vec3d previewTellyTakeoff(SimulatedPlayer sim, Vec3d center, Direction forward, float backward) {
+        double landingY = sim.getPos().y + 1.0;
+        sim.movementInput.jumping = true;
+        sim.tick();
+        sim.movementInput.jumping = false;
+        for (int tick = 0; tick < JUMP_TELLY_LOOKAHEAD_TICKS && !sim.onGround; tick++) {
+            Vec3d before = sim.getPos();
+            float delta = wrap(backward - sim.rotationYaw);
+            float turn = tick == 0 ? delta * TELLY_BACK_WEIGHTS[0] : MathHelper.clamp(delta, -72.0F, 72.0F);
+            sim.rotationYaw += turn;
+            sim.movementInput.movementForward = 1.0F;
+            sim.movementInput.movementSideways = 0.0F;
+            Vec3d offset = before.subtract(center);
+            double moveYaw = this.centerMovement.isToggled()
+                    ? tellyLaneYaw(mc.player.yaw, offset.x, offset.z, forward)
+                    : mc.player.yaw;
+            RotationHelper.remapMovementToDirection(sim.movementInput, sim.rotationYaw, moveYaw);
+            sim.tick();
+            if (sim.isCollidedHorizontally) {
+                break;
+            }
+            if (before.y >= landingY && sim.getPos().y <= landingY) {
+                return offset;
+            }
+        }
+        return null;
+    }
+
+    private static double tellyTakeoffError(Vec3d offset, Direction forward) {
+        if (offset == null) {
+            return Double.POSITIVE_INFINITY;
+        }
+        double along = tellyAlong(offset, forward);
+        double across = Math.abs(tellyAcross(offset.x, offset.z, forward));
+        // Favor reaching the last side over narrowing lateral drift on a short launch.
+        return Math.abs(along - TELLY_TOUCHDOWN) + Math.max(0.0, across - 0.25) + 2.0 * Math.max(0.0, 2.65 - along);
+    }
+
+    private static double tellyAlong(Vec3d offset, Direction forward) {
+        return offset.x * forward.getOffsetX() + offset.z * forward.getOffsetZ() + 0.5;
+    }
+
+    private static double tellyAcross(double dx, double dz, Direction forward) {
+        return dx * forward.getOffsetZ() - dz * forward.getOffsetX();
+    }
+
+    private static double tellyLaneYaw(double desired, double dx, double dz, Direction forward) {
+        return desired + MathHelper.clamp(tellyAcross(dx, dz, forward) * 55.0, -27.0, 27.0);
+    }
 
     @SubscribeEvent
     public void onPreMotion(PreMotionEvent e) {
@@ -1092,7 +1582,7 @@ public class ScaffoldAdjust extends Module {
         }
         LocalClientPlayerEntity player = mc.player;
         if (player.onGround) {
-            this.towerKeyOnGround = this.towerEnabled.isToggled() && mc.options.jumpKey.isPressed();
+            this.towerKeyOnGround = this.towerEnabled.isToggled() && this.hasManualJumpInput();
         }
         if (player.collidingVertically && !player.onGround) {
             this.keepBaseY = false;
@@ -1134,20 +1624,25 @@ public class ScaffoldAdjust extends Module {
     }
 
     private boolean selectBlock(boolean force) {
+        return this.selectBlock(force, 1);
+    }
+
+    private boolean selectBlock(boolean force, int preferredCount) {
         LocalClientPlayerEntity player = mc.player;
-        int held = player.inventory.selectedSlot;
-        if (this.isUsableBlock(player.inventory.getItem(held))) {
+        ItemStack held = player.inventory.getItem(player.inventory.selectedSlot);
+        boolean usable = this.isUsableBlock(held);
+        if (usable && held.size >= preferredCount) {
             return true;
         }
         if (!this.changeSlot.isToggled() || !force) {
-            return false;
+            return usable;
         }
         int best = Utils.bestHotbarSlot(this::isUsableBlock, stack -> stack.size);
-        if (best == -1) {
-            return false;
+        if (best != -1) {
+            player.inventory.selectedSlot = best;
+            return true;
         }
-        player.inventory.selectedSlot = best;
-        return true;
+        return usable;
     }
 
     @SubscribeEvent
@@ -1172,6 +1667,11 @@ public class ScaffoldAdjust extends Module {
         safeWalkRequest = this.safeWalkEnabled.isToggled()
                 && !this.safeWalkSneak.isToggled()
                 && (this.noAscendActive ? 1 : 0) < this.onGroundTicks;
+        if (this.isJumpTellyActive()) {
+            this.unsneakTicks = 0;
+            this.stopSneak();
+            return;
+        }
         if (ground == null) {
             this.stopSneak();
             return;
@@ -1186,12 +1686,15 @@ public class ScaffoldAdjust extends Module {
         }
         LocalClientPlayerEntity player = mc.player;
         BlockPos below = new BlockPos(player.x, player.y - 2.0, player.z);
-        if (canReplace(mc.world.getBlockState(below).getBlock(), below)) {
+        if (canReplace(below)) {
             this.startSneak();
         }
     }
 
     private void startSneak() {
+        if (this.isJumpTellyActive()) {
+            return;
+        }
         if (this.unsneakTicks == 0) {
             int delay = (int) this.unSneakDelay.getInput();
             this.unsneakTicks = delay < 1 ? 0 : jitter(delay);
@@ -1271,6 +1774,9 @@ public class ScaffoldAdjust extends Module {
         } else if (e.getPacket() instanceof PlayerMoveS2CPacket) {
             mc.executeTask(() -> {
                 this.towering = false;
+                this.jumpTellyApproach = false;
+                this.jumpTellyPlayer = null;
+                this.tellyAim = null;
             });
         }
     }
@@ -1321,9 +1827,57 @@ public class ScaffoldAdjust extends Module {
 
     // ================================================================ placement prediction (PlacementPredictor)
 
-    private Integer predict(float[] rotation) {
+    private Integer predict() {
+        float[] rotation = {this.targetYaw, this.targetPitch};
         this.predicted = null;
+        this.jumpTellyLandingTicks = 0;
+        this.jumpTellySweep = false;
+        this.jumpTellySweepAim = null;
         LocalClientPlayerEntity player = mc.player;
+        boolean tellyFlight = this.isJumpTellyFlight();
+        boolean hasRaisedRow = tellyFlight && this.tellyAim != null && !this.tellyAim.raisedBlocks.isEmpty();
+        TellyPlacement.Landing landing = null;
+        BlockPos center = this.lastPlacedPos();
+        if (tellyFlight && this.placeReady && this.canPlaceNow() && (!this.jumpTellyPlaced || this.tellyAim != null)) {
+            landing = TellyPlacement.predict(
+                    this.newJumpTellySim(this.serverYaw(), this.serverPitch(), center),
+                    this.jumpTellyFeetY + 1,
+                    JUMP_TELLY_LOOKAHEAD_TICKS);
+        }
+        if (landing != null) {
+            Target target = null;
+            if (this.tellyAim != null) {
+                if (landing.supported && !this.jumpTellyPlaced) {
+                    // A speed change can move touchdown back onto an earlier part of the row.
+                    for (BlockPos block : landing.cells) {
+                        if (this.tellyAim.raisedBlocks.contains(block) && hasCollision(block)) {
+                            this.jumpTellyPlaced = true;
+                            break;
+                        }
+                    }
+                }
+                target = this.findJumpTellySweep(landing, center);
+                this.jumpTellySweep = target != null;
+            }
+            if (target == null && this.jumpTellySweepAim == null && !landing.supported && !hasRaisedRow) {
+                target = this.findJumpTellyTarget(rotation, landing);
+            }
+            if (target != null || this.jumpTellySweepAim != null) {
+                this.jumpTellyLandingTicks = landing.ticks;
+            }
+            if (target != null) {
+                this.yawOffset = null;
+                return this.accept(target, 0);
+            }
+            if (this.jumpTellySweepAim != null || landing.supported && this.tellyAim != null) {
+                return null;
+            }
+        }
+        if (hasRaisedRow) {
+            // Wait for the next raised face to clear instead of adding a second foundation below the row.
+            return null;
+        }
+        int bridgeY = this.jumpTellyFeetY - 1;
         // one simulation gives every future state: state[t] = player after t ticks
         List<State> states = new ArrayList<>(10);
         states.add(new State(player));
@@ -1333,6 +1887,7 @@ public class ScaffoldAdjust extends Module {
             states.add(new State(sim));
         }
         int mode = (int) this.noAscendMode.getInput();
+        boolean jumpKey = this.hasManualJumpInput();
         for (int pass = 0; pass < 2; pass++) {
             boolean secondPass = pass != 0;
             for (int tick = 0; tick < 5; tick++) {
@@ -1396,7 +1951,6 @@ public class ScaffoldAdjust extends Module {
                 }
                 List<BlockPos> free = new ArrayList<>();
                 List<BlockPos> preferred = new ArrayList<>();
-                boolean jumpKey = mc.options.jumpKey.isPressed();
                 double speed = Math.hypot(player.velocityX, player.velocityZ);
                 for (int dx = -4; dx < 4; dx++) {
                     for (int dy = -3; dy < 0; dy++) {
@@ -1407,10 +1961,15 @@ public class ScaffoldAdjust extends Module {
                             if (!hasCollision(candidate)) {
                                 continue;
                             }
-                            free.add(candidate);
+                            // After a raised landing, extend the new deck instead of finding a closer
+                            // attachment on the lower bridge from the previous jump.
+                            if (!tellyFlight || candidate.getY() == bridgeY) {
+                                free.add(candidate);
+                            }
                             for (Direction facing : Direction.values()) {
                                 BlockPos neighbour = candidate.offset(facing);
-                                if (lowOnly && neighbour.getY() != (int) position.y - 1) {
+                                if (tellyFlight && neighbour.getY() != bridgeY
+                                        || lowOnly && neighbour.getY() != (int) position.y - 1) {
                                     continue;
                                 }
                                 if (facing == Direction.UP) {
@@ -1528,7 +2087,7 @@ public class ScaffoldAdjust extends Module {
                         }
                     } else {
                         BlockPos below = new BlockPos(current.x, this.baseY - 1, current.z);
-                        if (!canReplace(mc.world.getBlockState(below).getBlock(), below)) {
+                        if (!canReplace(below)) {
                             break;
                         }
                         if (lowOnly && current.velocityY < 0.0) {
@@ -1546,6 +2105,301 @@ public class ScaffoldAdjust extends Module {
             }
         }
         return null;
+    }
+
+    private Target findJumpTellyTarget(float[] rotation, TellyPlacement.Landing landing) {
+        int landingY = this.jumpTellyFeetY + 1;
+        LocalClientPlayerEntity player = mc.player;
+        Vec3d eyes = player.getEyePosition(1.0F);
+        for (BlockPos cell : landing.cells) {
+            if (!landing.canCatch(cell)) {
+                continue;
+            }
+            BlockPos support = cell.down();
+            Box box = getCollisionBox(support);
+            if (box == null
+                    || box.maxY != this.jumpTellyFeetY
+                    || !canReplace(cell)
+                    || BlockUtils.isInteractable(mc.world.getBlockState(support).getBlock())) {
+                continue;
+            }
+            boolean readyForStep = landing.ticks <= JUMP_TELLY_PLACE_TICKS && player.getShape().minY >= landingY;
+            boolean canPreAim =
+                    this.tellyAim != null && landing.ticks <= JUMP_TELLY_PLACE_TICKS + TELLY_BACK_WEIGHTS.length;
+            if (!readyForStep && !canPreAim) {
+                return null;
+            }
+            // Legit Telly can start turning early. The final landing check still controls the click.
+            Target top = this.findBestPlacement(eyes, cell, rotation, null, Direction.UP);
+            if (top != null) {
+                return top;
+            }
+        }
+
+        if (landing.ticks == 1) {
+            return null;
+        }
+        // Keep the extension at the takeoff level until there's a foundation for the step.
+        Set<BlockPos> approach = new LinkedHashSet<>();
+        for (BlockPos cell : landing.cells) {
+            BlockPos support = cell.down();
+            if (!canReplace(support)) {
+                continue;
+            }
+            Target flat = this.findBestPlacement(eyes, support, rotation, null);
+            if (flat != null) {
+                return flat;
+            }
+            if (landing.ticks > 2) {
+                for (Direction side : Direction.values()) {
+                    if (side.getOffsetY() == 0) {
+                        approach.add(support.offset(side));
+                    }
+                }
+            }
+        }
+        List<BlockPos> closest = new ArrayList<>(approach);
+        closest.sort(Comparator.comparingDouble(pos -> BlockUtils.dist2PointAABB(eyes, pos)));
+        for (BlockPos pos : closest) {
+            Target flat = this.findBestPlacement(eyes, pos, rotation, null);
+            if (flat != null) {
+                return flat;
+            }
+        }
+        return null;
+    }
+
+    private SimulatedPlayer newJumpTellySim(float yaw, float pitch, BlockPos center) {
+        SimulatedPlayer sim = SimulatedPlayer.fromClientPlayer(this.jumpTellyMovement(yaw, center));
+        sim.rotationYaw = yaw;
+        sim.rotationPitch = pitch;
+        sim.setSprintRequested(this.isSprintKeyDown());
+        return sim;
+    }
+
+    private Input jumpTellyMovement(float yaw, BlockPos center) {
+        LocalClientPlayerEntity player = mc.player;
+        return this.jumpTellyMovement(yaw, center, player.x, player.z);
+    }
+
+    private Input jumpTellyMovement(float yaw, BlockPos center, double x, double z) {
+        Input input = tellyMovementKeys();
+        double direction = Math.toDegrees(
+                RotationHelper.getDirection(mc.player.yaw, input.movementForward, input.movementSideways));
+        RotationHelper.remapMovementToDirection(input, yaw, this.optimizeMoveDirection(direction, center, x, z));
+        return input;
+    }
+
+    private static Input tellyMovementKeys() {
+        Input input = new Input();
+        input.movementForward = Utils.forwardInput();
+        input.movementSideways = Utils.strafeInput();
+        return input;
+    }
+
+    private boolean isJumpTellyStep(Target target) {
+        return this.isJumpTellyFlight()
+                && target.facing == Direction.UP
+                && target.placedPos.getY() == this.jumpTellyFeetY;
+    }
+
+    private boolean isStraightTellyInput() {
+        float yaw = wrap(mc.player.yaw);
+        return Utils.forwardInput() > 0.0F
+                && Utils.strafeInput() == 0.0F
+                && Math.abs(yaw - 90.0F * Math.round(yaw / 90.0F)) <= 5.0F;
+    }
+
+    private Target findJumpTellySweep(TellyPlacement.Landing landing, BlockPos center) {
+        ItemStack held = mc.player.getDisplayItemInHand();
+        if (!this.isMoving() || !this.isUsableBlock(held)) {
+            return null;
+        }
+        BlockItem item = (BlockItem) held.getItem();
+        List<BlockPos> raised = this.tellyAim.raisedBlocks;
+        boolean rising = raised.isEmpty();
+        BlockPos anchor = rising ? this.tellyAim.foundation : raised.get(raised.size() - 1);
+        if (anchor == null || !hasCollision(anchor)) {
+            return null;
+        }
+        float[] current = {this.serverYaw(), this.serverPitch()};
+        Direction forward = this.isStraightTellyInput() ? mc.player.getHorizontalFacing() : null;
+        if (forward != null
+                && anchor.equals(center)
+                && !this.tellyAim.capPlaced
+                && this.stage != Stage.RETURN
+                && raised.contains(anchor.offset(forward.getOpposite()))) {
+            Target top = this.followTellyRay(landing, anchor, forward, current, held);
+            if (top != null || this.jumpTellySweepAim != null) {
+                return top;
+            }
+        }
+        boolean needsLandingExit = landing.supported
+                && forward != null
+                && forward != this.tellyAim.takeoffDirection
+                && !rising
+                && landing.cells.stream().noneMatch(cell -> hasCollision(cell) && landing.overlapsAfter(cell));
+        if (landing.supported && !needsLandingExit) {
+            return null;
+        }
+        int remaining = landing.stepsFrom(anchor);
+        SimulatedPlayer stride = this.newJumpTellySim(current[0], current[1], anchor);
+        for (int tick = 0; tick < Math.min(2, landing.ticks) && !stride.onGround; tick++) {
+            Target best = null;
+            double bestTurn = Double.POSITIVE_INFINITY;
+            Vec3d eyes = this.tellyEyes(stride);
+            for (Direction side : Direction.values()) {
+                BlockPos next = anchor.offset(side);
+                boolean extendsRow =
+                        needsLandingExit ? landing.overlapsAfter(next) : landing.stepsFrom(next) < remaining;
+                if (rising ? side != Direction.UP : side.getOffsetY() != 0 || !extendsRow) {
+                    continue;
+                }
+                if (!canReplace(next)
+                        || tick == 0
+                                && (!mc.world.isUnobstructed(blockBox(next), mc.player)
+                                        || !BlockUtils.canPlaceBlockOnSide(held, anchor, side))) {
+                    continue;
+                }
+                Target target = this.aimTellySweep(eyes, next, side, current, null);
+                if (target == null || this.predictTellySweep(stride.fork(), target, item) == null) {
+                    continue;
+                }
+                if (side == forward) {
+                    best = target;
+                    break;
+                }
+                double turn = Math.hypot(wrap(target.yaw - current[0]), target.pitch - current[1]);
+                if (turn < bestTurn) {
+                    best = target;
+                    bestTurn = turn;
+                }
+            }
+            if (best != null) {
+                return this.scheduleTellySweep(best, tick);
+            }
+            // Stay on the next face as it comes into view instead of starting another flat extension.
+            stride.tick();
+            if (stride.isCollidedHorizontally) {
+                break;
+            }
+        }
+        return null;
+    }
+
+    private Target followTellyRay(
+            TellyPlacement.Landing landing, BlockPos anchor, Direction forward, float[] rotation, ItemStack held) {
+        BlockPos above = anchor.up();
+        if (landing.ticks < 2
+                || !canReplace(above)
+                || !mc.player.abilities.creativeMode
+                        && held.size == 1
+                        && (!this.changeSlot.isToggled() || this.getBlockCount() < 2)) {
+            return null;
+        }
+        SimulatedPlayer stride = this.newJumpTellySim(rotation[0], rotation[1], anchor);
+        // A straight stride can carry the same ray from the side to the top and back onto the side.
+        for (int tick = 0; tick <= Math.min(2, landing.ticks - 2); tick++) {
+            Target hit = this.raycastPlacement(this.tellyEyes(stride), rotation, Collections.singleton(above), null);
+            if (hit != null
+                    && hit.facing == Direction.UP
+                    && !stride.getEntityBoundingBox().intersects(blockBox(above))
+                    && this.previewTellyFinish(stride.fork(), hit, forward, (BlockItem) held.getItem())) {
+                return this.scheduleTellySweep(hit, tick);
+            }
+            stride.tick();
+            if (stride.onGround || stride.isCollidedHorizontally) {
+                break;
+            }
+        }
+        return null;
+    }
+
+    private Target scheduleTellySweep(Target target, int ticksAhead) {
+        if (ticksAhead == 0) {
+            return target;
+        }
+        this.jumpTellySweepAim = target;
+        return null;
+    }
+
+    private Target aimTellySweep(Vec3d eyes, BlockPos next, Direction side, float[] current, Box obstruction) {
+        Target target = this.raycastPlacement(eyes, current, Collections.singleton(next), null);
+        if (canSeePlacement(eyes, target, side, obstruction)) {
+            return target;
+        }
+        return this.findBestPlacement(
+                eyes, next, current, wanted -> applyModel(TELLY_SWEEP_TURN, current, wanted), side, obstruction);
+    }
+
+    private boolean previewTellyFinish(SimulatedPlayer sim, Target top, Direction forward, BlockItem item) {
+        BlockPos middle = top.pos;
+        this.setTellySimAim(sim, top, middle);
+        sim.setBlockState(top.placedPos, item.getBlock().defaultState());
+        BlockPos end = middle.offset(forward);
+        Box obstruction = blockBox(top.placedPos);
+        float[] current = {top.yaw, top.pitch};
+        for (int tick = 1; tick < JUMP_TELLY_PLACE_TICKS; tick++) {
+            sim.tick();
+            if (sim.onGround
+                    || sim.isCollidedHorizontally
+                    || sim.getEntityBoundingBox().minY < this.jumpTellyFeetY + 1) {
+                break;
+            }
+            if (!canReplace(end)) {
+                continue;
+            }
+            Target side = this.aimTellySweep(this.tellyEyes(sim), end, forward, current, obstruction);
+            if (side == null) {
+                continue;
+            }
+            TellyPlacement.Landing landing = this.predictTellySweep(sim.fork(), side, item);
+            if (landing != null && landing.landsOver(end)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Vec3d tellyEyes(SimulatedPlayer sim) {
+        return sim.getPos().add(0.0, mc.player.getEyeHeight(), 0.0);
+    }
+
+    private void setTellySimAim(SimulatedPlayer sim, Target target, BlockPos center) {
+        Vec3d pos = sim.getPos();
+        Input input = this.jumpTellyMovement(target.yaw, center, pos.x, pos.z);
+        sim.movementInput.movementForward = input.movementForward;
+        sim.movementInput.movementSideways = input.movementSideways;
+        sim.rotationYaw = target.yaw;
+        sim.rotationPitch = target.pitch;
+    }
+
+    private TellyPlacement.Landing predictTellySweep(SimulatedPlayer sim, Target target, BlockItem item) {
+        if (sim.getEntityBoundingBox().intersects(blockBox(target.placedPos))) {
+            return null;
+        }
+        this.setTellySimAim(sim, target, target.placedPos);
+        sim.setBlockState(target.placedPos, item.getBlock().defaultState());
+        TellyPlacement.Landing landing =
+                TellyPlacement.predict(sim, this.jumpTellyFeetY + 1, JUMP_TELLY_LOOKAHEAD_TICKS, true);
+        return landing != null && (landing.supported || landing.stepsFrom(target.placedPos) < landing.ticks)
+                ? landing
+                : null;
+    }
+
+    private boolean willLandOnJumpTellyBlock(Target target, BlockItem item) {
+        Box playerBox = mc.player.getShape();
+        int landingY = this.jumpTellyFeetY + 1;
+        if (this.jumpTellyPlaced && this.tellyAim == null
+                || playerBox.minY < landingY
+                || playerBox.intersects(blockBox(target.placedPos))) {
+            return false;
+        }
+        // The placement becomes the movement-centering target before the next physics step.
+        SimulatedPlayer sim = this.newJumpTellySim(target.yaw, target.pitch, target.placedPos);
+        sim.setBlockState(target.placedPos, item.getBlock().defaultState());
+        TellyPlacement.Landing landing = TellyPlacement.predict(sim, landingY, JUMP_TELLY_PLACE_TICKS);
+        return landing != null && landing.landsOver(target.placedPos) && landing.canCatch(target.placedPos);
     }
 
     private Integer accept(Target target, int tick) {
@@ -1586,7 +2440,7 @@ public class ScaffoldAdjust extends Module {
         if (this.stableYaw.isToggled()
                 && this.yawOffset != null
                 && player.onGround
-                && !mc.options.jumpKey.isPressed()
+                && !this.hasManualJumpInput()
                 && !this.towering
                 && !this.noAscendActive) {
             State self = new State(player);
@@ -1596,10 +2450,11 @@ public class ScaffoldAdjust extends Module {
             }
             return this.solve(self, Collections.singletonList(target), current, true, 0, filter);
         }
-        return this.findBestPlacement(player.getEyePosition(1.0F), target, current, filter);
+        Direction face = this.isJumpTellyStep(previous) ? Direction.UP : null;
+        return this.findBestPlacement(player.getEyePosition(1.0F), target, current, filter, face);
     }
 
-    private List<Candidate> findPlacementCandidates(Vec3d eyes, BlockPos pos) {
+    private List<Candidate> findPlacementCandidates(Vec3d eyes, BlockPos pos, Direction requiredFace) {
         List<Candidate> candidates = new ArrayList<>();
         Box box = blockBox(pos);
         if (!mc.world.isUnobstructed(box, mc.player)) {
@@ -1609,6 +2464,9 @@ public class ScaffoldAdjust extends Module {
             return candidates;
         }
         for (Direction facing : Direction.values()) {
+            if (requiredFace != null && facing != requiredFace.getOpposite()) {
+                continue;
+            }
             BlockPos neighbour = pos.offset(facing);
             BlockState state = mc.world.getBlockState(neighbour);
             Block block = state.getBlock();
@@ -1712,7 +2570,17 @@ public class ScaffoldAdjust extends Module {
     }
 
     private Target findBestPlacement(Vec3d eyes, BlockPos target, final float[] current, RotFn fn) {
-        List<Candidate> candidates = this.findPlacementCandidates(eyes, target);
+        return this.findBestPlacement(eyes, target, current, fn, null);
+    }
+
+    private Target findBestPlacement(
+            Vec3d eyes, BlockPos target, final float[] current, RotFn fn, Direction requiredFace) {
+        return this.findBestPlacement(eyes, target, current, fn, requiredFace, null);
+    }
+
+    private Target findBestPlacement(
+            Vec3d eyes, BlockPos target, final float[] current, RotFn fn, Direction requiredFace, Box obstruction) {
+        List<Candidate> candidates = this.findPlacementCandidates(eyes, target, requiredFace);
         candidates.sort(Comparator.comparingDouble(c -> {
             float yawDelta = Math.abs(wrap(current[0] - c.yaw));
             float pitchDelta = Math.abs(current[1] - c.pitch);
@@ -1721,11 +2589,17 @@ public class ScaffoldAdjust extends Module {
         Set<BlockPos> targets = Collections.singleton(target);
         for (Candidate candidate : candidates) {
             Target placement = this.raycastPlacement(eyes, new float[] {candidate.yaw, candidate.pitch}, targets, fn);
-            if (placement != null) {
+            if (canSeePlacement(eyes, placement, requiredFace, obstruction)) {
                 return placement;
             }
         }
         return null;
+    }
+
+    private static boolean canSeePlacement(Vec3d eyes, Target placement, Direction face, Box obstruction) {
+        return placement != null
+                && (face == null || placement.facing == face)
+                && (obstruction == null || obstruction.clip(eyes, placement.facePos) == null);
     }
 
     private HitResult rayTrace(Vec3d eyes, float yaw, float pitch) {
@@ -1746,7 +2620,7 @@ public class ScaffoldAdjust extends Module {
         if (!targets.contains(hitPos.offset(mop.face))) {
             return null;
         }
-        if (canReplace(mc.world.getBlockState(hitPos).getBlock(), hitPos) || getCollisionBox(hitPos) == null) {
+        if (canReplace(hitPos) || getCollisionBox(hitPos) == null) {
             return null;
         }
         Target placement = new Target(hitPos, mop.face, mop.facePos, rot[0], pitch);
@@ -1763,7 +2637,7 @@ public class ScaffoldAdjust extends Module {
             if (pos.getY() != belowY || getCollisionBox(pos) != null) {
                 continue;
             }
-            if (!canReplace(mc.world.getBlockState(pos).getBlock(), pos)) {
+            if (!canReplace(pos)) {
                 continue;
             }
             if (mc.world.isUnobstructed(blockBox(pos), mc.player)) {
@@ -1875,7 +2749,7 @@ public class ScaffoldAdjust extends Module {
         if (result == null && tryCandidates) {
             List<Candidate> rotations = new ArrayList<>();
             for (BlockPos candidate : candidates) {
-                rotations.addAll(this.findPlacementCandidates(player.eyes(), candidate));
+                rotations.addAll(this.findPlacementCandidates(player.eyes(), candidate, null));
             }
             rotations.removeIf(c -> Math.abs(wrap(preferredYawF - c.yaw)) >= 45.0F);
             rotations.sort(Comparator.<Candidate>comparingDouble(c -> Math.abs(wrap(current[0] - c.yaw)))
@@ -1965,7 +2839,7 @@ public class ScaffoldAdjust extends Module {
                     if (!gap.intersects(blockBox(shifted))) {
                         continue;
                     }
-                    if (canReplace(mc.world.getBlockState(shifted).getBlock(), shifted)) {
+                    if (canReplace(shifted)) {
                         nearby.add(pos);
                         break;
                     }
@@ -2035,15 +2909,11 @@ public class ScaffoldAdjust extends Module {
 
     @SubscribeEvent
     public void onRenderWorld(RenderWorldLastEvent e) {
-        if (!Utils.nullCheck() || !this.blockPlacements.isToggled()) {
+        if (!Utils.nullCheck() || !this.blockPlacements.isToggled() || this.renderedPlacement == null) {
             return;
         }
-        if (this.lastPlaceBox != null) {
-            RenderUtils.renderBlock(this.lastPlaceBox, 0x3CC87820, true, true);
-        }
-        if (this.lastPlacePos != null) {
-            RenderUtils.renderBlock(this.lastPlacePos, 0x3C0ADC20, true, true);
-        }
+        RenderUtils.renderBlock(this.renderedPlacement.placedPos, 0x3CC87820, true, true);
+        RenderUtils.renderBlock(this.renderedPlacement.pos, 0x3C0ADC20, true, true);
     }
 
     @SubscribeEvent
@@ -2068,6 +2938,10 @@ public class ScaffoldAdjust extends Module {
     }
 
     // ================================================================ world helpers
+
+    private static boolean canReplace(BlockPos pos) {
+        return canReplace(mc.world.getBlockState(pos).getBlock(), pos);
+    }
 
     private static boolean canReplace(Block block, BlockPos pos) {
         return block instanceof LiquidBlock || block.canBeReplaced(mc.world, pos);
@@ -2359,6 +3233,34 @@ public class ScaffoldAdjust extends Module {
         }
     }
 
+    /** One aim profile from the grounded handoff through the end of the jump. */
+    private static final class TellyAim {
+        final boolean correcting;
+        final float forwardYaw;
+        final float forwardPitch;
+        final float placementYaw;
+        final float placementPitch;
+        BlockPos foundation;
+        final List<BlockPos> raisedBlocks = new ArrayList<>(4);
+        Direction takeoffDirection;
+        boolean capPlaced;
+        Box airborneFootprint;
+
+        TellyAim(float pitch, boolean correcting) {
+            this.correcting = correcting;
+            float yawRange = correcting ? 0.4F : 1.2F;
+            float pitchRange = correcting ? 2.5F : 6.0F;
+            this.forwardYaw = randomFloat(-yawRange, yawRange);
+            this.forwardPitch = randomFloat(Math.max(-88.0F, pitch - pitchRange), Math.min(88.0F, pitch + pitchRange));
+            this.placementYaw = randomFloat(-4.0F, 4.0F);
+            this.placementPitch = randomFloat(-4.0F, 4.0F);
+        }
+
+        boolean isOpening() {
+            return this.foundation == null && this.raisedBlocks.isEmpty();
+        }
+    }
+
     private static final class FaceBox {
         final Box box;
         final Direction facing;
@@ -2383,7 +3285,7 @@ public class ScaffoldAdjust extends Module {
             this.facePos = facePos;
             this.yaw = yaw;
             this.pitch = pitch;
-            this.placedPos = canReplace(mc.world.getBlockState(pos).getBlock(), pos) ? pos : pos.offset(facing);
+            this.placedPos = canReplace(pos) ? pos : pos.offset(facing);
         }
 
         boolean isInvalidHitVec() {

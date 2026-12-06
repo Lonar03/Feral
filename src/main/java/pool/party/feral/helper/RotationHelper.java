@@ -396,11 +396,16 @@ public class RotationHelper {
     public static void remapMovement(Input input, float cameraYaw, float yaw) {
         float forward = input.movementForward, strafe = input.movementSideways;
         if (forward == 0.0F && strafe == 0.0F) return;
-        float scale = Math.max(Math.abs(forward), Math.abs(strafe));
         double angle = Math.toDegrees(getDirection(cameraYaw, forward, strafe));
         if (ModuleManager.scaffoldAdjust != null && ModuleManager.scaffoldAdjust.isEnabled()) {
             angle = ModuleManager.scaffoldAdjust.optimizeMoveDirection(angle);
         }
+        remapMovementToDirection(input, yaw, angle);
+    }
+
+    public static void remapMovementToDirection(Input input, float yaw, double angle) {
+        float scale = Math.max(Math.abs(input.movementForward), Math.abs(input.movementSideways));
+        if (scale == 0.0F) return;
         float closestDifference = Float.MAX_VALUE;
         for (int f = -1; f <= 1; f++) {
             for (int s = -1; s <= 1; s++) {
