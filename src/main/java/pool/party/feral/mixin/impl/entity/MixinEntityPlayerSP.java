@@ -350,7 +350,9 @@ public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
                 && scaffold.isAlwaysSprinting()
                 && !this.input.sneaking
                 && (this.input.movementForward != 0.0F || this.input.movementSideways != 0.0F);
-        boolean scaffoldAllowsSprint = scaffold == null || scaffold.canSprint();
+        boolean scaffoldAllowsSprint = (scaffold == null || scaffold.canSprint())
+                // The second diagonal hop keeps its placement aim, so use a normal walking jump.
+                && (ModuleManager.scaffoldAdjust == null || !ModuleManager.scaffoldAdjust.isDiagonalHandoff());
         boolean sprintDirectionAllowed = scaffoldAllowsSprint && (this.input.movementForward >= f || scaffoldSprint);
         boolean effectiveSprintKeyDown = this.minecraft.options.sprintKey.isPressed() || scaffoldSprint;
         if (scaffoldAllowsSprint

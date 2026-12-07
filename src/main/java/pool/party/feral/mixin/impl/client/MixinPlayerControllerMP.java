@@ -4,13 +4,16 @@ import net.minecraft.block.Block;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.client.ClientPlayerInteractionManager;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.client.network.handler.ClientPlayNetworkHandler;
+import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.packet.Packet;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -26,6 +29,7 @@ import pool.party.feral.event.UseItemEvent;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.player.BedAura;
 import pool.party.feral.module.impl.player.FastMine;
+import pool.party.feral.module.impl.player.ScaffoldAdjust;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 
 @Mixin(ClientPlayerInteractionManager.class)
@@ -72,6 +76,30 @@ public class MixinPlayerControllerMP {
         ForgeEvents.MinecraftForge.EVENT_BUS.post(event);
         if (event.isCanceled()) {
             ci.setReturnValue(false);
+        }
+    }
+
+    @Inject(
+            method = "useBlock",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/client/network/handler/ClientPlayNetworkHandler;sendPacket(Lnet/minecraft/network/packet/Packet;)V",
+                            shift = Shift.AFTER),
+            cancellable = true)
+    private void feral$checkScaffoldBlockUse(
+            LocalClientPlayerEntity player,
+            ClientWorld world,
+            ItemStack held,
+            BlockPos support,
+            Direction face,
+            Vec3d hit,
+            CallbackInfoReturnable<Boolean> cir) {
+        ScaffoldAdjust scaffold = ModuleManager.scaffoldAdjust;
+        if (scaffold != null && scaffold.isBlockUsePredictionBlocked(support, face)) {
+            // A canceled send must not create a local block or decrement the held stack.
+            cir.setReturnValue(false);
         }
     }
 
