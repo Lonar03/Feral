@@ -1,6 +1,5 @@
 package pool.party.feral.utility.font;
 
-import java.awt.Desktop;
 import java.awt.Font;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -25,6 +24,7 @@ import net.minecraft.client.render.Window;
 import pool.party.feral.FeralFiles;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.utility.ReloadResult;
+import pool.party.feral.utility.Utils;
 
 public final class FontManager {
     private static final String MINECRAFT = "Minecraft";
@@ -76,16 +76,7 @@ public final class FontManager {
     public static boolean openFontDirectory() {
         ensureFontDirectory();
 
-        try {
-            if (!Desktop.isDesktopSupported()) {
-                return false;
-            }
-
-            Desktop.getDesktop().open(FONT_DIRECTORY);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return Utils.openFolder(FONT_DIRECTORY);
     }
 
     public static SliderSetting createFontSetting(String settingName) {

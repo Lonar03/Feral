@@ -11,6 +11,7 @@ import net.minecraft.block.state.BlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityFilter;
 import net.minecraft.entity.living.LivingEntity;
+import net.minecraft.entity.living.mob.monster.boss.EnderDragonPart;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
@@ -623,7 +624,13 @@ public class RotationUtils implements IMinecraftInstance {
 
             for (Entity entity : mc.world.getEntities(
                     mc.player, searchBox, Predicates.and(EntityFilter.NOT_SPECTATOR, Entity::hasCollision))) {
-                if (entity != null && entity != target && !entity.removed) {
+                // Parts of the same Ender Dragon don't block each other.
+                if (entity != null
+                        && entity != target
+                        && !entity.removed
+                        && !(entity instanceof EnderDragonPart
+                                && target instanceof EnderDragonPart
+                                && ((EnderDragonPart) entity).dragon == ((EnderDragonPart) target).dragon)) {
                     float border = entity.getPickRadius();
                     Box bb = entity.getShape().grown(border, border, border);
                     HitResult hit = bb.clip(eye, end);

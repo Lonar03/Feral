@@ -1272,6 +1272,22 @@ public class ScriptDefaults {
             return KillAura.target == null ? null : Entity.convert(KillAura.target);
         }
 
+        /** Makes Displace push towards this yaw on its next displaced tick. Call it every tick to keep it. */
+        public void displaceOverride(double angle) {
+            if (ModuleManager.displace != null) {
+                ModuleManager.displace.setScriptYawOverride((float) angle);
+            }
+        }
+
+        public Entity getDisplaceTarget() {
+            if (ModuleManager.displace == null) {
+                return null;
+            }
+
+            net.minecraft.entity.Entity target = ModuleManager.displace.getCurrentTarget();
+            return target == null ? null : Entity.convert(target);
+        }
+
         public Entity getAimAssistTarget() {
             AimAssist aimAssist = (AimAssist) ModuleManager.getModule(AimAssist.class);
             return aimAssist != null && aimAssist.isEnabled() ? Entity.convert(aimAssist.getAimAssistTarget()) : null;

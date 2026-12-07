@@ -1,7 +1,5 @@
 package pool.party.feral.utility.profile;
 
-import java.awt.Desktop;
-import java.io.IOException;
 import pool.party.feral.Feral;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.setting.impl.ButtonSetting;
@@ -28,11 +26,8 @@ public class Manager extends Module {
                 }));
         this.registerSetting(
                 this.openFolder = new ButtonSetting("Open folder", () -> {
-                    try {
-                        Desktop.getDesktop().open(Feral.profileManager.directory);
-                    } catch (IOException ex) {
-                        Feral.profileManager.directory.mkdirs();
-                        Utils.sendMessage("&cError locating folder, recreated.");
+                    if (!Utils.openFolder(Feral.profileManager.directory)) {
+                        Utils.sendMessage("&cFailed to open folder.");
                     }
                 }));
         this.registerSetting(new ButtonSetting("Remove default profile", () -> {

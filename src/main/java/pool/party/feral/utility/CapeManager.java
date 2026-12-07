@@ -1,6 +1,5 @@
 package pool.party.feral.utility;
 
-import java.awt.Desktop;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.ArrayList;
@@ -42,16 +41,7 @@ public final class CapeManager {
     public static boolean openCapeDirectory() {
         ensureCapeDirectory();
 
-        try {
-            if (!Desktop.isDesktopSupported()) {
-                return false;
-            }
-
-            Desktop.getDesktop().open(CAPE_DIRECTORY);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
+        return Utils.openFolder(CAPE_DIRECTORY);
     }
 
     public static String[] getCapeOptions() {

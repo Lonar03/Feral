@@ -88,6 +88,8 @@ public class Displace extends Module {
     private boolean compensateNextTick = false;
     private boolean displaceLeft = false;
     private boolean wasDisplacingLastTick = false;
+    private boolean lastMotionDisplaced = false;
+    private boolean deferredAttackPending = false;
     private boolean releaseBlinkNextGameTick = false;
     private PlayerEntity arrowPlayer;
     private float arrowYaw;
@@ -115,7 +117,6 @@ public class Displace extends Module {
     private float overrideFlickYaw;
     private float overrideFlickOffset;
     private boolean overrideAbsoluteFlickYaw;
-    private boolean overrideFlickSkipped;
     private boolean overrideAwayPacketSent;
     private boolean overrideAttackInProgress;
     private boolean overrideAttackPacketSent;
@@ -123,6 +124,9 @@ public class Displace extends Module {
     private boolean suppressUseForOverrideAttackTick;
     private int overrideStateTicks;
     private long lastOverrideFlickMs = -1L;
+    private float scriptYawOverride;
+    private int scriptYawOverrideTick = Integer.MIN_VALUE;
+    private PlayerEntity currentTarget;
     private static final String[] MODES = new String[] {"Offset", "Void"};
     private static final String[] DIRECTIONS = new String[] {"Left", "Right"};
 
@@ -170,6 +174,8 @@ public class Displace extends Module {
         this.hasKB = false;
         this.compensateNextTick = false;
         this.wasDisplacingLastTick = false;
+        this.lastMotionDisplaced = false;
+        this.deferredAttackPending = false;
         this.releaseBlinkNextGameTick = false;
         this.clearArrow();
         this.clearVoidDebugState();
@@ -186,6 +192,8 @@ public class Displace extends Module {
         this.active = false;
         this.compensateNextTick = false;
         this.wasDisplacingLastTick = false;
+        this.lastMotionDisplaced = false;
+        this.deferredAttackPending = false;
         this.releaseBlinkNextGameTick = false;
         this.clearArrow();
         this.clearVoidDebugState();
@@ -211,6 +219,28 @@ public class Displace extends Module {
 
     private boolean isVoidMode() {
         return this.mode.getInput() == 1.0;
+    }
+
+    /** Scripts: displace towards this yaw on the next displaced tick (Raven's displaceOverride). */
+    public void setScriptYawOverride(float yaw) {
+        if (!Float.isNaN(yaw) && !Float.isInfinite(yaw)) {
+            this.scriptYawOverride = MathHelper.wrapDegrees(yaw);
+            this.scriptYawOverrideTick = this.tickCounter + 1;
+        }
+    }
+
+    private boolean hasScriptYawOverride() {
+        return this.scriptYawOverrideTick != Integer.MIN_VALUE && this.tickCounter <= this.scriptYawOverrideTick;
+    }
+
+    public PlayerEntity getCurrentTarget() {
+        if (!this.isEnabled()) {
+            return null;
+        }
+
+        return this.overrideAttackState != Displace.OverrideAttackState.IDLE && this.overrideTarget != null
+                ? this.overrideTarget
+                : this.currentTarget;
     }
 
     private boolean tryFindVoidDirection(PlayerEntity target) {
@@ -379,7 +409,7 @@ public class Displace extends Module {
         }
     }
 
-    private float lockDisplacementYaw(PlayerEntity target, float yaw) {
+    private float lockDisplacementYaw(PlayerEntity target, float baseYaw, float yaw) {
         int targetId = target.getNetworkId();
         Displace.DisplacementLock lock = this.targetDisplacementLocks.get(targetId);
         if (this.mode.getInput() == 1.0
@@ -398,7 +428,8 @@ public class Displace extends Module {
         }
 
         if (lock == null) {
-            lock = new Displace.DisplacementLock(yaw, this.tickCounter, !target.onGround);
+            lock = new Displace.DisplacementLock(
+                    yaw, MathHelper.wrapDegrees(yaw - baseYaw), this.tickCounter, !target.onGround);
             this.targetDisplacementLocks.put(targetId, lock);
         } else {
             lock.lastUseTick = this.tickCounter;
@@ -407,12 +438,17 @@ public class Displace extends Module {
             }
         }
 
-        return lock.yaw;
+        return this.resolveLockedYaw(lock, baseYaw);
     }
 
-    private float getLockedDisplacementYaw(PlayerEntity target, float fallbackYaw) {
+    private float getLockedDisplacementYaw(PlayerEntity target, float baseYaw, float fallbackYaw) {
         Displace.DisplacementLock lock = this.targetDisplacementLocks.get(target.getNetworkId());
-        return lock == null ? fallbackYaw : lock.yaw;
+        return lock == null ? fallbackYaw : this.resolveLockedYaw(lock, baseYaw);
+    }
+
+    // Void mode locks an absolute yaw (towards the void); Offset mode locks the side/offset, so it follows your aim.
+    private float resolveLockedYaw(Displace.DisplacementLock lock, float baseYaw) {
+        return this.isVoidMode() ? lock.yaw : baseYaw + lock.offset;
     }
 
     private boolean shouldDisplaceInCurrentWindow(PlayerEntity target, int currentTick, boolean startWindow) {
@@ -580,7 +616,11 @@ public class Displace extends Module {
         if (this.overrideAbsoluteFlickYaw) {
             Float bestVoidYaw = this.findBestVoidYaw(target, this.overrideTargetYaw, 2);
             if (bestVoidYaw == null) {
-                return false;
+                if (!this.hasScriptYawOverride()) {
+                    return false;
+                }
+
+                bestVoidYaw = this.scriptYawOverride;
             }
 
             this.overrideFlickYaw = bestVoidYaw;
@@ -596,7 +636,11 @@ public class Displace extends Module {
             this.overrideFlickYaw = this.overrideTargetYaw + this.overrideFlickOffset;
         }
 
-        this.overrideFlickYaw = this.lockDisplacementYaw(target, this.overrideFlickYaw);
+        this.overrideFlickYaw = this.lockDisplacementYaw(target, this.overrideTargetYaw, this.overrideFlickYaw);
+        if (!this.overrideAbsoluteFlickYaw) {
+            this.overrideFlickOffset = this.overrideFlickYaw - this.overrideTargetYaw;
+        }
+
         this.updateDisplaceSide(this.overrideTargetYaw, this.overrideFlickYaw);
         this.overrideTarget = target;
         this.overrideFromKillAura = fromKillAura;
@@ -628,7 +672,6 @@ public class Displace extends Module {
         this.overrideFlickYaw = 0.0F;
         this.overrideFlickOffset = 0.0F;
         this.overrideAbsoluteFlickYaw = false;
-        this.overrideFlickSkipped = false;
         this.overrideAwayPacketSent = false;
         this.overrideAttackInProgress = false;
         this.overrideAttackPacketSent = false;
@@ -655,19 +698,15 @@ public class Displace extends Module {
             if (this.overrideAttackState == Displace.OverrideAttackState.FLICKING_AWAY
                     && !this.overrideAwayPacketSent) {
                 Float bestVoidYaw = this.findBestVoidYaw(this.overrideTarget, this.overrideTargetYaw, 1);
+                // No void this tick: keep the yaw that was locked when the flick started.
                 if (bestVoidYaw != null) {
-                    this.overrideFlickYaw = this.lockDisplacementYaw(this.overrideTarget, bestVoidYaw);
-                } else {
-                    this.overrideFlickSkipped = true;
-                    this.overrideAttackState = Displace.OverrideAttackState.ATTACKING;
-                    this.overrideStateTicks = 0;
-                    this.releaseBlink();
-                    this.hideArrow();
+                    this.overrideFlickYaw =
+                            this.lockDisplacementYaw(this.overrideTarget, this.overrideTargetYaw, bestVoidYaw);
                 }
             }
         } else {
             this.overrideFlickYaw = this.getLockedDisplacementYaw(
-                    this.overrideTarget, this.overrideTargetYaw + this.overrideFlickOffset);
+                    this.overrideTarget, this.overrideTargetYaw, this.overrideTargetYaw + this.overrideFlickOffset);
         }
 
         this.updateDisplaceSide(this.overrideTargetYaw, this.overrideFlickYaw);
@@ -683,6 +722,11 @@ public class Displace extends Module {
             float basePitch = event.pitch != null ? event.pitch : RotationUtils.serverRotations[1];
             if (this.refreshOverrideRotations(baseYaw, basePitch)) {
                 if (this.overrideAttackState == Displace.OverrideAttackState.FLICKING_AWAY) {
+                    if (this.hasScriptYawOverride()) {
+                        this.overrideFlickYaw = this.scriptYawOverride;
+                        this.updateDisplaceSide(this.overrideTargetYaw, this.overrideFlickYaw);
+                    }
+
                     event.yaw = this.overrideFlickYaw;
                     this.displaceThisTick = true;
                 } else {
@@ -692,10 +736,7 @@ public class Displace extends Module {
 
                 event.pitch = this.overrideTargetPitch;
                 this.active = true;
-                if (!this.overrideFlickSkipped) {
-                    this.showArrow(this.overrideTarget);
-                }
-
+                this.showArrow(this.overrideTarget);
                 RotationHelper.get().forceMovementFix = true;
             }
         }
@@ -835,6 +876,7 @@ public class Displace extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onPostMotion(PostMotionEvent e) {
+        this.lastMotionDisplaced = this.active && this.displaceThisTick;
         if (this.active && this.displaceThisTick && this.arrowPlayer != null && Utils.nullCheck()) {
             this.arrowYaw = RotationUtils.serverRotations[0];
         }
@@ -1083,18 +1125,42 @@ public class Displace extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGHEST)
     public void onPreAttack(PreAttackEvent event) {
-        if (this.isOverrideAttackEnabled()) {
-            if (this.overrideAttackState != Displace.OverrideAttackState.IDLE) {
+        if (!this.isOverrideAttackEnabled()) {
+            if (this.shouldDeferAttack(event.objectMouseOver)) {
+                this.deferredAttackPending = true;
                 event.setCanceled(true);
-            } else {
-                HitResult mouseOver = event.objectMouseOver;
-                PlayerEntity target = mouseOver != null && mouseOver.type == Type.ENTITY
-                        ? CombatTargeting.asValidPlayer(mouseOver.entity, 25.0, this.ignoreTeammates.isToggled())
-                        : null;
-                if (target != null && this.startOverrideAttack(target)) {
-                    event.setCanceled(true);
-                }
             }
+        } else if (this.overrideAttackState != Displace.OverrideAttackState.IDLE) {
+            event.setCanceled(true);
+        } else {
+            HitResult mouseOver = event.objectMouseOver;
+            PlayerEntity target = mouseOver != null && mouseOver.type == Type.ENTITY
+                    ? CombatTargeting.asValidPlayer(mouseOver.entity, 25.0, this.ignoreTeammates.isToggled())
+                    : null;
+            if (target != null && this.startOverrideAttack(target)) {
+                event.setCanceled(true);
+            }
+        }
+    }
+
+    /**
+     * A click on the first displaced tick, before the server got the displaced rotation, would land with the old
+     * yaw: hold it back and send it next tick.
+     */
+    private boolean shouldDeferAttack(HitResult mouseOver) {
+        return this.active
+                && this.displaceThisTick
+                && !this.lastMotionDisplaced
+                && this.arrowPlayer != null
+                && mouseOver != null
+                && mouseOver.type == Type.ENTITY
+                && mouseOver.entity == this.arrowPlayer;
+    }
+
+    private void pressAttackKey() {
+        int key = mc.options.attackKey.getKeyCode();
+        if (key != 0) {
+            KeyBinding.click(key);
         }
     }
 
@@ -1258,11 +1324,14 @@ public class Displace extends Module {
             this.active = false;
             this.compensateNextTick = false;
             this.wasDisplacingLastTick = false;
+            this.lastMotionDisplaced = false;
+            this.deferredAttackPending = false;
             this.targetDisplacementLocks.clear();
             this.clearArrow();
             this.clearVoidDebugState();
         } else {
             this.tickCounter++;
+            this.currentTarget = null;
             int currentTick = this.tickCounter;
             this.pruneTargetDelayStates();
             float playerYaw = e.yaw != null ? e.yaw : RotationUtils.serverRotations[0];
@@ -1279,6 +1348,12 @@ public class Displace extends Module {
                     this.latestVoidDebugScan = null;
                 }
 
+                boolean deferredAttack = this.deferredAttackPending;
+                this.deferredAttackPending = false;
+                if (deferredAttack) {
+                    this.pressAttackKey();
+                }
+
                 if (!this.passesDisplaceConditions()) {
                     this.active = false;
                     this.displaceThisTick = false;
@@ -1293,6 +1368,7 @@ public class Displace extends Module {
 
                     boolean hasKBEnchant = EnchantmentHelper.getKnockbackLevel(mc.player) > 0;
                     this.active = this.isTargetHittable(target);
+                    this.currentTarget = this.active ? target : null;
                     if (!this.active) {
                         this.displaceThisTick = false;
                         this.compensateNextTick = false;
@@ -1314,6 +1390,10 @@ public class Displace extends Module {
                                 displaceYaw = playerYaw;
                                 if (this.displaceThisTick) {
                                     Float bestVoidYaw = this.findBestVoidYaw(target, playerYaw, 1);
+                                    if (bestVoidYaw == null && this.hasScriptYawOverride()) {
+                                        bestVoidYaw = this.scriptYawOverride;
+                                    }
+
                                     if (bestVoidYaw == null) {
                                         this.active = false;
                                         this.displaceThisTick = false;
@@ -1337,18 +1417,19 @@ public class Displace extends Module {
 
                             this.hasKB = hasKBEnchant;
                             if (this.displaceThisTick) {
-                                displaceYaw = this.lockDisplacementYaw(target, displaceYaw);
+                                displaceYaw = this.lockDisplacementYaw(target, playerYaw, displaceYaw);
+                                if (this.hasScriptYawOverride()) {
+                                    displaceYaw = this.scriptYawOverride;
+                                }
+
                                 this.updateDisplaceSide(playerYaw, displaceYaw);
                             } else {
-                                displaceYaw = this.getLockedDisplacementYaw(target, displaceYaw);
+                                displaceYaw = this.getLockedDisplacementYaw(target, playerYaw, displaceYaw);
                             }
 
                             this.showArrow(target);
-                            if (!this.displaceThisTick && this.wasDisplacingLastTick) {
-                                int key = mc.options.attackKey.getKeyCode();
-                                if (key != 0) {
-                                    KeyBinding.click(key);
-                                }
+                            if (!deferredAttack && !this.displaceThisTick && this.wasDisplacingLastTick) {
+                                this.pressAttackKey();
                             }
 
                             this.wasDisplacingLastTick = this.displaceThisTick;
@@ -1359,25 +1440,32 @@ public class Displace extends Module {
                         }
                     }
                 }
-            } else if (this.overrideAttackState == Displace.OverrideAttackState.IDLE) {
-                this.active = false;
-                this.displaceThisTick = false;
-                this.compensateNextTick = false;
-                this.wasDisplacingLastTick = false;
-                this.hideArrow();
             } else {
-                this.updateOverrideRotation(e);
+                this.deferredAttackPending = false;
+                if (this.overrideAttackState == Displace.OverrideAttackState.IDLE) {
+                    this.active = false;
+                    this.displaceThisTick = false;
+                    this.compensateNextTick = false;
+                    this.wasDisplacingLastTick = false;
+                    this.hideArrow();
+                } else {
+                    this.updateOverrideRotation(e);
+                    this.currentTarget =
+                            this.overrideAttackState != Displace.OverrideAttackState.IDLE ? this.overrideTarget : null;
+                }
             }
         }
     }
 
     private static final class DisplacementLock {
         private final float yaw;
+        private final float offset;
         private int lastUseTick;
         private boolean airborne;
 
-        private DisplacementLock(float yaw, int lastUseTick, boolean airborne) {
+        private DisplacementLock(float yaw, float offset, int lastUseTick, boolean airborne) {
             this.yaw = yaw;
+            this.offset = offset;
             this.lastUseTick = lastUseTick;
             this.airborne = airborne;
         }

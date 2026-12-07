@@ -1,8 +1,6 @@
 package pool.party.feral.module.impl.world;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import net.minecraft.client.network.PlayerInfo;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.player.PlayerEntity;
@@ -125,7 +123,7 @@ public class AntiBot extends Module {
             return true;
         }
 
-        if (tablist.isToggled() && !getTablist().contains(entityPlayer.getName())) {
+        if (tablist.isToggled() && !isInTablist(entityPlayer)) {
             return true;
         }
 
@@ -171,16 +169,10 @@ public class AntiBot extends Module {
         return false;
     }
 
-    private static List<String> getTablist() {
-        List<String> tab = new ArrayList<>();
-
-        for (PlayerInfo networkPlayerInfo : Utils.getTablist(true)) {
-            if (networkPlayerInfo != null) {
-                tab.add(networkPlayerInfo.getProfile().getName());
-            }
-        }
-
-        return tab;
+    // Direct lookup instead of building a name list for every check; our own entry doesn't count.
+    private static boolean isInTablist(PlayerEntity player) {
+        PlayerInfo info = mc.getNetworkHandler().getOnlinePlayer(player.getName());
+        return info != null && info != mc.getNetworkHandler().getOnlinePlayer(mc.player.getUuid());
     }
 
     public void printJoin(PlayerEntity p, boolean watchdog) {
