@@ -19,6 +19,8 @@ import net.minecraft.entity.living.mob.monster.GiantEntity;
 import net.minecraft.entity.living.mob.monster.MonsterEntity;
 import net.minecraft.entity.living.mob.monster.SilverfishEntity;
 import net.minecraft.entity.living.mob.monster.SlimeEntity;
+import net.minecraft.entity.living.mob.monster.boss.EnderDragonEntity;
+import net.minecraft.entity.living.mob.monster.boss.EnderDragonPart;
 import net.minecraft.entity.living.mob.monster.boss.WitherEntity;
 import net.minecraft.entity.living.mob.passive.animal.HorseBaseEntity;
 import net.minecraft.entity.living.mob.passive.animal.tameable.WolfEntity;
@@ -169,7 +171,7 @@ public class KillAura extends Module {
         } else {
             this.handleTarget();
             if (target != null) {
-                this.targetDistance = RotationUtils.distanceFromEyeToClosestOnAABB(target);
+                this.targetDistance = RotationUtils.distanceFromEyeToClosestOnAABB(getAimEntity(target));
                 attackingEntity = this.targetDistance <= this.attackRange.getInput() ? target : null;
                 if (this.rotationMode.is(ROTATION_MODE_SILENT)) {
                     float baseYaw = e.yaw != null ? e.yaw : RotationUtils.serverRotations[0];
@@ -202,9 +204,18 @@ public class KillAura extends Module {
         boolean throughBlocks = this.aimThroughBlocks.isToggled();
         boolean throughEntities = this.aimThroughEntities.isToggled();
         float[] rot = this.usePackets.isToggled() || throughBlocks && throughEntities
-                ? RotationUtils.getRotations(target, 100.0, 100.0, baseYaw, basePitch, 0.0F)
+                ? RotationUtils.getRotations(getAimEntity(target), 100.0, 100.0, baseYaw, basePitch, 0.0F)
                 : RotationUtils.getRotationsWithBackup(
-                        target, 100.0, 100.0, baseYaw, basePitch, range, throughBlocks, throughEntities, true, 0.0F);
+                        getAimEntity(target),
+                        100.0,
+                        100.0,
+                        baseYaw,
+                        basePitch,
+                        range,
+                        throughBlocks,
+                        throughEntities,
+                        true,
+                        0.0F);
         return rot == null
                 ? null
                 : RotationUtils.smoothRotation(baseYaw, basePitch, rot[0], rot[1], (int) this.speed.getInput(), 0.0F);
@@ -222,7 +233,7 @@ public class KillAura extends Module {
                 || this.bedAuraHasPriority()) {
             this.resetClickState();
         } else if (!target.removed && target.deathTicks == 0 && mc.world.getEntity(target.getNetworkId()) == target) {
-            this.targetDistance = RotationUtils.distanceFromEyeToClosestOnAABB(target);
+            this.targetDistance = RotationUtils.distanceFromEyeToClosestOnAABB(getAimEntity(target));
             if (this.targetDistance > this.swingRange.getInput()) {
                 this.resetClickState();
             } else {
@@ -255,7 +266,7 @@ public class KillAura extends Module {
                                 && (packetAttack
                                         || mouseOver != null
                                                 && mouseOver.type == Type.ENTITY
-                                                && mouseOver.entity == this.pendingClickTarget);
+                                                && isAimHit(mouseOver.entity, this.pendingClickTarget));
                         boolean airSwing = this.targetDistance > this.attackRange.getInput()
                                 && (packetAttack || mouseOver != null && mouseOver.type == Type.MISS);
                         if (onTarget || airSwing) {
@@ -279,10 +290,11 @@ public class KillAura extends Module {
                                         Autoblock autoblock = (Autoblock) ModuleManager.getModule(Autoblock.class);
                                         boolean blocking = mc.player.isSwordBlocking()
                                                 || autoblock != null && autoblock.isBlocking();
-                                        mc.interactionManager.attackEntity(mc.player, attackTarget);
+                                        Entity hitEntity = getAimEntity(attackTarget);
+                                        mc.interactionManager.attackEntity(mc.player, hitEntity);
                                         if (blocking) {
                                             mc.player.networkHandler.sendPacket(
-                                                    new PlayerInteractEntityC2SPacket(attackTarget, Action.INTERACT));
+                                                    new PlayerInteractEntityC2SPacket(hitEntity, Action.INTERACT));
                                         }
                                     }
                                 } else {
@@ -317,11 +329,11 @@ public class KillAura extends Module {
                         || this.dispatchedClickTarget.removed
                         || this.dispatchedClickTarget.deathTicks != 0
                         || mc.world.getEntity(this.dispatchedClickTarget.getNetworkId()) != this.dispatchedClickTarget
-                        || RotationUtils.distanceFromEyeToClosestOnAABB(this.dispatchedClickTarget)
+                        || RotationUtils.distanceFromEyeToClosestOnAABB(getAimEntity(this.dispatchedClickTarget))
                                 > this.attackRange.getInput()
                         || e.objectMouseOver == null
                         || e.objectMouseOver.type != Type.ENTITY
-                        || e.objectMouseOver.entity != this.dispatchedClickTarget)) {
+                        || !isAimHit(e.objectMouseOver.entity, this.dispatchedClickTarget))) {
             this.dispatchedClickTarget = null;
             e.setCanceled(true);
         }
@@ -529,6 +541,13 @@ public class KillAura extends Module {
                 if (((LivingEntity) entity).deathTicks != 0) {
                     return null;
                 }
+            } else if (entity instanceof EnderDragonEntity) {
+                // Bed Wars sudden death dragons.
+                if (!this.attackMobs.isToggled()
+                        || Utils.getBedwarsStatus() != 2
+                        || ((EnderDragonEntity) entity).deathTicks != 0) {
+                    return null;
+                }
             } else {
                 if (!(entity instanceof MobEntity) || !this.attackMobs.isToggled()) {
                     return null;
@@ -545,11 +564,14 @@ public class KillAura extends Module {
                 return null;
             }
 
-            if (fovValue != 360.0F && !RotationUtils.isEyeInsideEntityAABB(entity) && !Utils.inFov(fovValue, entity)) {
+            Entity aimEntity = getAimEntity((LivingEntity) entity);
+            if (fovValue != 360.0F
+                    && !RotationUtils.isEyeInsideEntityAABB(aimEntity)
+                    && !Utils.inFov(fovValue, aimEntity)) {
                 return null;
             }
 
-            double distance = RotationUtils.distanceFromEyeToClosestOnAABB(entity);
+            double distance = RotationUtils.distanceFromEyeToClosestOnAABB(aimEntity);
             return distance > maxRange ? null : new KillAura.Candidate((LivingEntity) entity, distance);
         } else {
             return null;
@@ -561,6 +583,7 @@ public class KillAura extends Module {
         boolean targetableUnicorn = entity instanceof HorseBaseEntity && BedWars.shouldTargetUnicorn();
         if (entity instanceof MobEntity
                 && !targetableUnicorn
+                && !(entity instanceof EnderDragonEntity)
                 && this.attackMobs.isToggled()
                 && !isZombiesTarget(entity)
                 && !this.isHostile((MobEntity) entity)) {
@@ -571,7 +594,7 @@ public class KillAura extends Module {
         double multipointV = 100.0;
         if (!this.usePackets.isToggled()
                 && !RotationUtils.hasValidAimPoint(
-                        entity,
+                        getAimEntity(entity),
                         multipointH,
                         multipointV,
                         maxRange,
@@ -778,10 +801,10 @@ public class KillAura extends Module {
                 && mc.focused
                 && mc.screen == null
                 && !this.bedAuraHasPriority()
-                && RotationUtils.distanceFromEyeToClosestOnAABB(entity) <= this.attackRange.getInput()
+                && RotationUtils.distanceFromEyeToClosestOnAABB(getAimEntity(target)) <= this.attackRange.getInput()
                 && (this.usePackets.isToggled()
                         || RotationUtils.hasValidAimPoint(
-                                entity,
+                                getAimEntity(target),
                                 100.0,
                                 100.0,
                                 this.attackRange.getInput(),
@@ -792,9 +815,9 @@ public class KillAura extends Module {
 
     public float[] getDisplaceRotations(float baseYaw, float basePitch) {
         return this.usePackets.isToggled()
-                ? RotationUtils.getRotations(target, 100.0, 100.0, baseYaw, basePitch, 0.0F)
+                ? RotationUtils.getRotations(getAimEntity(target), 100.0, 100.0, baseYaw, basePitch, 0.0F)
                 : RotationUtils.getRotationsWithBackup(
-                        target,
+                        getAimEntity(target),
                         100.0,
                         100.0,
                         baseYaw,
@@ -826,8 +849,9 @@ public class KillAura extends Module {
                 Vec3d look = viewEntity.getRotationVector(partialTicks);
                 double reach = this.attackRange.getInput();
                 Vec3d rayEnd = eyes.add(look.x * reach, look.y * reach, look.z * reach);
-                float border = attackingEntity.getPickRadius();
-                Box bb = attackingEntity.getShape().grown(border, border, border);
+                Entity hitEntity = getAimEntity(attackingEntity);
+                float border = hitEntity.getPickRadius();
+                Box bb = hitEntity.getShape().grown(border, border, border);
                 HitResult intercept = bb.clip(eyes, rayEnd);
                 boolean inside = bb.contains(eyes);
                 if (inside || intercept != null) {
@@ -842,17 +866,33 @@ public class KillAura extends Module {
 
                     if (inside
                             || this.aimThroughEntities.isToggled()
-                            || !RotationUtils.isPathBlockedByEntity(eyes, hitVec, attackingEntity)) {
-                        mc.crosshairTarget = new HitResult(attackingEntity, hitVec);
-                        mc.targetEntity = attackingEntity;
+                            || !RotationUtils.isPathBlockedByEntity(eyes, hitVec, hitEntity)) {
+                        mc.crosshairTarget = new HitResult(hitEntity, hitVec);
+                        mc.targetEntity = hitEntity;
                         GameRenderer renderer = mc.gameRenderer;
                         if (renderer instanceof IAccessorEntityRenderer) {
-                            ((IAccessorEntityRenderer) renderer).setPointedEntity(attackingEntity);
+                            ((IAccessorEntityRenderer) renderer).setPointedEntity(hitEntity);
                         }
                     }
                 }
             }
         }
+    }
+
+    /**
+     * The Ender Dragon's own box is huge and can't be hit: aim at and hit its body part instead. Everything else is
+     * aimed at directly.
+     */
+    private static Entity getAimEntity(LivingEntity entity) {
+        return entity instanceof EnderDragonEntity && ((EnderDragonEntity) entity).body != null
+                ? ((EnderDragonEntity) entity).body
+                : entity;
+    }
+
+    /** Whether {@code hit} is {@code entity} itself or one of its dragon parts. */
+    private static boolean isAimHit(Entity hit, LivingEntity entity) {
+        return hit != null
+                && (hit == entity || hit instanceof EnderDragonPart && ((EnderDragonPart) hit).dragon == entity);
     }
 
     private static final class Candidate {

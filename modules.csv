@@ -75,7 +75,7 @@ Ignore teammates [on]
 Only knockback items [off]: Only when your held item has Knockback
 Override attack [off]: Takes over your click: flicks away, attacks, flicks back in its own sequence instead of riding your normal hit
 Render arrow [on]: Shows the push direction
-Weapon only [off]",Arrow shows where the target will get pushed.
+Weapon only [off]",Arrow shows where the target will get pushed. Clicks on the first displaced tick are held back a tick so they land with the displaced yaw. Offset mode's locked side follows your aim. Scripts: modules.displaceOverride(yaw) / getDisplaceTarget().
 Combat,Hit Select,"Cancels badly timed clicks so you only hit when it counts (after the target's hurt window ends, or only on crits)",OK,Just fewer clicks reach the server; nothing abnormal is sent. Fake swing sends swings without attacks (normal for missed clicks),"Pause duration [500 ms]: How long clicks stay blocked once a block reason starts (0 = only the exact bad ticks)
 Mode [Burst]: Burst = skips hits while the target is still invulnerable from your last hit (predicted 10-tick window). Criticals = while airborne only lets hits through when they'd crit (falling)
 Wait for first hit [0 ms]: When a new target shows up, holds your clicks this long first (lets them hit first for the combo)
@@ -105,7 +105,7 @@ Rotation mode [Silent]: Silent = only server rotation changes, Lock view = turns
 Speed [10]: Rotation speed toward the target
 Sort mode [Distance]: Distance / Health / Hurt time / Yaw (smallest turn)
 Switch delay [200 ms] / Targets [3]: Cycles between up to N targets, switching every delay
-Target invis [on] / Attack mobs [off]: In a Zombies game every hostile mob (monsters, slimes, ghasts, wither boss, golems, wolves, like Zombies Aimbot). Elsewhere hostile mobs (incl. slimes, magma cubes, ghasts; not withers/dragon/snow golems), Bed Wars silverfish and iron golems not on your team, and neutral mobs only when angry: pigmen (anger speed modifier + you hit one nearby or it's coming at you), endermen/wolves (synced angry flag), spiders (in the dark, or hit/coming at you in daylight), iron golems outside Bed Wars (you hit it or it's coming at you)
+Target invis [on] / Attack mobs [off]: In a Zombies game every hostile mob (monsters, slimes, ghasts, wither boss, golems, wolves, like Zombies Aimbot). Elsewhere hostile mobs (incl. slimes, magma cubes, ghasts; not withers/snow golems), Bed Wars silverfish and iron golems not on your team, the Ender Dragon during a Bed Wars game (aims at and hits its body part; can't tell your team's dragon apart), and neutral mobs only when angry: pigmen (anger speed modifier + you hit one nearby or it's coming at you), endermen/wolves (synced angry flag), spiders (in the dark, or hit/coming at you in daylight), iron golems outside Bed Wars (you hit it or it's coming at you)
 Hit through walls / Hit through entities [off]: Allows attacking with the ray blocked (server raytrace flags through walls)
 Disable in inventory [on] / Disable while mining [off] / Not using item [off] / Weapon only [off] / Require mouse down [off]: Pause conditions
 Ignore teammates [on]
@@ -502,6 +502,7 @@ Shorten line [off]: Starts the line a bit in front of you
 Only when holding [on]: Only while holding a projectile
 Add player velocity [off]: Adds your own movement to the arrow (like 1.9+; 1.8 doesn't, so keep off)
 With AutoAim [Follow aim]: While AutoAim aims, show its aim / Hide / Ignore
+Items > Splash potions / Fishing rod / Snowballs / Eggs / Ender pearl [on]: Which held items get a path (bows and XP bottles always do)
 Items > Fireball / Fireball (Thrown) / Pearl (Thrown) / Arrow (Thrown) [on], Fireball (Enemy) / Pearl (Enemy) / Arrow (Enemy) [off]: Which projectiles get a path (thrown = already flying)",
 Render,Weapon Names,Rename items client-side with .weaponname (only you see the name),OK,Client-side,No settings (use the .weaponname command),"[Meower only; on Fabric it is the separate TextReplacer mod, not a Feral module] "
 Render,Xray,Highlights chosen ores/blocks near you through walls,Low,Client-side; only suspicious mining paths show. Hypixel obfuscates ores in many modes (fake ores),"Range [20] / Rate [0.5 s]: Scan radius and how often it rescans

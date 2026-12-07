@@ -58,6 +58,11 @@ public class Trajectories extends Module {
     private SliderSetting maxTicks;
     private ButtonSetting showLanding;
     private ButtonSetting onlyWhenHolding;
+    private final ButtonSetting splashPotions;
+    private final ButtonSetting fishingRod;
+    private final ButtonSetting snowballs;
+    private final ButtonSetting eggs;
+    private final ButtonSetting enderPearl;
     private ButtonSetting fireball;
     private ButtonSetting fireballThrown;
     private ButtonSetting fireballEnemy;
@@ -105,6 +110,11 @@ public class Trajectories extends Module {
         this.registerSetting(this.addPlayerVelocity = new ButtonSetting("Add player velocity", false));
         GroupSetting items = new GroupSetting("Items");
         this.registerSetting(items);
+        this.registerSetting(this.splashPotions = new ButtonSetting(items, "Splash potions", true));
+        this.registerSetting(this.fishingRod = new ButtonSetting(items, "Fishing rod", true));
+        this.registerSetting(this.snowballs = new ButtonSetting(items, "Snowballs", true));
+        this.registerSetting(this.eggs = new ButtonSetting(items, "Eggs", true));
+        this.registerSetting(this.enderPearl = new ButtonSetting(items, "Ender pearl", true));
         this.registerSetting(this.fireball = new ButtonSetting(items, "Fireball", true));
         this.registerSetting(this.fireballThrown = new ButtonSetting(items, "Fireball (Thrown)", true));
         this.registerSetting(this.fireballEnemy = new ButtonSetting(items, "Fireball (Enemy)", false));
@@ -376,17 +386,18 @@ public class Trajectories extends Module {
             return null;
         } else {
             Item item = held.getItem();
-            if (item == Items.ENDER_PEARL
-                    || item == Items.SNOWBALL
-                    || item == Items.EGG
-                    || item == Items.EXPERIENCE_BOTTLE) {
+            if (item == Items.ENDER_PEARL) {
+                return this.enderPearl.isToggled() ? held : null;
+            } else if (item == Items.SNOWBALL) {
+                return this.snowballs.isToggled() ? held : null;
+            } else if (item == Items.EGG) {
+                return this.eggs.isToggled() ? held : null;
+            } else if (item == Items.EXPERIENCE_BOTTLE || item instanceof BowItem) {
                 return held;
             } else if (item == Items.POTION) {
-                return PotionItem.isSplashPotion(held.getMetadata()) ? held : null;
-            } else if (item instanceof BowItem) {
-                return held;
+                return this.splashPotions.isToggled() && PotionItem.isSplashPotion(held.getMetadata()) ? held : null;
             } else {
-                return item == Items.FISHING_ROD ? held : null;
+                return item == Items.FISHING_ROD && this.fishingRod.isToggled() ? held : null;
             }
         }
     }

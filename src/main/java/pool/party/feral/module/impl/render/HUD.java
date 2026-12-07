@@ -71,6 +71,7 @@ public class HUD extends Module {
     private static final int BACKGROUND_COLOR = new Color(0, 0, 0, 110).getRGB();
     private boolean isAlphabeticalSort;
     private boolean canShowInfo;
+    private boolean isLowercase;
     private String lastHudFontName = "";
     private float lastHudFontScale = -1.0F;
     private static final int THEME_COLOR_MODE = 3;
@@ -259,6 +260,11 @@ public class HUD extends Module {
 
             if (this.canShowInfo != showInfo.isToggled()) {
                 this.canShowInfo = showInfo.isToggled();
+                ModuleManager.sort();
+            }
+
+            if (this.isLowercase != lowercase.isToggled()) {
+                this.isLowercase = lowercase.isToggled();
                 ModuleManager.sort();
             }
 
@@ -485,8 +491,11 @@ public class HUD extends Module {
 
     public static String getHudRenderText(Module module) {
         String moduleName = getHudText(module);
-        if (showInfo != null && showInfo.isToggled() && !module.getInfo().isEmpty()) {
-            moduleName = moduleName + " §7" + module.getInfo();
+        if (showInfo != null && showInfo.isToggled()) {
+            String info = module.getInfo();
+            if (!info.isEmpty()) {
+                moduleName = moduleName + " §7" + info;
+            }
         }
 
         if (lowercase != null && lowercase.isToggled()) {

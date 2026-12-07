@@ -2,7 +2,6 @@ package pool.party.feral.script;
 
 import java.awt.Desktop;
 import java.io.File;
-import java.io.IOException;
 import java.net.URI;
 import org.lwjgl.Sys;
 import pool.party.feral.Feral;
@@ -47,11 +46,8 @@ public class Manager extends Module {
             }
         }));
         this.registerSetting(new ButtonSetting("Open folder", () -> {
-            try {
-                Desktop.getDesktop().open(Feral.scriptManager.directory);
-            } catch (IOException ex) {
-                Feral.scriptManager.directory.mkdirs();
-                Utils.sendMessage("&cError locating folder, recreated.");
+            if (!Utils.openFolder(Feral.scriptManager.directory)) {
+                Utils.sendMessage("&cFailed to open folder.");
             }
         }));
         this.registerSetting(new ButtonSetting("View documentation", () -> {

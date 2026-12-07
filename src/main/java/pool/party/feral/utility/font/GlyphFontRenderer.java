@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.Window;
+import net.minecraft.client.render.platform.GLX;
 import net.minecraft.client.render.platform.GlStateManager;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
@@ -265,19 +266,29 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
         return Math.round((drawX - startX) * this.drawScale);
     }
 
+    // Sets the GL state both through GlStateManager and directly: its cache can be out of sync with the real state
+    // (e.g. hovering a module in the ClickGUI), which made custom-font text look flickery. Alpha test off so the
+    // anti-aliased glyph edges aren't cut off.
     private void setupGlyphDraw() {
-        GlStateManager.enableAlphaTest();
+        GlStateManager.activeTexture(GLX.GL_TEXTURE0);
+        GlStateManager.disableAlphaTest();
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
         GlStateManager.enableBlend();
+        GL11.glEnable(GL11.GL_BLEND);
         GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+        GLX.blendFuncSeparate(770, 771, 1, 0);
         GlStateManager.enableTexture();
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL11.GL_TEXTURE_ENV_MODE, GL11.GL_MODULATE);
         GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.scalef(this.drawScale, this.drawScale, 1.0F);
     }
 
     private static void finishGlyphDraw() {
         GlStateManager.bindTexture(0);
         GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        GlStateManager.enableAlphaTest();
         GL11.glPopMatrix();
         GlStateManager.matrixMode(5888);
     }

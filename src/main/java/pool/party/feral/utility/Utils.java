@@ -1818,6 +1818,10 @@ public class Utils implements IMinecraftInstance {
     }
 
     public static String removeFormatCodes(String str) {
+        if (str.indexOf('§') < 0) {
+            return str;
+        }
+
         return str.replace("§k", "")
                 .replace("§l", "")
                 .replace("§m", "")

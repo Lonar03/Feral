@@ -458,8 +458,11 @@ public class ModuleManager {
             organizedModules.sort(Comparator.comparing(Module::getNameInHud));
         } else {
             FeralFontRenderer hudFont = HUD.getHudFontRenderer();
-            organizedModules.sort((o1, o2) -> hudFont.getStringWidth(HUD.getHudRenderText(o2))
-                    - hudFont.getStringWidth(HUD.getHudRenderText(o1)));
+            // Measure every module once instead of on every comparison.
+            Map<Module, Integer> widths = new HashMap<>();
+            organizedModules.sort((o1, o2) -> Integer.compare(
+                    widths.computeIfAbsent(o2, module -> hudFont.getStringWidth(HUD.getHudRenderText(module))),
+                    widths.computeIfAbsent(o1, module -> hudFont.getStringWidth(HUD.getHudRenderText(module)))));
         }
     }
 

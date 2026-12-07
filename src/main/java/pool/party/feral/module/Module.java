@@ -178,7 +178,7 @@ public class Module {
 
     public String getInfoUpdate() {
         String info = this.getInfo();
-        if (info != this.lastInfo) {
+        if (!info.equals(this.lastInfo)) {
             sort = true;
         }
 

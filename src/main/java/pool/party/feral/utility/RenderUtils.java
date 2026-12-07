@@ -2203,8 +2203,10 @@ public class RenderUtils implements IMinecraftInstance {
         float f9 = var14 - r;
         GL11.glPushAttrib(0);
         GL11.glScaled(0.5, 0.5, 0.5);
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        // GlStateManager instead of raw GL: raw calls left its cache out of sync, which broke the hurt-tinted
+        // inventory player model on OneClient.
+        GlStateManager.enableBlend();
+        GlStateManager.disableTexture();
         GL11.glEnable(GL11.GL_LINE_SMOOTH);
         GL11.glBegin(GL11.GL_POLYGON);
         setColor(color);
@@ -2226,10 +2228,9 @@ public class RenderUtils implements IMinecraftInstance {
         }
 
         GL11.glEnd();
-        GL11.glEnable(GL11.GL_TEXTURE_2D);
-        GL11.glDisable(GL11.GL_BLEND);
+        GlStateManager.enableTexture();
+        GlStateManager.disableBlend();
         GL11.glDisable(GL11.GL_LINE_SMOOTH);
-        GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glScaled(2.0, 2.0, 2.0);
         GL11.glPopAttrib();
         resetColor();
