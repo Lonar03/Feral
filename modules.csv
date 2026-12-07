@@ -440,6 +440,15 @@ Colors [Icon]: Box color from the item icon, Classic colors, or White
 Box opacity [25%] / Outline [off]
 Item count [on] / Label [Number]: Stack size or item name
 Text scale [1.0] / Auto scale [on] (shrinks with distance) / Text effect [All Around] + Edge color / Label background [on] + Background opacity [55%]",
+Client,Dial,"Radial menu: hold the key, flick the mouse to a slice, release. Up to 8 slices: toggle a module, flip/cycle/set a setting, load a profile, send a command, run a script entry",OK,Client-side (the camera stands still while the ring is open),"Font / Background blur [40%] / Size [1.0x]: Look of the ring
+Text size [1.0x]: Biggest size for the text in the slices; text that doesn't fit its slice shrinks by itself
+Dead zone [8]: How far to move the mouse before a slice is selected
+Sensitivity [1.0x]: Mouse speed inside the ring (1.0x = 2.5x your camera speed)
+Auto close [off]: Picks the hovered slice after this many seconds without releasing the key
+Show description [on]: Current state below each name
+Show toast [on]: Text under the crosshair after a pick
+Colors: State colors [on]: Colors names and states by On / Off / Dial value / Old value
+Key [G]: Hold to open","Right click settings / middle click modules in the ClickGUI to link them, or use .dial. Saved per profile. Picking a set-value slice again goes back to the old value. The modules it toggles keep their own risk."
 Client,Keystrokes,"Sk1er-style keystrokes overlay (WASD, mouse + CPS, sneak, space, FPS, ping, custom keys); shows module inputs (sent swing/place/slot packets, held use items, movement input) unless Show physical only is on",OK,Client-side,"Edit layout: Move/add/remove keys (custom keys like hotbar/clutch)
 Show physical only [off]: Only your real key presses, hides what modules do
 Count Fast Place clicks [on]: Fast Place repeats count as clicks

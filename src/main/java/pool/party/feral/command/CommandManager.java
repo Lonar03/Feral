@@ -11,6 +11,7 @@ import pool.party.feral.command.impl.Binds;
 import pool.party.feral.command.impl.Clear;
 import pool.party.feral.command.impl.Cname;
 import pool.party.feral.command.impl.Debug;
+import pool.party.feral.command.impl.DialCommand;
 import pool.party.feral.command.impl.Duels;
 import pool.party.feral.command.impl.Enemy;
 import pool.party.feral.command.impl.FakeChatCommand;
@@ -62,6 +63,7 @@ public class CommandManager {
         this.register(new AutoGGList(true));
         this.register(new NickBotCommand());
         this.register(new Debug());
+        this.register(new DialCommand());
         this.register(new Friend());
         this.register(new Enemy());
         this.register(new Prefix());

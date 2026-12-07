@@ -71,6 +71,7 @@ import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.mixin.impl.accessor.IAccessorNetworkManager;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
+import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.impl.combat.AimAssist;
 import pool.party.feral.module.impl.combat.KillAura;
 import pool.party.feral.module.impl.network.Backtrack;
@@ -704,6 +705,64 @@ public class ScriptDefaults {
 
         public static String get(String key) {
             return FILE.get(key);
+        }
+    }
+
+    /** Offers entries for the Dial module; they show up in the ring once the user links them. */
+    public static class dial {
+        private final String owner;
+
+        public dial(String owner) {
+            this.owner = owner;
+            Dial.clear(owner);
+            Dial.resetToast(owner);
+        }
+
+        public void add(String name, Runnable action) {
+            Dial.add(this.owner, name, "", action);
+        }
+
+        public void add(String name, String description, Runnable action) {
+            Dial.add(this.owner, name, description, action);
+        }
+
+        /** Only here so Raven scripts compile: the user decides the slice order in Feral. */
+        public void addBlank() {}
+
+        public void remove(String name) {
+            Dial.remove(this.owner, name);
+        }
+
+        public void clear() {
+            Dial.clear(this.owner);
+        }
+
+        public String get() {
+            return Dial.getHovered();
+        }
+
+        public List<String> getAll() {
+            return Dial.names(this.owner);
+        }
+
+        public boolean isOpen() {
+            return Dial.isOpen();
+        }
+
+        public void setToast(Dial.ToastRenderer renderer) {
+            Dial.setToast(this.owner, renderer);
+        }
+
+        public void toast(String text) {
+            Dial.setToastText(text);
+        }
+
+        public void setToastDuration(long millis) {
+            Dial.setToastDuration(this.owner, millis);
+        }
+
+        public void resetToast() {
+            Dial.resetToast(this.owner);
         }
     }
 

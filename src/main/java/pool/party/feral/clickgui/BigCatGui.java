@@ -22,6 +22,7 @@ import pool.party.feral.clickgui.components.impl.CategoryComponent;
 import pool.party.feral.clickgui.components.impl.ModuleComponent;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
+import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.impl.client.Gui;
 import pool.party.feral.module.impl.render.HUD;
 import pool.party.feral.module.setting.Setting;
@@ -171,6 +172,8 @@ public final class BigCatGui extends ScriptDefaults {
     /* --------------------------------------------------------- notifications */
     private final String[] notifText = new String[NOTIF_MAX];
     private final boolean[] notifOn = new boolean[NOTIF_MAX];
+    /* Plain text (pushMessage) instead of a module toggle; also shown while a ClickGUI is open. */
+    private final boolean[] notifMessage = new boolean[NOTIF_MAX];
     private final long[] notifStart = new long[NOTIF_MAX];
     private final float[] notifY = new float[NOTIF_MAX];
     private int notifCount = 0;
@@ -232,6 +235,7 @@ public final class BigCatGui extends ScriptDefaults {
     private boolean leftDown = false;
     private boolean pressLeft = false;
     private boolean pressRight = false;
+    private boolean pressMiddle = false;
     private boolean releaseLeft = false;
     private float releaseX;
     private float releaseY;
@@ -258,6 +262,7 @@ public final class BigCatGui extends ScriptDefaults {
             int wheel = Mouse.getEventDWheel();
             if (down && button >= 2 && button <= 4 && (bindModule != null || bindKey != null)) {
                 applyBind(1000 + button);
+                return;
             } else if (wheel != 0 && (bindModule != null || bindKey != null)) {
                 applyBind(wheel > 0 ? 1069 : 1070);
                 return;
@@ -471,8 +476,8 @@ public final class BigCatGui extends ScriptDefaults {
         applySettings();
         if (notifications) {
             detectToggles();
-            if (!open && !(mc.screen instanceof ClickGui)) {
-                drawNotifications();
+            if (!open) {
+                drawNotifications(mc.screen instanceof ClickGui);
             }
         }
         // The arraylist belongs to the HUD module (Arraylist: Big cat), whatever the Gui style is.
@@ -497,6 +502,7 @@ public final class BigCatGui extends ScriptDefaults {
         if (closing || modal) {
             pressLeft = false;
             pressRight = false;
+            pressMiddle = false;
             releaseLeft = false;
             leftDown = false;
             frameWheel = 0;
@@ -521,6 +527,9 @@ public final class BigCatGui extends ScriptDefaults {
             gl.texture2d(true);
             gl.depth(true);
             gl.pop();
+        }
+        if (notifications) {
+            drawNotifications(true);
         }
         // Resolve a queued click (including its focus change) before delivering typed keys.
         BedDefensePopup popup = BedDefensePopup.forScreen(screen);
@@ -581,12 +590,19 @@ public final class BigCatGui extends ScriptDefaults {
         enabledInit = true;
     }
 
+    /** HUD notification with any text. */
+    public void pushMessage(String text, boolean good) {
+        pushNotif(text, good);
+        notifMessage[notifCount - 1] = true;
+    }
+
     private void pushNotif(String name, boolean on) {
         if (notifCount >= NOTIF_MAX) {
             dropFirstNotif();
         }
         notifText[notifCount] = name;
         notifOn[notifCount] = on;
+        notifMessage[notifCount] = false;
         notifStart[notifCount] = client.time();
         notifY[notifCount] = 0f;
         notifCount++;
@@ -596,6 +612,7 @@ public final class BigCatGui extends ScriptDefaults {
         for (int i = 1; i < notifCount; i++) {
             notifText[i - 1] = notifText[i];
             notifOn[i - 1] = notifOn[i];
+            notifMessage[i - 1] = notifMessage[i];
             notifStart[i - 1] = notifStart[i];
             notifY[i - 1] = notifY[i];
         }
@@ -859,7 +876,7 @@ public final class BigCatGui extends ScriptDefaults {
         return "";
     }
 
-    private void drawNotifications() {
+    private void drawNotifications(boolean messagesOnly) {
         long now = client.time();
         while (notifCount > 0 && now - notifStart[0] >= NOTIF_LIFE) {
             dropFirstNotif();
@@ -884,6 +901,9 @@ public final class BigCatGui extends ScriptDefaults {
 
         float slotY = bottom ? (scaledH - margin - cardH) : margin;
         for (int i = notifCount - 1; i >= 0; i--) {
+            if (messagesOnly && !notifMessage[i]) {
+                continue;
+            }
             long age = now - notifStart[i];
             float appear = clampF(age / 260f, 0f, 1f);
             float fade = clampF((NOTIF_LIFE - age) / 260f, 0f, 1f);
@@ -892,7 +912,7 @@ public final class BigCatGui extends ScriptDefaults {
             notifY[i] = notifY[i] + (slotY - notifY[i]) * 0.35f;
             float yy = notifY[i];
 
-            float w = cardW;
+            float w = notifMessage[i] ? Math.max(cardW, tw(fr, notifText[i]) + 2f * pad + 2f) : cardW;
             float x = right ? (scaledW - margin - w * t) : (margin - w * (1f - t));
             drawNotifCard(modern, fr, ns, nop, i, x, yy, w, cardH, pad);
 
@@ -912,7 +932,7 @@ public final class BigCatGui extends ScriptDefaults {
             float h,
             float pad) {
         int status = notifOn[i] ? C_ON : C_OFF;
-        String label = (notifOn[i] ? "Enabled " : "Disabled ") + notifText[i];
+        String label = notifMessage[i] ? notifText[i] : (notifOn[i] ? "Enabled " : "Disabled ") + notifText[i];
         int bg = modern ? C_MODERN_BG : C_NOTIF_BG;
         int bgA = Math.round((modern ? 205 : 185) * nop);
         qRound(x, y, x + w, y + h, 6f * ns, withAlpha(bg, bgA));
@@ -925,7 +945,7 @@ public final class BigCatGui extends ScriptDefaults {
         }
 
         int st = lighten(status, 0.3f);
-        if (modern) {
+        if (modern && !notifMessage[i]) {
             float iconD = 12f * ns;
             float ix = x + pad;
             float iy = y + h / 2f - iconD / 2f;
@@ -1029,6 +1049,7 @@ public final class BigCatGui extends ScriptDefaults {
             releaseY = (framebufferHeight - pointer.releaseY - 0.5f) / scale;
         }
         pressRight = pointer.rightPress;
+        pressMiddle = pointer.middlePress;
         frameWheel = pointer.wheel;
         pointer.clear();
     }
@@ -1246,6 +1267,7 @@ public final class BigCatGui extends ScriptDefaults {
     private void endFrameInput() {
         pressLeft = false;
         pressRight = false;
+        pressMiddle = false;
         if (!sawColorDrag) {
             dragColorSetting = null;
             dragColorPart = -1;
@@ -1771,6 +1793,13 @@ public final class BigCatGui extends ScriptDefaults {
             }
         }
 
+        if (Dial.isLinked(mod)) {
+            drawDialMark(x + 5f * s, cyH);
+        }
+        if (pressMiddle && inside(x, y, w, headH)) {
+            pressMiddle = false;
+            Dial.toggleLink(mod);
+        }
         if (pressRight && inside(x, y, w, headH)) {
             pressRight = false;
             if (isOpen) {
@@ -2066,6 +2095,12 @@ public final class BigCatGui extends ScriptDefaults {
             return;
         }
 
+        if (Dial.isLinked(mod, bs)) {
+            drawDialMark(x - 6f * s, y + 11f * s);
+        }
+        if (rightClicked(x - 4f * s, y, w + 8f * s, 22f * s)) {
+            Dial.toggleLink(mod, bs);
+        }
         boolean on = bs.isToggled();
         if (drawToggleRow("b|" + uiKey(bs), bs.getName(), on, on ? accent : cTextDim, x, y, w)) {
             bs.toggle();
@@ -2141,6 +2176,12 @@ public final class BigCatGui extends ScriptDefaults {
         float kx = x + w * frac;
         qRound(kx - knobD / 2f, barY - knobD / 2f, kx + knobD / 2f, barY + knobD / 2f, knobD / 2f, cText);
 
+        if (Dial.isLinked(mod, ss)) {
+            drawDialMark(x - 6f * s, labelCy);
+        }
+        if (rightClicked(x - 2f * s, y, w + 4f * s, 34f * s)) {
+            Dial.toggleLink(mod, ss);
+        }
         if (pressLeft && inside(x - 2f * s, y + 16f * s, w + 4f * s, 18f * s)) {
             pressLeft = false;
             dragSlider = ss;
@@ -2179,6 +2220,17 @@ public final class BigCatGui extends ScriptDefaults {
         qRound(x, boxY, x + w, boxY + boxTotal, 5f * s, cField);
         txt(fSmall, trim(fSmall, options[idx], w - 18f * s), x + 9f * s, boxY + boxH / 2f, cText);
 
+        if (Dial.isLinked(mod, ss)) {
+            drawDialMark(x - 6f * s, y + 8f * s);
+        }
+        if (Dial.isLinked(mod, ss, ss.getInput())) {
+            drawDialMark(x + 4f * s, boxY + boxH / 2f);
+        }
+        if (rightClicked(x, y, w, 17f * s)) {
+            Dial.toggleLink(mod, ss);
+        } else if (rightClicked(x, boxY, w, boxH)) {
+            Dial.toggleLink(mod, ss, ss.getInput());
+        }
         if (activated(x, boxY, w, boxH)) {
             if (ex) {
                 expandedModes.remove(key);
@@ -2205,6 +2257,12 @@ public final class BigCatGui extends ScriptDefaults {
                     qRound(x + 3f * s, ry, x + w - 3f * s, ry + 17f * s, 4f * s, C_HOVER);
                 }
                 txt(fSmall, trim(fSmall, options[k], w - 18f * s), x + 9f * s, ry + 8.5f * s, ohov ? cText : cTextDim);
+                if (Dial.isLinked(mod, ss, k)) {
+                    drawDialMark(x + 4f * s, ry + 8.5f * s);
+                }
+                if (visible && rightClicked(x + 3f * s, ry, w - 6f * s, 17f * s)) {
+                    Dial.toggleLink(mod, ss, k);
+                }
                 if (visible && activated(x + 3f * s, ry, w - 6f * s, 17f * s)) {
                     ss.setValue((double) k);
                     expandedModes.remove(key);
@@ -3559,6 +3617,19 @@ public final class BigCatGui extends ScriptDefaults {
         return true;
     }
 
+    private boolean rightClicked(float x, float y, float w, float h) {
+        if (!pressRight || !inside(x, y, w, h)) {
+            return false;
+        }
+        pressRight = false;
+        return true;
+    }
+
+    /** Dot in front of everything that's linked to the Dial. */
+    private void drawDialMark(float x, float centerY) {
+        qRound(x, centerY - 1.75f * s, x + 3.5f * s, centerY + 1.75f * s, 1.75f * s, Dial.LINK_COLOR);
+    }
+
     /** True when the row is activated with either mouse button; consumes that press. */
     private boolean activated(float x, float y, float w, float h) {
         if (pressLeft && inside(x, y, w, h)) {
@@ -3646,7 +3717,7 @@ public final class BigCatGui extends ScriptDefaults {
     }
 
     private static final class PointerInput {
-        boolean hasPosition, leftPress, leftRelease, rightPress;
+        boolean hasPosition, leftPress, leftRelease, rightPress, middlePress;
         int x, y, wheel, releaseX, releaseY;
 
         void accept(int button, boolean down, int x, int y, int wheel) {
@@ -3663,12 +3734,14 @@ public final class BigCatGui extends ScriptDefaults {
                 releaseY = y;
             } else if (button == 1 && down) {
                 rightPress = true;
+            } else if (button == 2 && down) {
+                middlePress = true;
             }
             this.wheel += wheel;
         }
 
         void clear() {
-            hasPosition = leftPress = leftRelease = rightPress = false;
+            hasPosition = leftPress = leftRelease = rightPress = middlePress = false;
             wheel = 0;
         }
     }

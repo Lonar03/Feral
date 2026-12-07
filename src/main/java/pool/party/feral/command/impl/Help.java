@@ -30,6 +30,7 @@ public class Help extends Command {
         this.reply(" &b" + prefix + "nickbot [start/stop/add/remove/list] &7Run NickBot.");
         this.reply(" &b" + prefix + "binds (key) &7List module binds.");
         this.reply(" &b" + prefix + "bind/b [module] [key] &7Bind a module.");
+        this.reply(" &b" + prefix + "dial &7Edit the Dial (shows examples).");
         this.reply(" &b" + prefix + "find [module] &7Find a module in GUI.");
         this.reply(" &b" + prefix + "limbo &7Sends you to Hypixel limbo.");
         this.reply(" &b" + prefix + "panic &7Disable all modules.");

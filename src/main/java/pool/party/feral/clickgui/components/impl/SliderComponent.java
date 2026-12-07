@@ -9,6 +9,7 @@ import pool.party.feral.Feral;
 import pool.party.feral.clickgui.components.Component;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
+import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.impl.client.Gui;
 import pool.party.feral.module.impl.render.HUD;
 import pool.party.feral.module.setting.impl.SliderSetting;
@@ -26,6 +27,9 @@ public class SliderComponent extends Component {
     public boolean heldDown = false;
     private double width;
     public float xOffset;
+    /** Where the value text starts: right clicks left of it link the setting, the rest links this value. */
+    private float valueX;
+
     private double targetValue;
     private double displayedValue;
     private static final double SLIDER_SPEED = 0.6;
@@ -72,6 +76,12 @@ public class SliderComponent extends Component {
                             .getRGB());
         }
 
+        if (Dial.isLinked(this.moduleComponent.mod, this.sliderSetting)) {
+            ModuleComponent.drawDialMark(
+                    this.moduleComponent.categoryComponent.getX() + 0.5F + this.xOffset / 2.0F,
+                    this.moduleComponent.categoryComponent.getY() + this.o + 6.0F);
+        }
+
         GL11.glPushMatrix();
         GL11.glScaled(0.5, 0.5, 0.5);
         double input = this.getRenderedInputValue();
@@ -115,6 +125,7 @@ public class SliderComponent extends Component {
                     label += " ";
                 }
             }
+            this.valueX = (labelX + renderer.getStringWidth(label)) / 2.0F;
             renderer.drawString(renderer.fit(label + value, labelWidth), labelX, labelY, -1, true);
         }
 
@@ -235,6 +246,15 @@ public class SliderComponent extends Component {
 
     @Override
     public boolean onClick(int mouseX, int mouseY, int button) {
+        if (button == 1 && this.isHovered(mouseX, mouseY)) {
+            if (mouseX < this.valueX) {
+                Dial.toggleLink(this.moduleComponent.mod, this.sliderSetting);
+            } else {
+                Dial.toggleLink(this.moduleComponent.mod, this.sliderSetting, this.sliderSetting.getInput());
+            }
+            return true;
+        }
+
         if ((this.u(mouseX, mouseY) || this.i(mouseX, mouseY))
                 && button == 0
                 && this.moduleComponent.isOpened
@@ -305,6 +325,7 @@ public class SliderComponent extends Component {
         mc.textRenderer.drawWithShadow(prefix, labelX, labelY, -1);
         FeralFontRenderer previewRenderer = FontManager.getClickGuiSettingRenderer(valueText);
         float valueX = labelX + mc.textRenderer.getWidth(prefix);
+        this.valueX = valueX / 2.0F;
         float valueY = labelY - (previewRenderer.getFontHeight() - mc.textRenderer.fontHeight) / 2.0F;
         previewRenderer.drawString(
                 previewRenderer.fit(valueText + suffix, width - (valueX - labelX)), valueX, valueY, 16777215, true);

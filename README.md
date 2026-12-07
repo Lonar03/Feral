@@ -4,7 +4,7 @@ A minecraft mod designed for Hypixel minigames. fabric/oneclient support. not fo
 ## Installation
 
 - Install [Ornithe](https://ornithemc.net) (Fabric Loader for old versions) for Minecraft 1.8.9.
-- Install [Ornithe Standard Libraries](https://modrinth.com/mod/osl) 0.23.1 or newer.
+- Install [Ornithe Standard Libraries](https://modrinth.com/mod/osl) 0.23.1 or newer. This is a required library mod: the game won't start with Feral if it's missing or too old.
 - Drag the Feral jar into your mods folder and launch the game.
 - If you want the scripting API to work, make sure the game runs on a JDK (not just a JRE), e.g. [Liberica](https://bell-sw.com/pages/downloads/?version=java-8&vtabs=true).
 
