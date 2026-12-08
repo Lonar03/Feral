@@ -191,7 +191,7 @@ Auto [off]: Drops them by itself when you're at or below the map's min build + H
 Height offset [3 blocks, up to 40]: How far above min build the auto drop starts
 Disable on pearl [on]: No auto drop while a pearl is in your hotbar
 Disable on bridge egg [on]: No auto drop while an egg is in your hotbar
-Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Map build limits come from Polyfrost's map data via the shared LocrawHelper"
+Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Map build limits come from Polyfrost's map data via the shared LocrawHelper; .setminbuild [y] saves your own min build for the current map (feral/custom_maps.json), which wins over Polyfrost's"
 Player,AutoBlockin,"While you hold the activation key, builds blocks around you (walls + roof) with silent rotations, strongest blocks next to you",Med-High,Rotation snaps to each placement and fast place rate (Scaffold-style checks); placing against faces you can't see,"Speed [10] / Randomization [10%]: Rotation speed and jitter toward each placement
 Rotation tolerance [25°]: How close the aim must be before it places
 Show progress [Circle]: Circle or Percentage of how much of the box is done (can be turned off)
@@ -440,7 +440,8 @@ Colors [Icon]: Box color from the item icon, Classic colors, or White
 Box opacity [25%] / Outline [off]
 Item count [on] / Label [Number]: Stack size or item name
 Text scale [1.0] / Auto scale [on] (shrinks with distance) / Text effect [All Around] + Edge color / Label background [on] + Background opacity [55%]",
-Client,Dial,"Radial menu: hold the key, flick the mouse to a slice, release. Up to 8 slices: toggle a module, flip/cycle/set a setting, load a profile, send a command, run a script entry",OK,Client-side (the camera stands still while the ring is open),"Font / Background blur [40%] / Size [1.0x]: Look of the ring
+Client,Dial,"Radial menu: hold the key, flick the mouse to a slice, release. Up to 8 slices: toggle a module, flip/cycle/set a setting, load a profile, send a command, run a script entry",OK,Client-side (the camera stands still while the ring is open),"Edit dial: Drag slices to swap them, click one to rename or remove it
+Font / Background blur [40%] / Size [1.0x]: Look of the ring
 Text size [1.0x]: Biggest size for the text in the slices; text that doesn't fit its slice shrinks by itself
 Dead zone [8]: How far to move the mouse before a slice is selected
 Sensitivity [1.0x]: Mouse speed inside the ring (1.0x = 2.5x your camera speed)
@@ -548,7 +549,7 @@ Arrows > Arrow above incoming [1.0]: Size of the blinking arrow above enemies in
 Minigames,Bed Wars,"Bed Wars helpers: enemy purchase alerts (seen in their hands), consume alerts, magic milk timer, build-height HUD, armor reminder on respawn",OK,Client-side (map comes from the /locraw Feral already sends on join; wool recolor is client-side rendering only),"Remove game id [off]: Hides the game/server id line on the scoreboard (for recording)
 Target unicorn [off]: Lets KillAura target the Dream unicorn mount in-game
 Magic milk timer [on]: Timer for your magic milk
-Height HUD [on]: Your Y vs the map's build limit (green below, red at/above); Height wool overlay [on] + Wool color [Light gray / Black / Orange] recolors wool at the top layer and above; Edit positions
+Height HUD [on]: Your Y vs the map's build limit (green below, red at/above), .setmaxbuild [y] saves your own limit for the current map; Height wool overlay [on] + Wool color [Light gray / Black / Orange] recolors wool at the top layer and above; Edit positions
 Reminders > Armor reminder [on]: Chat reminder ""buy armor?"" after respawning if you don't have iron or diamond armor
 Game alerts > Alert interval [5 s]: Min time between alerts for the same player
 Bow / Diamond armor / Dream defender / Knockback stick / Magic milk / Obsidian / Ender pearl / Potions / Water bucket [on], Fireball [off]: Alert when an enemy gets these
@@ -669,7 +670,7 @@ Ignore C00 (keepalive) / Ignore C03 (movement) / Ignore C0F (transactions) [off]
 Client,Category cats + Profiles / Scripts managers,"One ""cat"" module per category (Combat Cat ... Zombies Cat, Profiles Cat, Scripts Cat) that styles that category's window in the Cats GUI, plus the Profiles and Scripts managers",-,-,"Category color / Background color / Disabled color / Text color: Window colors
 Cat model [Rounded]: Rounded / Squared
 Animate tail [on] / Blinking eyes [on] / Ear animation [On hover] (Always / Off)","[Meower only, not in Feral] "
-Client,Chat Commands,"Client chat commands (.toggle, .profiles, .weaponname, ...)",-,Commands never reach the server,"Prefix [.]: Command prefix
+Client,Chat Commands,"Client chat commands (.toggle, .profiles, .setminbuild, .setmaxbuild, ...)",-,Commands never reach the server,"Prefix [.]: Command prefix
 Lowercase [off]: Accepts commands typed in any case",
 Client,Gui,"ClickGUI look and behaviour (Classic, Big cat) and Big cat notifications",-,-,"Scale [1.0x] / Style [Classic] / Font / Font size [1.0x] / Font thickness [0] / Background blur [0%] / Scroll speed [20] / Dark background [on]
 Hide player model [off] / Hide watermark [off] / Rainbow outlines [on] / Lite mode [off] (only lite/closet modules shown)

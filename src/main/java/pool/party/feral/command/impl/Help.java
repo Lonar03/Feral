@@ -41,6 +41,7 @@ public class Help extends Command {
         this.reply(" &b" + prefix + "hide [module/all] &7Hide a module (or all) from HUD.");
         this.reply(" &b" + prefix + "duels [player] &7Look up Duels stats.");
         this.reply(" &b" + prefix + "duels key [key]/nick [name/reset] &7Set API key / your nick.");
+        this.reply(" &b" + prefix + "setminbuild/setmaxbuild [y/reset/list] &7Save the Bed Wars map's build limits.");
         this.reply(" &b" + prefix + "setspeed [fly/bhop/speed] [value] &7Set speed past the slider (0-100).");
         this.reply(" &b" + prefix + "setvelocity [h/v] [value] &7Set velocity past the slider (-100-300).");
         this.reply(" &b" + prefix + "timer [set/reset/value] (value) &7Manage timer speed.");

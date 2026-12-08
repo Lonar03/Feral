@@ -182,6 +182,7 @@ public class BedWars extends Module {
     private final ButtonSetting woolOverlay;
     private final SliderSetting woolColor;
     private String heightMap;
+    private int heightRevision;
     private int mapHeight = -1;
     private float heightPosX = Float.NaN;
     private float heightPosY = Float.NaN;
@@ -230,12 +231,14 @@ public class BedWars extends Module {
         this.woolColor.setVisible(this.woolOverlay.isToggled(), this);
     }
 
-    /** Looks the limit up again whenever LocrawHelper's map changes (null in lobbies and other games). */
+    /** Looks the limit up again whenever LocrawHelper's map (null in lobbies and other games) or the map data changes. */
     private void updateMapHeight() {
         String gameType = LocrawHelper.getGameType();
         String map = gameType == null || gameType.equalsIgnoreCase("BEDWARS") ? LocrawHelper.getMap() : null;
-        if (!Objects.equals(map, this.heightMap)) {
+        int revision = HypixelMaps.getRevision();
+        if (!Objects.equals(map, this.heightMap) || revision != this.heightRevision) {
             this.heightMap = map;
+            this.heightRevision = revision;
             this.mapHeight = map != null ? HypixelMaps.maxBuild(map, "BEDWARS") : -1;
         }
     }

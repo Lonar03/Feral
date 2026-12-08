@@ -30,6 +30,7 @@ import pool.party.feral.command.impl.Profiles;
 import pool.party.feral.command.impl.ResetGui;
 import pool.party.feral.command.impl.Rotate;
 import pool.party.feral.command.impl.Script;
+import pool.party.feral.command.impl.SetBuildLimit;
 import pool.party.feral.command.impl.SetSpeed;
 import pool.party.feral.command.impl.SetVelocity;
 import pool.party.feral.command.impl.ShowAll;
@@ -79,6 +80,8 @@ public class CommandManager {
         this.register(new ShowAll());
         this.register(new HideAll());
         this.register(new Duels());
+        this.register(new SetBuildLimit(false));
+        this.register(new SetBuildLimit(true));
         this.register(new SetSpeed());
         this.register(new SetVelocity());
         // Zombies Aimbot: .crits, .predict, .ypredict

@@ -69,6 +69,8 @@ public final class DialSlice {
     public final Setting setting;
     /** Option/number to set, or the part after the keyword for the other kinds. */
     private final String value;
+    /** Name the user gave this slice, or null. Set by the Dial, it isn't part of the id. */
+    public String customName;
 
     private DialSlice(Kind kind, String id, Module module, Setting setting, String value) {
         this.kind = kind;
@@ -353,7 +355,12 @@ public final class DialSlice {
         return (contexts.length == 0 ? "" : contexts[0] + " > ") + this.settingTitle();
     }
 
-    /** Short name inside the slice. */
+    /** Name inside the slice: the user's own, or {@link #title()}. */
+    public String displayName() {
+        return this.customName != null ? this.customName : this.title();
+    }
+
+    /** Short name of what the slice does. Scripts get this one, so renaming a slice can't break them. */
     public String title() {
         switch (this.kind) {
             case MODULE:

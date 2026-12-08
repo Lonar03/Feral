@@ -1,11 +1,13 @@
 package pool.party.feral.utility;
 
 import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Reader;
@@ -25,17 +27,21 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import pool.party.feral.FeralFiles;
 import pool.party.feral.platform.ornithe.ForgeEvents;
+import pool.party.feral.script.ScriptDefaults;
 
 /**
  * Hypixel map build limits (min/max build height, build radius) from Polyfrost's HLM data. A copy is bundled in the
  * jar (refresh it with extras/tools/update_maps.py); a newer one downloaded later is kept in feral/. On launch,
  * when our copy is over 6 months old (counted from the newer of Polyfrost's Last-Modified date and the last time
  * Polyfrost confirmed it's current), one If-None-Match request checks for a new version. Settings > "Reload map data"
- * does the same check on demand. Use together with {@link pool.party.feral.helper.LocrawHelper}.
+ * does the same check on demand. Build limits you set with .setminbuild/.setmaxbuild are kept in their own file, so
+ * Polyfrost updates never touch them, and win over Polyfrost's values. Use together with {@link pool.party.feral.helper.LocrawHelper}.
  */
 public class HypixelMaps {
     private static final String URL = "https://data.polyfrost.org/hlm/trans-rights-are-human-rights.json";
@@ -45,9 +51,24 @@ public class HypixelMaps {
 
     private static volatile Map<String, Integer> bedWarsFallback;
     private static final File CACHE = new File(FeralFiles.DIR, "hypixel_maps.json");
+    /** Your own Bed Wars build limits, in Polyfrost's entry format. */
+    private static final File CUSTOM = new File(FeralFiles.DIR, "custom_maps.json");
+    /** Scripts read {@link #customMinBuild} and {@link #customMaxBuild} with bridge.get() under these keys. */
+    private static final String MIN_BRIDGE_KEY = "feral.customMinBuild";
+
+    private static final String MAX_BRIDGE_KEY = "feral.customMaxBuild";
+
     private static final long MAX_AGE_MS = 183L * 24L * 60L * 60L * 1000L;
 
     private static volatile DataFile current = new DataFile("", 0L, 0L, new JsonArray());
+    /** Lower-case map name -> entry. */
+    private static final Map<String, MapInfo> custom = new ConcurrentHashMap<>();
+    /** Lower-case map name -> your limit, shared with scripts. */
+    private static final Map<String, Integer> customMinBuild = new ConcurrentHashMap<>();
+
+    private static final Map<String, Integer> customMaxBuild = new ConcurrentHashMap<>();
+    private static final AtomicInteger revision = new AtomicInteger();
+
     private static final AtomicBoolean checking = new AtomicBoolean();
     private static final Queue<String> messages = new ConcurrentLinkedQueue<>();
     private static volatile String joinMessage;
@@ -124,6 +145,7 @@ public class HypixelMaps {
         } else if (bundled != null) {
             current = bundled;
         }
+        loadCustom();
 
         DataFile data = current;
         long age = System.currentTimeMillis() - Math.max(data.lastModified, data.checked);
@@ -149,9 +171,106 @@ public class HypixelMaps {
 
     /**
      * Looks a map up by name (case-insensitive). Prefers an entry of {@code gameType}, then one without a gametype;
-     * with a null {@code gameType} any entry matches.
+     * with a null {@code gameType} any entry matches. For Bed Wars your own limits replace Polyfrost's.
      */
     public static MapInfo get(String mapName, String gameType) {
+        MapInfo info = find(current, mapName, gameType);
+        if (mapName == null || !"BEDWARS".equalsIgnoreCase(gameType)) {
+            return info;
+        }
+        MapInfo own = custom.get(key(mapName));
+        if (own == null) {
+            return info;
+        }
+        if (info == null) {
+            return own;
+        }
+        return new MapInfo(
+                info.name,
+                info.gameType,
+                own.minBuild > 0 ? own.minBuild : info.minBuild,
+                own.maxBuild > 0 ? own.maxBuild : info.maxBuild,
+                info.buildRadius);
+    }
+
+    /** Goes up whenever a build limit may have changed, for modules that remember one. */
+    public static int getRevision() {
+        return revision.get();
+    }
+
+    /** Min or max build of a Bed Wars map: yours first, then the map data. -1 when unknown. */
+    public static int getLimit(String mapName, boolean max) {
+        int own = getCustomLimit(mapName, max);
+        return own > 0 ? own : getDataLimit(mapName, max);
+    }
+
+    /** Your own min or max build of a Bed Wars map, -1 when you haven't set one. */
+    public static int getCustomLimit(String mapName, boolean max) {
+        MapInfo own = custom.get(key(mapName));
+        return own == null ? -1 : max ? own.maxBuild : own.minBuild;
+    }
+
+    /** Min or max build of a Bed Wars map from Polyfrost or the fallback table, ignoring yours. -1 when unknown. */
+    public static int getDataLimit(String mapName, boolean max) {
+        return limitIn(current, mapName, max);
+    }
+
+    /** Names of the Bed Wars maps you set a limit for, sorted. */
+    public static List<String> getCustomMaps() {
+        List<String> names = new ArrayList<>();
+        for (MapInfo own : custom.values()) {
+            names.add(own.name);
+        }
+        names.sort(String.CASE_INSENSITIVE_ORDER);
+        return names;
+    }
+
+    /** Sets your min or max build of a Bed Wars map (0 or less removes it). False when the file couldn't be saved. */
+    public static boolean setCustomLimit(String mapName, boolean max, int height) {
+        int value = height > 0 ? height : -1;
+        putCustom(new MapInfo(
+                mapName.trim(),
+                "BEDWARS",
+                max ? getCustomLimit(mapName, false) : value,
+                max ? value : getCustomLimit(mapName, true),
+                -1));
+        return saveCustom();
+    }
+
+    private static void putCustom(MapInfo info) {
+        String key = key(info.name);
+        if (info.minBuild > 0 || info.maxBuild > 0) {
+            custom.put(key, info);
+        } else {
+            custom.remove(key);
+        }
+        share(customMinBuild, key, info.minBuild);
+        share(customMaxBuild, key, info.maxBuild);
+        revision.incrementAndGet();
+    }
+
+    private static void share(Map<String, Integer> limits, String key, int height) {
+        if (height > 0) {
+            limits.put(key, height);
+        } else {
+            limits.remove(key);
+        }
+    }
+
+    private static String key(String mapName) {
+        return mapName.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static int limitIn(DataFile data, String mapName, boolean max) {
+        MapInfo info = find(data, mapName, "BEDWARS");
+        int height = info == null ? -1 : max ? info.maxBuild : info.minBuild;
+        if (height > 0 || !max || mapName == null) {
+            return height;
+        }
+        return bedWarsFallback().getOrDefault(key(mapName), -1);
+    }
+
+    private static MapInfo find(DataFile data, String mapName, String gameType) {
         if (mapName == null) {
             return null;
         }
@@ -161,7 +280,7 @@ public class HypixelMaps {
         }
         MapInfo noType = null;
         MapInfo any = null;
-        for (MapInfo info : current.maps) {
+        for (MapInfo info : data.maps) {
             if (!info.name.equalsIgnoreCase(name)) {
                 continue;
             }
@@ -257,6 +376,9 @@ public class HypixelMaps {
         if (e.phase != ForgeEvents.TickEvent.Phase.END || !Utils.nullCheck()) {
             return;
         }
+        // Every tick, so it comes back when a script clears the bridge.
+        ScriptDefaults.bridge.add(MIN_BRIDGE_KEY, customMinBuild);
+        ScriptDefaults.bridge.add(MAX_BRIDGE_KEY, customMaxBuild);
         String message;
         while ((message = messages.poll()) != null) {
             Utils.sendMessage(message);
@@ -327,6 +449,7 @@ public class HypixelMaps {
             }
 
             current = fresh;
+            revision.incrementAndGet();
             boolean saved = save(fresh);
             if (fresh.raw.equals(old.raw)) {
                 return new Result(
@@ -376,6 +499,23 @@ public class HypixelMaps {
         message.append('.');
         if (!saved) {
             message.append(" &cCouldn't save it, so it's only used until you restart.");
+        }
+        for (String name : getCustomMaps()) {
+            for (boolean max : new boolean[] {false, true}) {
+                int own = getCustomLimit(name, max);
+                int polyfrost = limitIn(fresh, name, max);
+                if (own > 0 && polyfrost > 0 && polyfrost != limitIn(old, name, max)) {
+                    message.append(" &aPolyfrost now has ")
+                            .append(max ? "max" : "min")
+                            .append(" build &b")
+                            .append(polyfrost)
+                            .append(" &afor &b")
+                            .append(name)
+                            .append("&a, yours is &b")
+                            .append(own)
+                            .append(" &a(still used).");
+                }
+            }
         }
         return message.toString();
     }
@@ -439,15 +579,59 @@ public class HypixelMaps {
             root.addProperty("lastModified", data.lastModified);
             root.addProperty("checked", data.checked);
             root.add("maps", data.raw);
-            File dir = CACHE.getParentFile();
-            if (!dir.isDirectory() && !dir.mkdirs()) {
-                return false;
-            }
-            File temp = new File(dir, CACHE.getName() + ".tmp");
-            Files.write(temp.toPath(), new Gson().toJson(root).getBytes(StandardCharsets.UTF_8));
-            Files.move(temp.toPath(), CACHE.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            write(CACHE, new Gson().toJson(root));
             return true;
         } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private static void write(File file, String json) throws IOException {
+        File dir = file.getParentFile();
+        Files.createDirectories(dir.toPath());
+        File temp = new File(dir, file.getName() + ".tmp");
+        Files.write(temp.toPath(), json.getBytes(StandardCharsets.UTF_8));
+        Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    private static void loadCustom() {
+        if (!CUSTOM.isFile()) {
+            return;
+        }
+        try {
+            String json = new String(Files.readAllBytes(CUSTOM.toPath()), StandardCharsets.UTF_8);
+            for (MapInfo info : parseMaps(new JsonParser().parse(json).getAsJsonArray())) {
+                if (info.gameType.equals("BEDWARS")) {
+                    putCustom(info);
+                }
+            }
+        } catch (Exception ex) {
+            // Keep a file with a typo in it, the next .setminbuild/.setmaxbuild would overwrite it.
+            File broken = new File(CUSTOM.getParentFile(), CUSTOM.getName() + ".broken");
+            boolean moved = CUSTOM.renameTo(broken);
+            System.err.println(
+                    "[Feral] Couldn't read " + CUSTOM + (moved ? ", moved it to " + broken : "") + ": " + ex);
+        }
+    }
+
+    private static boolean saveCustom() {
+        JsonArray entries = new JsonArray();
+        for (String name : getCustomMaps()) {
+            JsonObject entry = new JsonObject();
+            entry.addProperty("gameType", "BEDWARS");
+            entry.addProperty("name", name);
+            if (getCustomLimit(name, false) > 0) {
+                entry.addProperty("minBuild", getCustomLimit(name, false));
+            }
+            if (getCustomLimit(name, true) > 0) {
+                entry.addProperty("maxBuild", getCustomLimit(name, true));
+            }
+            entries.add(entry);
+        }
+        try {
+            write(CUSTOM, new GsonBuilder().setPrettyPrinting().create().toJson(entries));
+            return true;
+        } catch (IOException ex) {
             return false;
         }
     }

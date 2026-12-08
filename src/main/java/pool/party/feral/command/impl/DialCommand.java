@@ -2,11 +2,17 @@ package pool.party.feral.command.impl;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonPrimitive;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import net.minecraft.client.gui.screen.Screen;
 import pool.party.feral.command.Command;
 import pool.party.feral.command.CommandInput;
@@ -61,12 +67,20 @@ public class DialCommand extends Command {
                 }
                 return;
             }
+            case "rename": {
+                int index = this.slot(input, 1, slices);
+                if (index >= 0) {
+                    ModuleManager.dial.setName(slices.get(index), input.joinArguments(2));
+                    this.list(slices);
+                }
+                return;
+            }
             case "list":
                 this.list(slices);
                 return;
             case "export":
                 // Goes through the clipboard: 8 slices don't fit in the 100 characters of the chat box
-                Screen.setClipboard(this.prefixed("dial import ") + GSON.toJson(slices));
+                Screen.setClipboard(this.prefixed("dial import ") + GSON.toJson(exportSlices(slices)));
                 this.reply("&7Copied &b" + slices.size() + " &7slices. Load another profile and run &b"
                         + this.prefixed("dial import") + "&7.");
                 return;
@@ -93,28 +107,60 @@ public class DialCommand extends Command {
         }
     }
 
-    private void importSlices(String text) {
-        int start = text == null ? -1 : text.indexOf('[');
-        String[] ids = null;
-        if (start >= 0) {
-            try {
-                ids = GSON.fromJson(text.substring(start), String[].class);
-            } catch (JsonParseException ignored) {
+    /** Slices as ids, or as {"id", "name"} when the user renamed them. */
+    private static JsonArray exportSlices(List<String> slices) {
+        JsonArray array = new JsonArray();
+        for (String id : slices) {
+            String name = ModuleManager.dial.getName(id);
+            if (name == null) {
+                array.add(new JsonPrimitive(id));
+            } else {
+                JsonObject named = new JsonObject();
+                named.addProperty("id", id);
+                named.addProperty("name", name);
+                array.add(named);
             }
         }
-        if (ids == null) {
+        return array;
+    }
+
+    private void importSlices(String text) {
+        int start = text == null ? -1 : text.indexOf('[');
+        Map<String, String> imported = null;
+        if (start >= 0) {
+            try {
+                imported = readExport(GSON.fromJson(text.substring(start), JsonArray.class));
+            } catch (JsonParseException | IllegalStateException | UnsupportedOperationException ignored) {
+            }
+        }
+        if (imported == null) {
             this.reply("&cNo exported Dial found. &7Run &b" + this.prefixed("dial export") + " &7first.");
             return;
         }
-        List<String> slices = new ArrayList<>();
-        for (String id : ids) {
-            // Unknown targets are kept (greyed out), the script or profile may come back
-            slices.add(DialSlice.resolve(id).id);
-        }
-        ModuleManager.dial.setSlices(slices);
+        // Empty first, so names from the old slices don't stick to the new ones
+        ModuleManager.dial.setSlices(Collections.emptyList());
+        ModuleManager.dial.setSlices(new ArrayList<>(imported.keySet()));
+        imported.forEach(ModuleManager.dial::setName);
         this.reply("&7Imported &b" + ModuleManager.dial.getSlices().size() + " &7slices.");
         this.list(ModuleManager.dial.getSlices());
         this.warnIfOff();
+    }
+
+    /** Slice id -> name (empty for the normal one), in order. */
+    private static Map<String, String> readExport(JsonArray array) {
+        Map<String, String> imported = new LinkedHashMap<>();
+        for (JsonElement element : array) {
+            JsonObject named = element.isJsonObject() ? element.getAsJsonObject() : null;
+            if (named != null && !(named.has("id") && named.has("name"))) {
+                continue;
+            }
+            String id = named == null ? element.getAsString() : named.get("id").getAsString();
+            // Unknown targets are kept (greyed out), the script or profile may come back
+            imported.put(
+                    DialSlice.resolve(id).id,
+                    named == null ? "" : named.get("name").getAsString());
+        }
+        return imported;
     }
 
     private void list(List<String> slices) {
@@ -122,8 +168,9 @@ public class DialCommand extends Command {
         for (int i = 0; i < slices.size(); i++) {
             DialSlice slice = DialSlice.resolve(slices.get(i));
             boolean missing = slice.kind == DialSlice.Kind.MISSING;
-            this.reply(
-                    " &b" + (i + 1) + " " + (missing ? "&8" : "&7") + slice.label() + (missing ? " (not found)" : ""));
+            String name = ModuleManager.dial.getName(slices.get(i));
+            this.reply(" &b" + (i + 1) + " " + (name == null ? "" : "&f" + name + " ") + (missing ? "&8" : "&7")
+                    + slice.label() + (missing ? " (not found)" : ""));
         }
     }
 
@@ -159,13 +206,15 @@ public class DialCommand extends Command {
         this.reply(dial + "list &7Show slices and their numbers.");
         this.reply(dial + "set [n] [target] &7Replace a slice, same targets as add.");
         this.reply(dial + "remove [n] &7/" + dial + "move [from] [to]");
+        this.reply(dial + "rename [n] [name] &7Your own name for a slice, no name = normal again.");
+        this.reply("&7Or use &bEdit dial &7in the Dial module to drag, rename and remove slices.");
         this.reply(dial + "export &7/" + dial + "import &7Copy the Dial to another profile (clipboard).");
     }
 
     @Override
     public List<String> suggest(CommandInput input) {
         if (input.argumentCount() <= 1) {
-            return this.filterSuggestions(input, "add", "list", "set", "remove", "move", "export", "import");
+            return this.filterSuggestions(input, "add", "list", "set", "remove", "move", "rename", "export", "import");
         }
         int target = targetArgument(input);
         return target > 0 && input.argumentCount() > target

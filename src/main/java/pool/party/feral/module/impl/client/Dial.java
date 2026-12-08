@@ -8,9 +8,14 @@ import com.google.gson.JsonPrimitive;
 import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.render.Window;
 import net.minecraft.client.render.platform.GlStateManager;
 import net.minecraft.client.render.vertex.BufferBuilder;
@@ -45,6 +50,7 @@ import pool.party.feral.utility.shader.BlurUtils;
 /** Radial menu: hold the key, flick the mouse to a slice, release. */
 public class Dial extends Module {
     public static final int MAX_SLICES = 8;
+    public static final int MAX_NAME_LENGTH = 32;
     /** Marks linked modules and settings in both ClickGUI styles. */
     public static final int LINK_COLOR = 0xFFFFC83D;
 
@@ -97,6 +103,9 @@ public class Dial extends Module {
     private final ColorSetting oldColor;
 
     private final List<String> slices = new ArrayList<>();
+    /** Slice id -> name the user gave it. */
+    private final Map<String, String> names = new HashMap<>();
+
     private List<DialSlice> visible = Collections.emptyList();
     private DialSlice picked;
     private boolean open;
@@ -115,6 +124,7 @@ public class Dial extends Module {
     public Dial() {
         super("Dial", Module.category.client);
         this.registerSetting(new DescriptionSetting("Right click settings to link them"));
+        this.registerSetting(new ButtonSetting("Edit dial", () -> mc.openScreen(new EditScreen())));
         this.registerSetting(this.font = FontManager.createFontSetting("Font"));
         this.registerSetting(this.blur = new SliderSetting("Background blur", "%", 40.0, 0.0, 100.0, 1.0));
         this.registerSetting(this.size = new SliderSetting("Size", "x", 1.0, 0.5, 2.0, 0.05));
@@ -147,8 +157,46 @@ public class Dial extends Module {
                 this.slices.add(id);
             }
         }
+        this.names.keySet().retainAll(this.slices);
+        markUnsaved();
+    }
+
+    /** The name the user gave a slice, or null. */
+    public String getName(String id) {
+        return this.names.get(id);
+    }
+
+    /** Renames a slice that's in the Dial; an empty name goes back to the normal one. */
+    public void setName(String id, String name) {
+        String clean = cleanName(name);
+        if (clean.isEmpty()) {
+            this.names.remove(id);
+        } else if (this.slices.contains(id)) {
+            this.names.put(id, clean);
+        }
+        markUnsaved();
+    }
+
+    private static String cleanName(String name) {
+        String clean =
+                name == null ? "" : name.replaceAll("[\\p{Cntrl}\u00a7]", "").trim();
+        return clean.length() > MAX_NAME_LENGTH
+                ? clean.substring(0, MAX_NAME_LENGTH).trim()
+                : clean;
+    }
+
+    private static void markUnsaved() {
         if (Feral.currentProfile != null) {
             Feral.currentProfile.getModule().saved = false;
+        }
+    }
+
+    private void resolveSlices() {
+        this.visible = new ArrayList<>();
+        for (String id : this.slices) {
+            DialSlice slice = DialSlice.resolve(id);
+            slice.customName = this.names.get(id);
+            this.visible.add(slice);
         }
     }
 
@@ -158,16 +206,31 @@ public class Dial extends Module {
             array.add(new JsonPrimitive(id));
         }
         data.add("slices", array);
+        JsonObject named = new JsonObject();
+        this.names.forEach(named::addProperty);
+        data.add("names", named);
     }
 
     /** @param data the profile's Dial data, null when the profile has none: slices never leak between profiles. */
     public void loadProfileData(JsonObject data) {
         DialSlice.forgetOriginals();
         this.slices.clear();
+        this.names.clear();
         if (data != null && data.has("slices") && data.get("slices").isJsonArray()) {
             for (JsonElement element : data.getAsJsonArray("slices")) {
                 if (element.isJsonPrimitive() && this.slices.size() < MAX_SLICES) {
                     this.slices.add(element.getAsString());
+                }
+            }
+        }
+        if (data != null && data.has("names") && data.get("names").isJsonObject()) {
+            for (Map.Entry<String, JsonElement> entry :
+                    data.getAsJsonObject("names").entrySet()) {
+                String name = entry.getValue().isJsonPrimitive()
+                        ? cleanName(entry.getValue().getAsString())
+                        : "";
+                if (!name.isEmpty() && this.slices.contains(entry.getKey())) {
+                    this.names.put(entry.getKey(), name);
                 }
             }
         }
@@ -375,17 +438,22 @@ public class Dial extends Module {
 
         int next = -1;
         if (length >= this.deadZone.getInput()) {
-            int count = Math.max(MIN_SEGMENTS, this.visible.size());
-            float span = 360.0F / count;
-            double angle = Math.toDegrees(Math.atan2(this.cursorY, this.cursorX)) + 90.0 + span / 2.0;
-            angle = (angle % 360.0 + 360.0) % 360.0;
-            next = Math.min(count - 1, (int) (angle / span));
+            next = this.segmentAt(this.cursorX, this.cursorY);
         }
 
         if (next != this.hovered) {
             this.hovered = next;
             this.selectedAt = next >= 0 && next < this.visible.size() ? System.currentTimeMillis() : 0L;
         }
+    }
+
+    /** Segment in the direction of a point relative to the ring's center. */
+    private int segmentAt(float x, float y) {
+        int count = Math.max(MIN_SEGMENTS, this.visible.size());
+        float span = 360.0F / count;
+        double angle = Math.toDegrees(Math.atan2(y, x)) + 90.0 + span / 2.0;
+        angle = (angle % 360.0 + 360.0) % 360.0;
+        return Math.min(count - 1, (int) (angle / span));
     }
 
     @SubscribeEvent
@@ -425,10 +493,7 @@ public class Dial extends Module {
         this.cursorY = 0.0F;
         this.hovered = -1;
         this.selectedAt = 0L;
-        this.visible = new ArrayList<>();
-        for (String id : this.slices) {
-            this.visible.add(DialSlice.resolve(id));
-        }
+        this.resolveSlices();
         this.openedAt = System.currentTimeMillis();
     }
 
@@ -490,9 +555,17 @@ public class Dial extends Module {
             BlurUtils.blurEnd(2, (float) (3.4 * this.blur.getInput() / 100.0) * ease);
         }
 
-        // Big sizes stop where the ring and the text below it still fit on the screen
-        float baseScale =
-                Math.min((float) this.size.getInput(), (height / 2.0F - 2.0F) / (OUTER + 10.0F + NAME_HEIGHT));
+        this.renderRing(width, height, ease, -1);
+    }
+
+    /** Big sizes stop where the ring and the text below it still fit in {@code height}. */
+    private float baseScale(int height) {
+        return Math.min((float) this.size.getInput(), (height / 2.0F - 2.0F) / (OUTER + 10.0F + NAME_HEIGHT));
+    }
+
+    /** @param selected slice picked in the edit screen, -1 for none */
+    private void renderRing(int width, int height, float ease, int selected) {
+        float baseScale = this.baseScale(height);
         float scale = baseScale * (0.85F + 0.15F * ease);
         float cx = width / 2.0F;
         float cy = height / 2.0F;
@@ -509,9 +582,10 @@ public class Dial extends Module {
             float end = start + span;
             float radius = isHovered ? outer + 4.0F * scale : outer;
             drawSector(cx, cy, inner, radius, start, end, gap, scaleAlpha(isHovered ? HOVER_FILL : PANEL_FILL, ease));
-            int from = isHovered ? themeColor : scaleAlpha(OUTLINE, ease);
-            int to = isHovered ? themeColor : scaleAlpha(OUTLINE2, ease);
-            drawSectorOutline(cx, cy, inner, radius, start, end, gap, from, to, isHovered ? 2.0F : 1.5F);
+            boolean highlighted = isHovered || i == selected;
+            int from = highlighted ? themeColor : scaleAlpha(OUTLINE, ease);
+            int to = highlighted ? themeColor : scaleAlpha(OUTLINE2, ease);
+            drawSectorOutline(cx, cy, inner, radius, start, end, gap, from, to, highlighted ? 2.0F : 1.5F);
         }
 
         if (this.hovered >= 0 && this.hovered < segments) {
@@ -525,8 +599,14 @@ public class Dial extends Module {
             drawArc(cx, cy, inner - 3.0F * scale, center - arc, center + arc, themeColor, 2.0F);
         }
 
-        float dotLimit = inner - 7.0F * scale;
-        drawDot(cx + this.cursorX / MAX_CURSOR * dotLimit, cy + this.cursorY / MAX_CURSOR * dotLimit, baseScale, ease);
+        if (this.open) {
+            float dotLimit = inner - 7.0F * scale;
+            drawDot(
+                    cx + this.cursorX / MAX_CURSOR * dotLimit,
+                    cy + this.cursorY / MAX_CURSOR * dotLimit,
+                    baseScale,
+                    ease);
+        }
         if (ease < 0.35F) {
             return;
         }
@@ -569,9 +649,10 @@ public class Dial extends Module {
             float scale) {
         // Sizes use the fully opened ring, so text doesn't change size during the animation or on hover
         float userScale = (float) this.textSize.getInput();
-        String title = slice.title();
+        String title = slice.displayName();
         String state = this.showDescription.isToggled() ? slice.state() : "";
-        String[] contexts = slice.contexts();
+        // A name you picked yourself doesn't need its module above it
+        String[] contexts = slice.customName != null ? new String[0] : slice.contexts();
         int subLines = (state.isEmpty() ? 0 : 1) + (contexts.length == 0 ? 0 : 1);
         float needed = NAME_HEIGHT * userScale + subLines * (SUB_HEIGHT * userScale + LINE_GAP);
         float textScale = base * userScale * Math.min(1.0F, (OUTER - INNER) * 0.85F / needed);
@@ -938,6 +1019,163 @@ public class Dial extends Module {
         int g = (int) ((from >> 8 & 0xFF) + ((to >> 8 & 0xFF) - (from >> 8 & 0xFF)) * f);
         int b = (int) ((from & 0xFF) + ((to & 0xFF) - (from & 0xFF)) * f);
         return a << 24 | r << 16 | g << 8 | b;
+    }
+
+    /** Drag a slice onto another to swap them, click one to rename or remove it. */
+    private class EditScreen extends Screen {
+        /** Room below the ring for the hint, name field and button. */
+        private static final int PANEL_HEIGHT = 44;
+
+        private static final float DRAG_DISTANCE = 4.0F;
+
+        private TextFieldWidget nameField;
+        private ButtonWidget remove;
+        private int selected = -1;
+        private int pressed = -1;
+        private int pressX;
+        private int pressY;
+        private boolean dragging;
+
+        @Override
+        public void init() {
+            Keyboard.enableRepeatEvents(true);
+            Dial.this.resolveSlices();
+            this.buttons.clear();
+            int left = this.width / 2 - 110;
+            int top = this.height - 24;
+            this.nameField = new TextFieldWidget(0, this.textRenderer, left + 1, top + 1, 148, 18);
+            this.nameField.setMaxLength(MAX_NAME_LENGTH);
+            this.buttons.add(this.remove = new ButtonWidget(1, left + 155, top, 65, 20, "Remove"));
+            this.select(this.selected);
+        }
+
+        @Override
+        public void removed() {
+            Keyboard.enableRepeatEvents(false);
+            Dial.this.hovered = -1;
+        }
+
+        private void select(int index) {
+            this.selected = index < Dial.this.visible.size() ? index : -1;
+            this.remove.active = this.selected >= 0;
+            String name = this.selected < 0 ? null : Dial.this.visible.get(this.selected).customName;
+            this.nameField.setText(name == null ? "" : name);
+            this.nameField.setFocused(this.selected >= 0);
+        }
+
+        /** Segment under the mouse, also the empty ones. */
+        private int segmentUnder(int mouseX, int mouseY) {
+            int ringHeight = this.height - PANEL_HEIGHT;
+            float scale = Dial.this.baseScale(ringHeight);
+            float x = mouseX - this.width / 2.0F;
+            float y = mouseY - ringHeight / 2.0F;
+            double distance = Math.sqrt(x * x + y * y);
+            return distance < INNER * scale || distance > (OUTER + 4.0F) * scale ? -1 : Dial.this.segmentAt(x, y);
+        }
+
+        @Override
+        public void render(int mouseX, int mouseY, float partialTicks) {
+            this.renderBackground();
+            Dial.this.hovered = this.segmentUnder(mouseX, mouseY);
+            Dial.this.renderRing(this.width, this.height - PANEL_HEIGHT, 1.0F, this.selected);
+            // The hotbar is right behind the hint and the name field
+            fill(0, this.height - PANEL_HEIGHT, this.width, this.height, 0xE0101010);
+            String hint = this.selected < 0
+                    ? "Drag a slice onto another to swap them, click one to rename or remove it"
+                    : "Type a new name, or leave it empty for the normal one";
+            FeralFontRenderer hintFont = Dial.this.fitFont(hint, 7.0F, 4.0F, this.width - 8.0F);
+            drawCentered(hintFont, hint, this.width / 2.0F, this.height - 36.0F, SUB_COLOR);
+            if (this.dragging) {
+                DialSlice slice = Dial.this.visible.get(this.pressed);
+                drawCentered(Dial.this.renderer(NAME_HEIGHT), slice.displayName(), mouseX, mouseY - 12.0F, -1);
+            }
+            GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+            if (this.selected >= 0) {
+                this.nameField.render();
+            }
+            super.render(mouseX, mouseY, partialTicks);
+        }
+
+        @Override
+        public void tick() {
+            this.nameField.tick();
+        }
+
+        @Override
+        protected void keyPressed(char typedChar, int keyCode) {
+            if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER) {
+                this.select(-1);
+            } else if (this.selected >= 0 && this.nameField.keyPressed(typedChar, keyCode)) {
+                String id = Dial.this.slices.get(this.selected);
+                if (!cleanName(this.nameField.getText()).equals(cleanName(Dial.this.getName(id)))) {
+                    Dial.this.setName(id, this.nameField.getText());
+                    Dial.this.resolveSlices();
+                }
+            } else {
+                super.keyPressed(typedChar, keyCode);
+            }
+        }
+
+        @Override
+        protected void buttonClicked(ButtonWidget button) {
+            if (button == this.remove && this.selected >= 0) {
+                List<String> ids = new ArrayList<>(Dial.this.slices);
+                ids.remove(this.selected);
+                Dial.this.setSlices(ids);
+                Dial.this.resolveSlices();
+                this.select(-1);
+            }
+        }
+
+        @Override
+        protected void mouseClicked(int mouseX, int mouseY, int button) {
+            super.mouseClicked(mouseX, mouseY, button);
+            if (button != 0) {
+                return;
+            }
+            if (this.selected >= 0) {
+                this.nameField.mouseClicked(mouseX, mouseY, button);
+            }
+            int segment = this.segmentUnder(mouseX, mouseY);
+            this.pressed = segment < Dial.this.visible.size() ? segment : -1;
+            this.pressX = mouseX;
+            this.pressY = mouseY;
+            if (this.pressed >= 0) {
+                this.select(this.pressed);
+            } else if (mouseY < this.height - PANEL_HEIGHT) {
+                this.select(-1);
+            }
+        }
+
+        @Override
+        protected void mouseDragged(int mouseX, int mouseY, int button, long timeSinceLastClick) {
+            if (this.pressed >= 0 && Math.hypot(mouseX - this.pressX, mouseY - this.pressY) >= DRAG_DISTANCE) {
+                this.dragging = true;
+            }
+        }
+
+        @Override
+        protected void mouseReleased(int mouseX, int mouseY, int button) {
+            super.mouseReleased(mouseX, mouseY, button);
+            if (button != 0) {
+                return;
+            }
+            int target = this.dragging ? this.segmentUnder(mouseX, mouseY) : -1;
+            if (target >= 0 && target < Dial.this.slices.size() && target != this.pressed) {
+                List<String> ids = new ArrayList<>(Dial.this.slices);
+                Collections.swap(ids, this.pressed, target);
+                Dial.this.setSlices(ids);
+                Dial.this.resolveSlices();
+                this.select(target);
+            }
+            this.dragging = false;
+            this.pressed = -1;
+        }
+
+        @Override
+        public boolean shouldPauseGame() {
+            return false;
+        }
     }
 
     /** An option a script registered with {@code dial.add}. */
