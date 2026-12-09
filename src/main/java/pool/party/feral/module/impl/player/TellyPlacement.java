@@ -41,7 +41,7 @@ final class TellyPlacement {
         return null;
     }
 
-    private static List<BlockPos> landingCells(Box before, Box after, int y) {
+    static List<BlockPos> landingCells(Box before, Box after, int y) {
         // Vertical collision uses the footprint before horizontal movement.
         double minX = before.minX + EPSILON;
         double minZ = before.minZ + EPSILON;
@@ -82,6 +82,10 @@ final class TellyPlacement {
 
         boolean landsOver(BlockPos pos) {
             return this.supported && this.cells.contains(pos);
+        }
+
+        boolean catches(BlockPos pos) {
+            return this.landsOver(pos) && this.canCatch(pos);
         }
 
         boolean canCatch(BlockPos pos) {

@@ -303,27 +303,11 @@ public final class BuilderPlacer {
     }
 
     public static float[] stepTowards(float[] from, float toYaw, float toPitch, double speed) {
-        float dx = MathHelper.wrapDegrees(toYaw - from[0]);
-        float dy = toPitch - from[1];
-        double length = Math.sqrt(dx * dx + dy * dy);
-        float yaw, pitch = toPitch;
-        if (length > speed) {
-            yaw = (float) (from[0] + dx / length * speed);
-            pitch = (float) (from[1] + dy / length * speed);
-        } else {
-            yaw = from[0] + dx;
-        }
-        return new float[] {yaw, pitch};
+        return RotationUtils.stepTowards(from, toYaw, toPitch, speed);
     }
 
-    // Adjust: LinearRotationModel + sensitivity GCD
     private static float[] step(float[] from, float toYaw, float toPitch, double speed) {
-        float[] next = stepTowards(from, toYaw, toPitch, speed);
-        float sensitivity = mc.options.mouseSensitivity * 0.6F + 0.2F;
-        double gcd = (double) sensitivity * sensitivity * sensitivity * 8.0 * 0.15F;
-        float yaw = (float) (Math.round((next[0] - from[0]) / gcd) * gcd + from[0]);
-        float pitch = (float) (Math.round((next[1] - from[1]) / gcd) * gcd + from[1]);
-        return new float[] {yaw, MathHelper.clamp(pitch, -90.0F, 90.0F)};
+        return RotationUtils.quantizeStep(from, stepTowards(from, toYaw, toPitch, speed), false);
     }
 
     // ---------------------------------------------------------------- placement search
@@ -438,10 +422,7 @@ public final class BuilderPlacer {
     }
 
     public static HitResult rayTrace(Vec3d eyes, float yaw, float pitch) {
-        double reach = mc.interactionManager.getReach();
-        Vec3d look = RotationUtils.getVectorForRotation(pitch, yaw);
-        Vec3d end = eyes.add(look.x * reach, look.y * reach, look.z * reach);
-        return mc.world.rayTrace(eyes, end, false, false, true);
+        return RotationUtils.rayTraceBlocks(eyes, mc.interactionManager.getReach(), yaw, pitch, true);
     }
 
     public static Box blockBox(BlockPos pos) {

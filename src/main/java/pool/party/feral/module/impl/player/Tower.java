@@ -213,13 +213,13 @@ public class Tower extends Module {
                                                 faceBack = true;
                                             }
                                         } else {
-                                            d = ticks == 4 ? 0.14 : ScaffoldSupport.MoveUtils.speed();
+                                            d = ticks == 4 ? 0.14 : Utils.getHorizontalSpeed();
                                         }
                                     } else {
                                         d = 0.14;
                                     }
 
-                                    if (d != ScaffoldSupport.MoveUtils.speed()) {
+                                    if (d != Utils.getHorizontalSpeed()) {
                                         mc.player.onGround = true;
                                     }
 

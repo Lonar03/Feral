@@ -42,6 +42,7 @@ import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockCountHud;
+import pool.party.feral.utility.BlockUtils;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.RotationUtils;
 import pool.party.feral.utility.Theme;
@@ -77,16 +78,13 @@ public class Scaffold extends Module {
     public static Scaffold.Rotation rotation = Scaffold.Rotation.Strict;
     public static ScaffoldSupport.FakeRotation fakeRotation = ScaffoldSupport.FakeRotation.None;
     public static Scaffold.FastScaffold fastScaffold = Scaffold.FastScaffold.Disabled;
-    private static Scaffold.FastScaffold lastFastScaffold = Scaffold.FastScaffold.Disabled;
+    private static FastScaffold runningFastScaffold;
     public static Scaffold.MultiPlace multiPlace = Scaffold.MultiPlace.Disabled;
     public static ScaffoldSupport.RotationUtils.Precision precision = ScaffoldSupport.RotationUtils.Precision.High;
-    public static Theme theme = Theme.Default;
     public static boolean active;
-    public static boolean disablingModule;
-    private static boolean fastEnabled;
+    private static boolean disablingModule;
     private static boolean rightHeld;
     public static int keptY = -1;
-    private static int searchMode;
     public static int legitTicks;
     public static int delay;
     public static int enableTick;
@@ -110,9 +108,7 @@ public class Scaffold extends Module {
     public static long startedAt;
     public static float startPitch;
     private static long stoppedAt;
-    private static long smoothAt;
     private static final HashMap<BlockPos, Long> placed = new HashMap<>();
-    public static String countText;
     private static int originalSlot = -1;
     private static boolean hasSwapped;
     private static boolean sentCloseWindow;
@@ -143,38 +139,8 @@ public class Scaffold extends Module {
         this.registerSetting(
                 fakeRotationSetting =
                         new SliderSetting("Rotation (fake)", 0, new String[] {"None", "Smooth", "Forward", "Spin"}));
-        this.registerSetting(
-                fastScaffoldSetting = new SliderSetting("Fast scaffold", 0, new String[] {
-                    "Disabled",
-                    "Vanilla",
-                    "Constant A",
-                    "Constant B",
-                    "Float A",
-                    "Float B",
-                    "Jump A",
-                    "Jump B",
-                    "Jump C",
-                    "Jump D",
-                    "Keep-Y A",
-                    "Keep-Y B",
-                    "Side"
-                }));
-        this.registerSetting(
-                fastScaffoldRmbSetting = new SliderSetting("Fast scaffold RMB", 0, new String[] {
-                    "Disabled",
-                    "Vanilla",
-                    "Constant A",
-                    "Constant B",
-                    "Float A",
-                    "Float B",
-                    "Jump A",
-                    "Jump B",
-                    "Jump C",
-                    "Jump D",
-                    "Keep-Y A",
-                    "Keep-Y B",
-                    "Side"
-                }));
+        this.registerSetting(fastScaffoldSetting = createFastScaffoldSetting("Fast scaffold"));
+        this.registerSetting(fastScaffoldRmbSetting = createFastScaffoldSetting("Fast scaffold RMB"));
         this.registerSetting(fastScaffoldMotion = new SliderSetting("Fast scaffold motion", "x", 1.0, 0.5, 1.2, 0.01));
         this.registerSetting(
                 multiPlaceSetting =
@@ -226,6 +192,24 @@ public class Scaffold extends Module {
         ForgeEvents.MinecraftForge.EVENT_BUS.register(this);
     }
 
+    private static SliderSetting createFastScaffoldSetting(String name) {
+        return new SliderSetting(name, 0, new String[] {
+            "Disabled",
+            "Vanilla",
+            "Constant A",
+            "Constant B",
+            "Float A",
+            "Float B",
+            "Jump A",
+            "Jump B",
+            "Jump C",
+            "Jump D",
+            "Keep-Y A",
+            "Keep-Y B",
+            "Side"
+        });
+    }
+
     @ForgeEvents.SubscribeEvent
     public void onMouse(ForgeEvents.MouseEvent e) {
         if (e.buttonstate && e.button >= 0 && this.isEnabled() && active && mc.screen == null) {
@@ -242,9 +226,6 @@ public class Scaffold extends Module {
         if (Utils.nullCheck()) {
             sessionPlayer = mc.player;
             this.guiUpdate();
-            placed.clear();
-            sentCloseWindow = false;
-            sentUseOrDig = false;
             lastPlayerYaw = mc.player.yaw;
             if (autoSwap.isToggled()) {
                 rememberSlot();
@@ -277,7 +258,7 @@ public class Scaffold extends Module {
             pausedTicks = 0;
             placedCount = 0;
             placedAt = 0L;
-            double d = ScaffoldSupport.MoveUtils.speed();
+            double d = Utils.getHorizontalSpeed();
             if (d > 0.34) {
                 multiplyMotion((0.29 + 0.02 * Math.random()) / d, false);
             }
@@ -292,12 +273,15 @@ public class Scaffold extends Module {
     public void guiUpdate() {
         rotation = Scaffold.Rotation.values()[(int) rotationSetting.getInput()];
         fakeRotation = ScaffoldSupport.FakeRotation.values()[(int) fakeRotationSetting.getInput()];
-        fastScaffold = Scaffold.FastScaffold.values()[
-                (int) (rightHeld ? fastScaffoldRmbSetting.getInput() : fastScaffoldSetting.getInput())];
+        fastScaffold = selectedFastScaffold();
         multiPlace = Scaffold.MultiPlace.values()[(int) multiPlaceSetting.getInput()];
         precision = ScaffoldSupport.RotationUtils.Precision.values()[(int) precisionSetting.getInput()];
-        theme = Theme.values()[(int) highlightTheme.getInput()];
         Tower.setFromScaffold(tower);
+    }
+
+    private static Scaffold.FastScaffold selectedFastScaffold() {
+        return Scaffold.FastScaffold.values()[
+                (int) (rightHeld ? fastScaffoldRmbSetting.getInput() : fastScaffoldSetting.getInput())];
     }
 
     @Override
@@ -318,61 +302,50 @@ public class Scaffold extends Module {
         }
     }
 
-    private static void updateCount() {
-        int n = countBlocks();
-        String color = null;
-        if (n <= 5) {
-            color = "§c";
-        } else if (n <= 15) {
-            color = "§6";
-        } else if (n <= 25) {
-            color = "§e";
-        }
-
-        countText = color == null ? n + " blocks" : color + n + "§f blocks";
-    }
-
-    public static void renderPlaced() {
-        if (!placed.isEmpty()) {
-            long l = System.currentTimeMillis();
-            Iterator<Entry<BlockPos, Long>> iterator = placed.entrySet().iterator();
-
-            while (iterator.hasNext()) {
-                Entry<BlockPos, Long> entry = iterator.next();
-                long l2 = l - Math.abs(entry.getValue());
-                float f = (float) l2 / 500.0F;
-                if (f >= 1.0F) {
-                    iterator.remove();
-                } else if (highlightBlocks.isToggled()) {
-                    float f2 = 255.0F - Math.min(f * 255.0F, 255.0F);
-                    RenderUtils.renderBlock(
-                            entry.getKey(),
-                            Utils.mergeAlpha(Theme.getGradient((int) highlightTheme.getInput(), 0.0), (int) f2),
-                            true,
-                            false);
-                }
+    private static void renderPlaced() {
+        long now = System.currentTimeMillis();
+        Iterator<Entry<BlockPos, Long>> iterator = placed.entrySet().iterator();
+        while (iterator.hasNext()) {
+            Entry<BlockPos, Long> entry = iterator.next();
+            float age = (float) (now - entry.getValue()) / 500.0F;
+            if (age >= 1.0F) {
+                iterator.remove();
+            } else if (highlightBlocks.isToggled()) {
+                int alpha = (int) (255.0F - age * 255.0F);
+                RenderUtils.renderBlock(
+                        entry.getKey(),
+                        Utils.mergeAlpha(Theme.getGradient((int) highlightTheme.getInput(), 0.0), alpha),
+                        true,
+                        false);
             }
         }
     }
 
-    private static BlockPos place(BlockPos last, ItemStack itemStack) {
-        BlockPos target = search(last);
-        if (target == null) {
+    private static BlockPos place(BlockPos last, ItemStack itemStack, boolean extra) {
+        Placement placement = search(last);
+        if (placement == null) {
             return null;
         }
-
-        Direction facing = faceFor(target, null);
-        if (facing == null) {
-            return null;
-        }
-
-        BlockPos against = placementAnchor(target, facing);
-        if (airBelowTicks > 0) {
+        BlockPos target = placement.destination;
+        Direction facing = placement.face;
+        BlockPos against = placement.anchor();
+        if (extra) {
+            float[] r = ScaffoldSupport.RotationUtils.searchBlockRotation(
+                    against, facing, precision, RotationUtils.serverRotations[0]);
+            if (r == null) {
+                return null;
+            }
+            HitResult hit = ScaffoldSupport.PlayerUtils.rayTraceBlock(against, r[0], r[1]);
+            if (hit == null) {
+                return null;
+            }
+            ScaffoldSupport.PlayerUtils.place(hit, itemStack);
+        } else if (airBelowTicks > 0) {
             float yaw = aimYaw;
             float pitch = aimPitch;
-            HitResult hit = aim(against, facing, -170.0F, RotationUtils.serverRotations[0]);
+            HitResult hit = aim(against, facing, RotationUtils.serverRotations[0]);
             if (hit == null) {
-                return last == null ? null : place(null, itemStack);
+                return null;
             }
 
             switch (rotation) {
@@ -393,98 +366,93 @@ public class Scaffold extends Module {
                     }
                     break;
                 case Lazy:
-                    if (pitch != 100.0F
-                            && ScaffoldSupport.PlayerUtils.rayTraceBlock(
-                                            against, null, mc.interactionManager.getReach(), yaw, pitch)
-                                    != null) {
+                    if (pitch != 100.0F && ScaffoldSupport.PlayerUtils.rayTraceBlock(against, yaw, pitch) != null) {
                         aimYaw = yaw;
                         aimPitch = pitch;
                     }
             }
 
             Vec3d vec3 = hit.facePos;
-            if (mc.interactionManager.useBlock(mc.player, mc.world, itemStack, against, facing, vec3)) {
-                ScaffoldSupport.PlayerUtils.swing(silentSwing.isToggled(), true);
-                if (searchMode == 1 || searchMode == 2 && fastScaffold.keepY) {
-                    fastScaffold.ticks = mc.player.ticks;
-                }
-
-                lastPlaced = target;
-                placedAt = System.currentTimeMillis();
-                placed.put(target, placedAt);
-                airBelowTicks = 0;
-                return target;
+            if (!mc.interactionManager.useBlock(mc.player, mc.world, itemStack, against, facing, vec3)) {
+                return null;
             }
         } else if (ScaffoldSupport.PlayerUtils.isMoving() && Math.random() > 0.8) {
             ScaffoldSupport.PlayerUtils.syncCurrentPlayItem();
             mc.player.networkHandler.sendPacket(new PlayerUseC2SPacket(itemStack));
+            return null;
+        } else {
+            return null;
         }
 
-        return null;
+        ScaffoldSupport.PlayerUtils.swing(silentSwing.isToggled(), true);
+        if (!extra
+                && (placement.search == Search.VERTICAL
+                        || placement.search == Search.HORIZONTAL && fastScaffold.keepY)) {
+            fastScaffold.ticks = mc.player.ticks;
+        }
+        lastPlaced = target;
+        placedAt = System.currentTimeMillis();
+        placed.put(target, placedAt);
+        if (!extra) {
+            airBelowTicks = 0;
+        }
+        return target;
     }
 
-    private static BlockPos search(BlockPos last) {
-        ArrayList<Vec3d> list = new ArrayList<>();
-        searchMode = 0;
-        if (keptY != -1 && fastScaffold.canFastScaffold()) {
+    private static Search placementSearch() {
+        if (keptY == -1 || !fastScaffold.canFastScaffold()) {
+            return Search.NEARBY;
+        }
+        if (fastScaffold == FastScaffold.Jump_A) {
             int decimals = ScaffoldSupport.PlayerUtils.posYDecimals();
-            if (fastScaffold == Scaffold.FastScaffold.Jump_A) {
-                if (decimals != 1661 && (decimals != 2492 || !(mc.player.velocityY > 0.0))) {
-                    searchMode = 2;
-                } else {
-                    searchMode = 1;
-                }
-            } else if (fastScaffold == Scaffold.FastScaffold.Jump_B
-                    || fastScaffold == Scaffold.FastScaffold.Jump_C
-                    || fastScaffold == Scaffold.FastScaffold.Jump_D) {
-                if (mc.player.ticks - fastScaffold.ticks > 4
-                        && mc.player.y - keptY < fastScaffold.height
-                        && mc.player.velocityY < -0.1) {
-                    searchMode = 1;
-                    if (fastScaffold.ticks == 0) {
-                        multiplyMotion(0.4, false);
-                    }
-                } else {
-                    searchMode = 2;
-                }
-            } else if (fastScaffold.keepY) {
-                searchMode = 2;
-            } else if (fastScaffold == Scaffold.FastScaffold.Float_A) {
-                if (mc.player.onGround && mc.player.ticks - enableTick > 0) {
-                    keptY = -1;
-                } else {
-                    searchMode = 2;
-                }
-            }
+            return decimals == 1661 || decimals == 2492 && mc.player.velocityY > 0.0
+                    ? Search.VERTICAL
+                    : Search.HORIZONTAL;
         }
-
-        return candidates(list, searchMode, keptY) ? firstPlaceable(list, last) : null;
+        if (fastScaffold.jump) {
+            if (mc.player.ticks - fastScaffold.ticks > 4
+                    && mc.player.y - keptY < fastScaffold.height
+                    && mc.player.velocityY < -0.1) {
+                if (fastScaffold.ticks == 0) {
+                    multiplyMotion(0.4, false);
+                }
+                return Search.VERTICAL;
+            }
+            return Search.HORIZONTAL;
+        }
+        if (fastScaffold == FastScaffold.Float_A) {
+            if (!mc.player.onGround || mc.player.ticks - enableTick <= 0) {
+                return Search.HORIZONTAL;
+            }
+            keptY = -1;
+        }
+        return fastScaffold.keepY ? Search.HORIZONTAL : Search.NEARBY;
     }
 
-    private static boolean candidates(List<Vec3d> list, int mode, int y) {
+    private static Placement search(BlockPos last) {
+        Search search = placementSearch();
+        List<Vec3d> candidates = new ArrayList<>();
+        int feetY = MathHelper.floor(mc.player.y);
         for (int i = -5; i <= 5; i++) {
             for (int j = -5; j <= 5; j++) {
                 for (int k = -3; k <= -1; k++) {
-                    int n4 = MathHelper.floor(mc.player.y) + k;
-                    if (mode <= 0 || n4 == y) {
-                        double d2 = mc.player.x + i;
-                        double d = mc.player.z + j;
-                        SCRATCH.set(MathHelper.floor(d2), n4, MathHelper.floor(d));
-                        if (ScaffoldSupport.BlockUtils.isReplaceableSnow(SCRATCH)) {
-                            list.add(new Vec3d(d2, n4, d));
-                        } else if (!ScaffoldSupport.BlockUtils.isReplaceable(SCRATCH)) {
-                            for (int n3 = -1; n3 <= 1; n3 += 2) {
-                                switch (mode) {
-                                    case 0:
-                                        list.add(new Vec3d(d2 + n3, n4, d));
-                                        list.add(new Vec3d(d2, n4, d + n3));
-                                    case 1:
-                                        list.add(new Vec3d(d2, n4 + n3, d));
-                                        break;
-                                    case 2:
-                                        list.add(new Vec3d(d2 + n3, n4, d));
-                                        list.add(new Vec3d(d2, n4, d + n3));
-                                }
+                    int y = feetY + k;
+                    if (search != Search.NEARBY && y != keptY) {
+                        continue;
+                    }
+                    double x = mc.player.x + i;
+                    double z = mc.player.z + j;
+                    SCRATCH.set(MathHelper.floor(x), y, MathHelper.floor(z));
+                    if (ScaffoldSupport.BlockUtils.isReplaceableSnow(SCRATCH)) {
+                        candidates.add(new Vec3d(x, y, z));
+                    } else if (!ScaffoldSupport.BlockUtils.isReplaceable(SCRATCH)) {
+                        for (int step = -1; step <= 1; step += 2) {
+                            if (search != Search.VERTICAL) {
+                                candidates.add(new Vec3d(x + step, y, z));
+                                candidates.add(new Vec3d(x, y, z + step));
+                            }
+                            if (search != Search.HORIZONTAL) {
+                                candidates.add(new Vec3d(x, y + step, z));
                             }
                         }
                     }
@@ -492,24 +460,14 @@ public class Scaffold extends Module {
             }
         }
 
-        if (list.isEmpty()) {
-            return false;
+        if (candidates.isEmpty()) {
+            return null;
         }
 
-        HashSet<Long> seen = new HashSet<>(list.size() * 2);
-        ArrayList<Vec3d> unique = new ArrayList<>(list.size());
-
-        for (Vec3d vec3 : list) {
-            long l = Double.doubleToLongBits(vec3.x)
-                    ^ Double.doubleToLongBits(vec3.y) * 31L
-                    ^ Double.doubleToLongBits(vec3.z) * 31L * 31L;
-            if (seen.add(l)) {
-                unique.add(vec3);
-            }
-        }
-
-        list.clear();
-        list.addAll(unique);
+        HashSet<Long> seen = new HashSet<>(candidates.size() * 2);
+        candidates.removeIf(pos -> !seen.add(Double.doubleToLongBits(pos.x)
+                ^ Double.doubleToLongBits(pos.y) * 31L
+                ^ Double.doubleToLongBits(pos.z) * 31L * 31L));
         double x = mc.player.x;
         double y2 = mc.player.y - 1.0;
         double z = mc.player.z;
@@ -517,223 +475,154 @@ public class Scaffold extends Module {
             y2--;
         }
 
-        double fy = y2;
-        Comparator<Vec3d> comparator =
-                Comparator.comparingDouble(p -> ScaffoldSupport.WorldUtils.distanceSq(x, fy, z, p));
+        Vec3d feet = new Vec3d(x, y2, z);
+        Comparator<Vec3d> comparator = Comparator.comparingDouble(feet::squaredDistanceTo);
         if (mc.player.ticks - startTick <= 3) {
             double yaw = mc.player.yaw * (float) (Math.PI / 180.0);
             double dirX = -Math.sin(yaw);
             double dirZ = Math.cos(yaw);
-            comparator = comparator.thenComparingDouble(p -> ScaffoldSupport.WorldUtils.behind(x, z, dirX, dirZ, p));
+            comparator = comparator.thenComparingDouble(p -> -((p.x - x) * dirX + (p.z - z) * dirZ));
         }
 
-        list.sort(comparator);
-        return true;
-    }
-
-    private static BlockPos firstPlaceable(List<Vec3d> list, BlockPos last) {
-        for (Vec3d vec3 : list) {
-            SCRATCH.set(MathHelper.floor(vec3.x), MathHelper.floor(vec3.y), MathHelper.floor(vec3.z));
-            if (ScaffoldSupport.BlockUtils.isReplaceable(SCRATCH) && faceFor(SCRATCH, last) != null) {
-                return new BlockPos(SCRATCH);
+        candidates.sort(comparator);
+        for (Vec3d candidate : candidates) {
+            SCRATCH.set(MathHelper.floor(candidate.x), MathHelper.floor(candidate.y), MathHelper.floor(candidate.z));
+            if (ScaffoldSupport.BlockUtils.isReplaceable(SCRATCH)) {
+                Direction face = faceFor(SCRATCH, last);
+                if (face != null) {
+                    return new Placement(new BlockPos(SCRATCH), face, search);
+                }
             }
         }
 
         return null;
     }
 
-    private static float[] rotations(float f, float f2) {
-        if (active && rotation != Scaffold.Rotation.None) {
-            long l = sincePlace();
-            if (rotation == Scaffold.Rotation.Offset) {
-                float f6 = (float) ScaffoldSupport.RotationUtils.inputAngleSigned();
-                float f7 = mc.player.yaw + f6;
-                float f8 = (f7 % 360.0F + 360.0F) % 360.0F;
-                float f9 = f8 % 90.0F;
-                float f10;
-                if (!(f9 >= 80.0F) && !(f9 < 10.0F)) {
-                    f10 = f9 >= 10.0F && f9 < 45.0F ? 45.0F : -45.0F;
-                } else {
-                    f10 = -45.0F;
-                }
-
-                if (!mc.player.onGround && rotation.groundSide != 0.0F) {
-                    f10 = rotation.groundSide;
-                } else {
-                    rotation.groundSide = f10;
-                }
-
-                if (f10 != rotation.side) {
-                    rotation.side = f10;
-                    rotation.sideJitter = (float) (Math.signum(f10) * ScaffoldSupport.randomBetween(0.02, 0.08));
-                }
-
-                aimYaw = ScaffoldSupport.PlayerUtils.movementAngle() + (f10 + rotation.sideJitter);
-            }
-
-            boolean jumpRotation = false;
-            if (legitTicks <= 0) {
-                if (fastScaffold == Scaffold.FastScaffold.Float_A
-                        && fastScaffold.ticks == 1
-                        && mc.player.ticks == enableTick) {
-                    jumpRotation = true;
-                }
-            } else {
-                legitTicks--;
-                jumpRotation = true;
-            }
-
-            if (jumpRotation) {
-                float f7 = -180.0F;
-                float f8 = aimPitch == 100.0F ? mc.player.pitch : aimPitch;
-                if (legitMotion.isToggled()) {
-                    if (legitTicks == 4) {
-                        if (mc.player.yaw - lastPlayerYaw < -0.7) {
-                            f7 = -f7;
-                        }
-
-                        legitYaw = f7;
-                        delay--;
-                        jumpRotation = false;
-                    } else if (legitTicks == 3) {
-                        if (legitYaw > 0.0F) {
-                            f7 = -f7;
-                        }
-
-                        if (rotation == Scaffold.Rotation.Smooth) {
-                            legitTicks = Math.min(legitTicks, 1);
-                            if (delay > legitTicks) {
-                                delay = legitTicks;
-                            }
-
-                            smoothSnap = true;
-                        }
-
-                        f8 = randomFloat(20.0F, 25.0F);
-                    } else if (legitTicks == 2) {
-                        legitYaw = legitYaw + randomFloat(105.0F, 120.0F) * -Math.signum(legitYaw);
-                        f7 = legitYaw;
-                        f8 = randomFloat(40.0F, 45.0F);
-                    } else if (legitTicks == 1) {
-                        legitYaw = legitYaw + randomFloat(33.0F, 35.0F) * -Math.signum(legitYaw);
-                        f7 = legitYaw;
-                        if (aimPitch == 100.0F || rotation == Scaffold.Rotation.Simple) {
-                            f8 = randomFloat(50.0F, 55.0F);
-                        }
-                    } else if (legitTicks == 0) {
-                        legitYaw = legitYaw + randomFloat(29.0F, 33.0F) * -Math.signum(legitYaw);
-                        f7 = legitYaw;
-                        if (aimPitch == 100.0F || rotation == Scaffold.Rotation.Simple) {
-                            f8 = randomFloat(65.0F, 70.0F);
-                        }
-                    }
-                }
-
-                if (rotation == Scaffold.Rotation.Offset && rotation.side > 0.0F) {
-                    f7 = -f7;
-                }
-
-                if (jumpRotation) {
-                    return ScaffoldSupport.RotationUtils.fixSensitivity(
-                            ScaffoldSupport.PlayerUtils.movementAngle()
-                                    + f7
-                                    + ScaffoldSupport.RotationUtils.randomOffset(),
-                            f8,
-                            f,
-                            f2,
-                            false);
-                }
-            }
-
-            if (rotation == Scaffold.Rotation.Smooth
-                    && lastPlaced != null
-                    && ScaffoldSupport.PlayerUtils.groundTicks <= 3L) {
-                float yaw = aimYaw;
-                float pitch = aimPitch;
-                float f7 = smoothLimit;
-                if (smoothSnap) {
-                    smoothSnap = false;
-                    f7 = 81.0F;
-                    f7 += randomFloat(-2.0F, 2.0F);
-                }
-
-                float f8 = MathHelper.wrapDegrees(yaw - f);
-                if (Math.abs(f8) > f7) {
-                    yaw = f + (!(f8 > 0.0F) ? -f7 : f7);
-                }
-
-                float[] r = ScaffoldSupport.RotationUtils.fixSensitivity(yaw, pitch, f, f2, false);
-                return new float[] {r[0], r[1]};
-            } else {
-                float yaw;
-                float pitch;
-                if (aimPitch != 100.0F && l < holdTime()) {
-                    yaw = aimYaw;
-                    pitch = aimPitch;
-                    if (l > 5L && ScaffoldSupport.PlayerUtils.isMoving() && Math.random() > 0.3) {
-                        yaw = (float)
-                                (yaw + ScaffoldSupport.randomBetween(0.05, 0.5) * (!(Math.random() < 0.5) ? 1 : -1));
-                        pitch += ScaffoldSupport.RotationUtils.randomOffset();
-                    }
-
-                    float[] r = ScaffoldSupport.RotationUtils.fixSensitivity(yaw, pitch, f, f2, false);
-                    yaw = r[0];
-                    pitch = r[1];
-                } else {
-                    if (aimPitch != 100.0F) {
-                        aimPitch = 100.0F;
-                    }
-
-                    int n = mc.player.ticks - startTick;
-                    float f8 = ScaffoldSupport.PlayerUtils.movementAngle();
-                    float f9 = rotation != Scaffold.Rotation.Simple ? restPitch : 82.5F;
-                    f8 += (float) yawOffset;
-                    f9 += ScaffoldSupport.RotationUtils.randomOffset();
-                    if (n <= 2 && !mc.player.onGround && mc.player.ticks - jumpTick > 3) {
-                        BlockPos target = search(null);
-                        if (target != null) {
-                            Direction facing = faceFor(target, null);
-                            if (facing != null && facing != Direction.UP) {
-                                BlockPos against = target.offset(facing.getOpposite());
-                                float[] r = ScaffoldSupport.RotationUtils.searchBlockRotation(
-                                        against, facing, -170.0F, precision, f, false);
-                                if (r != null) {
-                                    f8 = r[0];
-                                    f9 = r[1];
-                                }
-                            }
-                        }
-                    } else if (rotation == Scaffold.Rotation.Offset) {
-                        f8 = aimYaw;
-                    }
-
-                    yaw = f8;
-                    pitch = f9;
-                    if (n <= 2) {
-                        float f10 = n != 0 ? (n != 2 ? 0.8F : 0.55F) : 0.3F;
-                        f10 = (float) (f10 + ScaffoldSupport.randomBetween(-0.02, 0.02));
-                        yaw = f + f10 * (f8 - f);
-                        pitch = f2 + f10 * (f9 - f2);
-                        if (Math.abs(yaw - f8) < 5.0F) {
-                            delay = 0;
-                        }
-                    }
-
-                    float[] r = ScaffoldSupport.RotationUtils.fixSensitivity(yaw, pitch, f, f2, false);
-                    yaw = r[0];
-                    if (yaw != f) {
-                        pitch = r[1];
-                        yawOffset = ScaffoldSupport.RotationUtils.randomOffset();
-                    } else {
-                        pitch = f2;
-                    }
-                }
-
-                return new float[] {yaw, pitch};
-            }
-        } else {
+    private static float[] rotations(float lastYaw, float lastPitch) {
+        if (!active || rotation == Rotation.None) {
             return null;
         }
+        long sincePlacement = sincePlace();
+        if (rotation == Rotation.Offset) {
+            updateOffsetAim();
+        }
+        float[] takeoff = takeoffRotation(lastYaw, lastPitch);
+        if (takeoff != null) {
+            return takeoff;
+        }
+        if (rotation == Rotation.Smooth && lastPlaced != null && ScaffoldSupport.PlayerUtils.groundTicks <= 3L) {
+            float limit = smoothLimit;
+            if (smoothSnap) {
+                smoothSnap = false;
+                limit = 81.0F + randomFloat(-2.0F, 2.0F);
+            }
+            float delta = MathHelper.wrapDegrees(aimYaw - lastYaw);
+            float yaw = Math.abs(delta) > limit ? lastYaw + Math.copySign(limit, delta) : aimYaw;
+            return RotationUtils.quantizeRotation(yaw, aimPitch, lastYaw, lastPitch);
+        }
+        if (aimPitch != 100.0F && sincePlacement < holdTime()) {
+            float yaw = aimYaw;
+            float pitch = aimPitch;
+            if (sincePlacement > 5L && ScaffoldSupport.PlayerUtils.isMoving() && Math.random() > 0.3) {
+                yaw = (float) (yaw + ScaffoldSupport.randomBetween(0.05, 0.5) * (Math.random() >= 0.5 ? 1 : -1));
+                pitch += ScaffoldSupport.RotationUtils.randomOffset();
+            }
+            return RotationUtils.quantizeRotation(yaw, pitch, lastYaw, lastPitch);
+        }
+        aimPitch = 100.0F;
+        int age = mc.player.ticks - startTick;
+        float yaw = ScaffoldSupport.PlayerUtils.movementAngle() + (float) yawOffset;
+        float pitch = (rotation == Rotation.Simple ? 82.5F : restPitch) + ScaffoldSupport.RotationUtils.randomOffset();
+        if (age <= 2 && !mc.player.onGround && mc.player.ticks - jumpTick > 3) {
+            Placement placement = search(null);
+            if (placement != null && placement.face != Direction.UP) {
+                float[] target = ScaffoldSupport.RotationUtils.searchBlockRotation(
+                        placement.anchor(), placement.face, precision, lastYaw);
+                if (target != null) {
+                    yaw = target[0];
+                    pitch = target[1];
+                }
+            }
+        } else if (rotation == Rotation.Offset) {
+            yaw = aimYaw;
+        }
+        if (age <= 2) {
+            float progress = age == 0 ? 0.3F : age == 2 ? 0.55F : 0.8F;
+            progress = (float) (progress + ScaffoldSupport.randomBetween(-0.02, 0.02));
+            float targetYaw = yaw;
+            yaw = lastYaw + progress * (yaw - lastYaw);
+            pitch = lastPitch + progress * (pitch - lastPitch);
+            if (Math.abs(yaw - targetYaw) < 5.0F) {
+                delay = 0;
+            }
+        }
+        float[] result = RotationUtils.quantizeRotation(yaw, pitch, lastYaw, lastPitch);
+        if (result[0] != lastYaw) {
+            yawOffset = ScaffoldSupport.RotationUtils.randomOffset();
+        } else {
+            result[1] = lastPitch;
+        }
+        return result;
+    }
+
+    private static void updateOffsetAim() {
+        float movement = mc.player.yaw + (float) ScaffoldSupport.RotationUtils.inputAngleSigned();
+        float sector = (movement % 360.0F + 360.0F) % 360.0F % 90.0F;
+        float side = sector >= 10.0F && sector < 45.0F ? 45.0F : -45.0F;
+        if (!mc.player.onGround && rotation.groundSide != 0.0F) {
+            side = rotation.groundSide;
+        } else {
+            rotation.groundSide = side;
+        }
+        if (side != rotation.side) {
+            rotation.side = side;
+            rotation.sideJitter = (float) (Math.signum(side) * ScaffoldSupport.randomBetween(0.02, 0.08));
+        }
+        aimYaw = ScaffoldSupport.PlayerUtils.movementAngle() + (side + rotation.sideJitter);
+    }
+
+    private static float[] takeoffRotation(float lastYaw, float lastPitch) {
+        if (legitTicks > 0) {
+            legitTicks--;
+        } else if (fastScaffold != FastScaffold.Float_A || fastScaffold.ticks != 1 || mc.player.ticks != enableTick) {
+            return null;
+        }
+        float yaw = -180.0F;
+        float pitch = aimPitch == 100.0F ? mc.player.pitch : aimPitch;
+        if (legitMotion.isToggled()) {
+            if (legitTicks == 4) {
+                legitYaw = mc.player.yaw - lastPlayerYaw < -0.7 ? 180.0F : -180.0F;
+                delay--;
+                return null;
+            }
+            if (legitTicks == 3) {
+                yaw = legitYaw > 0.0F ? 180.0F : -180.0F;
+                if (rotation == Rotation.Smooth) {
+                    legitTicks = 1;
+                    delay = Math.min(delay, legitTicks);
+                    smoothSnap = true;
+                }
+                pitch = randomFloat(20.0F, 25.0F);
+            } else if (legitTicks >= 0 && legitTicks <= 2) {
+                float step = legitTicks == 2
+                        ? randomFloat(105.0F, 120.0F)
+                        : legitTicks == 1 ? randomFloat(33.0F, 35.0F) : randomFloat(29.0F, 33.0F);
+                legitYaw += step * -Math.signum(legitYaw);
+                yaw = legitYaw;
+                if (legitTicks == 2 || aimPitch == 100.0F || rotation == Rotation.Simple) {
+                    float low = legitTicks == 2 ? 40.0F : legitTicks == 1 ? 50.0F : 65.0F;
+                    pitch = randomFloat(low, low + 5.0F);
+                }
+            }
+        }
+        if (rotation == Rotation.Offset && rotation.side > 0.0F) {
+            yaw = -yaw;
+        }
+        return RotationUtils.quantizeRotation(
+                ScaffoldSupport.PlayerUtils.movementAngle() + yaw + ScaffoldSupport.RotationUtils.randomOffset(),
+                pitch,
+                lastYaw,
+                lastPitch);
     }
 
     private static void jumpWith(double d) {
@@ -760,68 +649,22 @@ public class Scaffold extends Module {
         }
     }
 
-    private static boolean placeExtra(ItemStack itemStack) {
-        BlockPos target = search(lastPlaced);
-        if (target == null) {
-            return false;
-        }
-
-        Direction facing = faceFor(target, lastPlaced);
-        if (facing == null) {
-            return false;
-        }
-
-        BlockPos against = placementAnchor(target, facing);
-        float[] r = ScaffoldSupport.RotationUtils.searchBlockRotation(
-                against, facing, -170.0F, precision, RotationUtils.serverRotations[0], false);
-        if (r == null) {
-            return false;
-        }
-
-        HitResult hit =
-                ScaffoldSupport.PlayerUtils.rayTraceBlock(against, null, mc.interactionManager.getReach(), r[0], r[1]);
-        if (hit == null) {
-            return false;
-        }
-
-        ScaffoldSupport.PlayerUtils.place(hit, itemStack);
-        ScaffoldSupport.PlayerUtils.swing(silentSwing.isToggled(), true);
-        lastPlaced = target;
-        placedAt = System.currentTimeMillis();
-        placed.put(target, placedAt);
-        return true;
-    }
-
     private static void fastScaffoldTick() {
         rightHeld = Mouse.isButtonDown(1) && mc.screen == null;
-        fastScaffold = Scaffold.FastScaffold.values()[
-                (int) (!rightHeld ? fastScaffoldSetting.getInput() : fastScaffoldRmbSetting.getInput())];
+        fastScaffold = selectedFastScaffold();
         boolean moving = ScaffoldSupport.PlayerUtils.isMoving();
         boolean groundMoving = mc.player.onGround && moving;
         boolean can = fastScaffold.canFastScaffold();
-        boolean sprintForward = fastScaffold.sprint && ScaffoldSupport.PlayerUtils.direction().forward;
-        boolean applied = false;
-        if (fastScaffold == lastFastScaffold) {
-            if (!can) {
-                if (fastEnabled) {
-                    fastEnabled = false;
-                    fastScaffold.onDisable(false);
-                }
-            } else if (!fastEnabled) {
-                fastEnabled = true;
-                fastScaffold.onEnable();
+        boolean sprintForward = fastScaffold.sprint && ScaffoldSupport.PlayerUtils.hasForwardInput();
+        FastScaffold next = can ? fastScaffold : null;
+        if (runningFastScaffold != next) {
+            if (runningFastScaffold != null) {
+                runningFastScaffold.onDisable(false);
             }
-        } else {
-            if (fastEnabled && lastFastScaffold != null) {
-                lastFastScaffold.onDisable(false);
+            if (next != null) {
+                next.onEnable();
             }
-
-            if (can) {
-                fastScaffold.onEnable();
-            }
-
-            fastEnabled = can;
-            lastFastScaffold = fastScaffold;
+            runningFastScaffold = next;
         }
 
         if (!can) {
@@ -845,18 +688,18 @@ public class Scaffold extends Module {
                     if (groundMoving) {
                         ScaffoldSupport.MoveUtils.strafe(0.181);
                     }
-                case Float_A:
-                case Float_B:
-                default:
                     break;
                 case Jump_A:
                 case Jump_B:
                 case Jump_C:
                 case Jump_D:
+                case Keep_Y_A:
+                case Keep_Y_B:
                     if (!groundMoving) {
                         if (moving && jumpFacingForward.isToggled() && mc.player.velocityY < 0.0) {
                             double d = Math.floor(mc.player.y);
-                            if (d - 2.0 == keptY && mc.player.y + mc.player.velocityY < d) {
+                            if (d - (fastScaffold.keepY ? 1.0 : 2.0) == keptY
+                                    && mc.player.y + mc.player.velocityY < d) {
                                 legitTicks = !legitMotion.isToggled() ? 1 : 5;
                             }
                         }
@@ -874,25 +717,25 @@ public class Scaffold extends Module {
                                         || Scaffold.FastScaffold.Float_A.state == 1
                                         || Scaffold.FastScaffold.Float_B.state == 1)
                                 && newY) {
-                            if (jumpFacingForward.isToggled()) {
+                            if (jumpFacingForward.isToggled() && (!fastScaffold.keepY || legitTicks == 0)) {
                                 legitTicks = !legitMotion.isToggled() ? 1 : 5;
                             }
 
                             fastScaffold.state = 1;
+                            if (fastScaffold.keepY) {
+                                multiplyMotion(ScaffoldSupport.PlayerUtils.speedLevel() <= 0 ? 0.8 : 0.4, false);
+                            }
                         }
 
                         if (fastScaffold.state == 0) {
                             double speed;
-                            if (fastScaffold != Scaffold.FastScaffold.Jump_A) {
-                                if (!sprintForward) {
-                                    speed = !newY ? 0.545 : 0.4;
-                                } else {
-                                    speed = !newY ? 0.3 : 0.25;
-                                }
+                            if (fastScaffold == Scaffold.FastScaffold.Jump_A) {
+                                speed = ScaffoldSupport.PlayerUtils.isDiagonal() ? 0.37 : 0.53;
+                            } else if (sprintForward) {
+                                speed = newY ? 0.25 : 0.3;
                             } else {
-                                speed = !ScaffoldSupport.PlayerUtils.isDiagonal() ? 0.53 : 0.37;
+                                speed = !newY ? 0.545 : fastScaffold.keepY ? 0.54 : 0.4;
                             }
-
                             jumpWith(speed);
                         }
                     } else {
@@ -901,51 +744,6 @@ public class Scaffold extends Module {
 
                     multiplyMotion(0.95, false);
                     break;
-                case Keep_Y_A:
-                case Keep_Y_B:
-                    if (!groundMoving) {
-                        if (moving && jumpFacingForward.isToggled() && mc.player.velocityY < 0.0) {
-                            double d = Math.floor(mc.player.y);
-                            if (d - 1.0 == keptY && mc.player.y + mc.player.velocityY < d) {
-                                legitTicks = !legitMotion.isToggled() ? 1 : 5;
-                            }
-                        }
-                    } else {
-                        if (fastScaffold.state != 2) {
-                            boolean newY = false;
-                            if (mc.player.ticks - fastScaffold.ticks > 10) {
-                                keptY = (int) Math.floor(mc.player.y) - 1;
-                                newY = true;
-                            }
-
-                            if ((jumpFacingForward.isToggled()
-                                            || Scaffold.FastScaffold.Float_A.state == 1
-                                            || Scaffold.FastScaffold.Float_B.state == 1)
-                                    && newY) {
-                                if (jumpFacingForward.isToggled() && legitTicks == 0) {
-                                    legitTicks = !legitMotion.isToggled() ? 1 : 5;
-                                }
-
-                                fastScaffold.state = 1;
-                                multiplyMotion(ScaffoldSupport.PlayerUtils.speedLevel() <= 0 ? 0.8 : 0.4, false);
-                            }
-
-                            if (fastScaffold.state == 0) {
-                                double speed;
-                                if (!sprintForward) {
-                                    speed = !newY ? 0.545 : 0.54;
-                                } else {
-                                    speed = !newY ? 0.3 : 0.25;
-                                }
-
-                                jumpWith(speed);
-                            }
-                        } else {
-                            fastScaffold.state = 0;
-                        }
-
-                        multiplyMotion(0.95, false);
-                    }
             }
 
             if (!mc.player.onGround
@@ -953,36 +751,24 @@ public class Scaffold extends Module {
                     && ScaffoldSupport.PlayerUtils.motionYDecimals() == 30) {
                 mc.player.velocityY -= 0.14;
             }
-
-            if (groundMoving) {
-                double d = fastScaffoldMotion.getInput();
-                if (!legitMotion.isToggled() && ScaffoldSupport.PlayerUtils.direction().diagonal) {
-                    d -= 0.02;
-                }
-
-                multiplyMotion(d, true);
-                applied = true;
-            }
         }
 
-        if (!applied && groundMoving) {
-            double d = motion.getInput();
-            if (!legitMotion.isToggled()) {
-                if (slowSpeedPotion.isToggled()) {
-                    d -= ScaffoldSupport.PlayerUtils.perSpeedLevel(0.17);
-                }
-
-                if (ScaffoldSupport.PlayerUtils.direction().diagonal) {
-                    d -= 0.02;
-                }
-
-                if (mc.player.ticks - startTick <= 2) {
-                    d -= 0.05;
-                }
-            }
-
-            multiplyMotion(d, true);
+        if (!groundMoving) {
+            return;
         }
+        double multiplier = (can ? fastScaffoldMotion : motion).getInput();
+        if (!legitMotion.isToggled()) {
+            if (!can && slowSpeedPotion.isToggled()) {
+                multiplier -= ScaffoldSupport.PlayerUtils.perSpeedLevel(0.17);
+            }
+            if (ScaffoldSupport.PlayerUtils.hasDiagonalInput()) {
+                multiplier -= 0.02;
+            }
+            if (!can && mc.player.ticks - startTick <= 2) {
+                multiplier -= 0.05;
+            }
+        }
+        multiplyMotion(multiplier, true);
     }
 
     private static long holdTime() {
@@ -1004,9 +790,9 @@ public class Scaffold extends Module {
                     restoreSlot();
                 }
 
-                if (fastEnabled) {
-                    fastScaffold.onDisable(true);
-                    fastEnabled = false;
+                if (runningFastScaffold != null) {
+                    runningFastScaffold.onDisable(true);
+                    runningFastScaffold = null;
                 }
 
                 Tower.stop();
@@ -1032,62 +818,43 @@ public class Scaffold extends Module {
     }
 
     private static boolean stopOnEdge() {
-        if (active) {
-            if (safeWalk.isToggled()) {
-                if (!fastScaffold.jump && !fastScaffold.keepY) {
-                    return true;
-                }
-
-                return !fastScaffold.canFastScaffold();
-            }
-
-            if ((fastScaffold == Scaffold.FastScaffold.Float_A || fastScaffold == Scaffold.FastScaffold.Float_B)
-                    && fastScaffold.canFastScaffold()) {
-                return true;
-            }
+        if (!active) {
+            return false;
         }
-
-        return false;
+        if (safeWalk.isToggled()) {
+            return !fastScaffold.jump && !fastScaffold.keepY || !fastScaffold.canFastScaffold();
+        }
+        return (fastScaffold == FastScaffold.Float_A || fastScaffold == FastScaffold.Float_B)
+                && fastScaffold.canFastScaffold();
     }
 
     public static Direction faceFor(BlockPos pos, BlockPos only) {
-        if (!ScaffoldSupport.BlockUtils.isReplaceableSnow(pos)
-                || only != null
-                        && (only.getY() > pos.getY() || pos.squaredDistanceTo(only) != 1.0 || !canPlaceAgainst(only))) {
-            BlockPos down = pos.down();
-            if (!canPlaceAgainst(down) || only != null && !down.equals(only)) {
-                double d = mc.player.x - (pos.getX() + 0.5);
-                double d2 = mc.player.z - (pos.getZ() + 0.5);
-                Direction facing = Math.abs(d) > Math.abs(d2)
-                        ? (d > 0.0 ? Direction.EAST : Direction.WEST)
-                        : (d2 > 0.0 ? Direction.SOUTH : Direction.NORTH);
-                BlockPos toward = pos.offset(facing);
-                if (!canPlaceAgainst(toward) || only != null && !toward.equals(only)) {
-                    for (Direction side : SIDES) {
-                        if (side != facing) {
-                            BlockPos other = pos.offset(side);
-                            if (canPlaceAgainst(other) && (only == null || other.equals(only))) {
-                                return side.getOpposite();
-                            }
-                        }
-                    }
-
-                    return null;
-                } else {
-                    return facing.getOpposite();
-                }
-            } else {
-                return Direction.UP;
-            }
-        } else {
+        if (ScaffoldSupport.BlockUtils.isReplaceableSnow(pos)
+                && (only == null
+                        || only.getY() <= pos.getY() && pos.squaredDistanceTo(only) == 1.0 && canPlaceAgainst(only))) {
             return Direction.UP;
         }
+        if (canPlaceAgainst(pos.down(), only)) {
+            return Direction.UP;
+        }
+        double dx = mc.player.x - (pos.getX() + 0.5);
+        double dz = mc.player.z - (pos.getZ() + 0.5);
+        Direction toward = Math.abs(dx) > Math.abs(dz)
+                ? (dx > 0.0 ? Direction.EAST : Direction.WEST)
+                : (dz > 0.0 ? Direction.SOUTH : Direction.NORTH);
+        if (canPlaceAgainst(pos.offset(toward), only)) {
+            return toward.getOpposite();
+        }
+        for (Direction side : SIDES) {
+            if (side != toward && canPlaceAgainst(pos.offset(side), only)) {
+                return side.getOpposite();
+            }
+        }
+        return null;
     }
 
-    private static BlockPos placementAnchor(BlockPos target, Direction facing) {
-        return facing == Direction.UP && ScaffoldSupport.BlockUtils.isReplaceableSnow(target)
-                ? target
-                : target.offset(facing.getOpposite());
+    private static boolean canPlaceAgainst(BlockPos pos, BlockPos only) {
+        return canPlaceAgainst(pos) && (only == null || pos.equals(only));
     }
 
     public static void multiplyMotion(double d, boolean always) {
@@ -1106,20 +873,13 @@ public class Scaffold extends Module {
 
             double cx = pos.getX() + 0.5;
             double cz = pos.getZ() + 0.5;
-            Direction facing = null;
-            switch (ScaffoldSupport.PlayerUtils.facing()) {
-                case NORTH:
-                case SOUTH:
-                    facing = mc.player.x > cx ? Direction.EAST : Direction.WEST;
-                    break;
-                case WEST:
-                case EAST:
-                    facing = mc.player.z > cz ? Direction.SOUTH : Direction.NORTH;
-            }
+            Direction facing = mc.player.getHorizontalFacing().getOffsetX() == 0
+                    ? (mc.player.x > cx ? Direction.EAST : Direction.WEST)
+                    : (mc.player.z > cz ? Direction.SOUTH : Direction.NORTH);
 
             Vec3d vec3 = ScaffoldSupport.BlockUtils.hitVec(pos, facing);
             HitResult hit = new HitResult(Type.BLOCK, vec3, facing, pos);
-            if (ScaffoldSupport.BlockUtils.isReplaceable(ScaffoldSupport.BlockUtils.placedPos(hit))) {
+            if (ScaffoldSupport.BlockUtils.isReplaceable(pos.offset(facing))) {
                 ScaffoldSupport.PlayerUtils.place(hit, itemStack);
                 ScaffoldSupport.PlayerUtils.swing(silentSwing.isToggled(), true);
                 placedAt = System.currentTimeMillis();
@@ -1137,31 +897,24 @@ public class Scaffold extends Module {
         if (multiPlace != Scaffold.MultiPlace.Disabled
                 && itemStack.size > 0
                 && (Tower.towering || fastScaffold.canFastScaffold())
-                && placeExtra(itemStack)
+                && place(lastPlaced, itemStack, true) != null
                 && multiPlace == Scaffold.MultiPlace._2_extra
                 && itemStack.size > 0) {
-            placeExtra(itemStack);
+            place(lastPlaced, itemStack, true);
         }
     }
 
     private static boolean canPlaceAgainst(BlockPos pos) {
         if (!placed.isEmpty() && !placed.containsKey(pos) && sincePlace() < 250L) {
-            boolean near = false;
-
-            for (Entry<BlockPos, Long> entry : placed.entrySet()) {
-                if (mc.player.getSquaredDistanceTo(entry.getKey()) < 12.0) {
-                    near = true;
-                    break;
+            for (BlockPos recent : placed.keySet()) {
+                if (mc.player.getSquaredDistanceTo(recent) < 12.0) {
+                    return false;
                 }
-            }
-
-            if (near) {
-                return false;
             }
         }
 
         return !ScaffoldSupport.BlockUtils.isReplaceable(pos)
-                && !ScaffoldSupport.BlockUtils.isInteractable(ScaffoldSupport.BlockUtils.getBlock(pos));
+                && !ScaffoldSupport.BlockUtils.isInteractable(BlockUtils.getBlock(pos));
     }
 
     private static void postPlayerInput() {
@@ -1206,15 +959,11 @@ public class Scaffold extends Module {
     }
 
     private static void update() {
-        if (showBlockCount.isToggled()) {
-            updateCount();
-        }
-
         if (pausedTicks > 0 && --pausedTicks != 0) {
             stop();
         } else if (!sentCloseWindow
                 && (!disableInInventory.isToggled() || mc.screen == null)
-                && !ScaffoldSupport.PlayerUtils.isAdventure()) {
+                && mc.player.abilities.canModifyWorld) {
             if (autoSwap.isToggled()) {
                 selectBlocks();
             }
@@ -1242,7 +991,7 @@ public class Scaffold extends Module {
                 } else if (!sentUseOrDig) {
                     BlockPos below = ScaffoldSupport.BlockUtils.below(1.0);
                     airBelowTicks = ScaffoldSupport.BlockUtils.isReplaceable(below) ? ++airBelowTicks : 0;
-                    BlockPos pos = place(null, itemStack);
+                    BlockPos pos = place(null, itemStack, false);
                     if (pos != null) {
                         Tower.onBlockPlaced();
                         placedCount++;
@@ -1262,8 +1011,8 @@ public class Scaffold extends Module {
         }
     }
 
-    private static HitResult aim(BlockPos pos, Direction facing, float offset, float lastYaw) {
-        float[] r = ScaffoldSupport.RotationUtils.searchBlockRotation(pos, facing, offset, precision, lastYaw, false);
+    private static HitResult aim(BlockPos pos, Direction facing, float lastYaw) {
+        float[] r = ScaffoldSupport.RotationUtils.searchBlockRotation(pos, facing, precision, lastYaw);
         if (r == null) {
             return null;
         }
@@ -1274,14 +1023,13 @@ public class Scaffold extends Module {
                 && lastPlaced != null
                 && ScaffoldSupport.PlayerUtils.groundTicks <= 3L) {
             smoothLimit = 35.0F + (float) (1.0 * Math.random());
-            smoothAt = System.currentTimeMillis();
             float f3 = MathHelper.wrapDegrees(aimYaw - lastYaw);
             if (Math.abs(f3) > smoothLimit) {
                 return null;
             }
         }
 
-        return ScaffoldSupport.PlayerUtils.rayTraceBlock(pos, null, mc.interactionManager.getReach(), aimYaw, aimPitch);
+        return ScaffoldSupport.PlayerUtils.rayTraceBlock(pos, aimYaw, aimPitch);
     }
 
     private static long sincePlace() {
@@ -1359,7 +1107,7 @@ public class Scaffold extends Module {
                     && (jumpFacingForward.isToggled() || floatWasSet)) {
                 if (fastScaffold.state == 1) {
                     fastScaffold.state = 2;
-                    double d = fastScaffold.sprint && ScaffoldSupport.PlayerUtils.direction().forward
+                    double d = fastScaffold.sprint && ScaffoldSupport.PlayerUtils.hasForwardInput()
                             ? 0.25
                             : (fastScaffold.keepY ? 0.54 : 0.4);
                     jumpWith(d);
@@ -1627,7 +1375,7 @@ public class Scaffold extends Module {
     private static void clearState() {
         keepYJumpTick = -2;
         active = false;
-        fastEnabled = false;
+        runningFastScaffold = null;
         rightHeld = false;
         disablingModule = false;
         keptY = -1;
@@ -1650,7 +1398,6 @@ public class Scaffold extends Module {
         hasSwapped = false;
         smoothYaw = null;
         sessionPlayer = null;
-        countText = null;
         placed.clear();
 
         for (Scaffold.Rotation value : Scaffold.Rotation.values()) {
@@ -1662,7 +1409,6 @@ public class Scaffold extends Module {
             value.height = 0.0;
         }
 
-        lastFastScaffold = Scaffold.FastScaffold.Disabled;
         Tower.reset();
     }
 
@@ -1763,7 +1509,7 @@ public class Scaffold extends Module {
                         return false;
                     }
 
-                    if (this.sprint && !this.jump && !ScaffoldSupport.PlayerUtils.direction().forward) {
+                    if (this.sprint && !this.jump && !ScaffoldSupport.PlayerUtils.hasForwardInput()) {
                         return false;
                     }
                 }
@@ -1798,6 +1544,30 @@ public class Scaffold extends Module {
             }
 
             this.ticks = 0;
+        }
+    }
+
+    private enum Search {
+        NEARBY,
+        VERTICAL,
+        HORIZONTAL
+    }
+
+    private static final class Placement {
+        private final BlockPos destination;
+        private final Direction face;
+        private final Search search;
+
+        Placement(BlockPos destination, Direction face, Search search) {
+            this.destination = destination;
+            this.face = face;
+            this.search = search;
+        }
+
+        BlockPos anchor() {
+            return this.face == Direction.UP && ScaffoldSupport.BlockUtils.isReplaceableSnow(this.destination)
+                    ? this.destination
+                    : this.destination.offset(this.face.getOpposite());
         }
     }
 

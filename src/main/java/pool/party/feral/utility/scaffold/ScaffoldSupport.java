@@ -81,7 +81,7 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         }
 
         public static boolean isReplaceable(BlockPos pos) {
-            Block block = getBlock(pos);
+            Block block = pool.party.feral.utility.BlockUtils.getBlock(pos);
             return block == Blocks.SNOW_LAYER
                     ? block.canBeReplaced(IMinecraftInstance.mc.world, pos)
                     : block == Blocks.AIR
@@ -91,15 +91,11 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         }
 
         public static boolean isReplaceableSnow(BlockPos pos) {
-            return getBlock(pos) == Blocks.SNOW_LAYER
+            return pool.party.feral.utility.BlockUtils.getBlock(pos) == Blocks.SNOW_LAYER
                     && Blocks.SNOW_LAYER.canBeReplaced(IMinecraftInstance.mc.world, pos);
         }
 
-        public static boolean isBlockItem(ItemStack itemStack) {
-            return itemStack != null && itemStack.getItem() instanceof BlockItem;
-        }
-
-        public static boolean isContainer(Block block) {
+        private static boolean isContainer(Block block) {
             return block instanceof BlockWithBlockEntity || block == Blocks.CRAFTING_TABLE || block == Blocks.ANVIL;
         }
 
@@ -115,10 +111,6 @@ public final class ScaffoldSupport implements IMinecraftInstance {
             }
         }
 
-        public static BlockPos placedPos(HitResult hit) {
-            return hit.getPos().offset(hit.face);
-        }
-
         public static Vec3d hitVec(BlockPos pos, Direction facing) {
             double lo = 0.1;
             double hi = 0.9;
@@ -128,7 +120,7 @@ public final class ScaffoldSupport implements IMinecraftInstance {
             double x = pos.getX() + ScaffoldSupport.randomBetween(lo, hi);
             double y = pos.getY() + ScaffoldSupport.randomBetween(ylo, yhi);
             double z = pos.getZ() + ScaffoldSupport.randomBetween(lo, hi);
-            BlockState state = getState(pos);
+            BlockState state = pool.party.feral.utility.BlockUtils.getBlockState(pos);
             Block block = state.getBlock();
             if (!block.isOpaque() && block instanceof SlabBlock) {
                 if (state.get(SlabBlock.HALF) == Half.TOP) {
@@ -164,18 +156,6 @@ public final class ScaffoldSupport implements IMinecraftInstance {
 
             return new Vec3d(x, y, z);
         }
-
-        public static Block getBlock(BlockPos pos) {
-            return IMinecraftInstance.mc.world.getBlockState(pos).getBlock();
-        }
-
-        public static BlockState getState(BlockPos pos) {
-            return IMinecraftInstance.mc.world.getBlockState(pos);
-        }
-
-        public static boolean samePos(BlockPos a, BlockPos b) {
-            return a.equals(b);
-        }
     }
 
     public enum FakeRotation {
@@ -187,63 +167,15 @@ public final class ScaffoldSupport implements IMinecraftInstance {
 
     public static final class ItemUtils {
         public static boolean isScaffoldBlock(ItemStack itemStack) {
-            if (ScaffoldSupport.BlockUtils.isBlockItem(itemStack) && itemStack.size > 0) {
-                Block block = ((BlockItem) itemStack.getItem()).getBlock();
-                return pool.party.feral.utility.BlockUtils.isNormalBlock(block) && block != Blocks.PUMPKIN;
-            } else {
+            if (itemStack == null || itemStack.size <= 0 || !(itemStack.getItem() instanceof BlockItem)) {
                 return false;
             }
-        }
-    }
-
-    public enum MoveDirection {
-        NONE(false, false, false),
-        FORWARD(true, false, false),
-        FORWARD_LEFT(true, true, false),
-        FORWARD_RIGHT(true, true, false),
-        BACK(false, false, true),
-        BACK_LEFT(false, true, true),
-        BACK_RIGHT(false, true, true),
-        LEFT(false, false, false),
-        RIGHT(false, false, false);
-
-        public final boolean forward;
-        public final boolean diagonal;
-        public final boolean backward;
-
-        MoveDirection(boolean forward, boolean diagonal, boolean backward) {
-            this.forward = forward;
-            this.diagonal = diagonal;
-            this.backward = backward;
+            Block block = ((BlockItem) itemStack.getItem()).getBlock();
+            return block != Blocks.PUMPKIN && pool.party.feral.utility.BlockUtils.isNormalBlock(block);
         }
     }
 
     public static final class MoveUtils {
-        public static float moveYaw(float yaw, float forward, float strafe) {
-            float f4 = 1.0F;
-            if (forward < 0.0F) {
-                yaw += 180.0F;
-                f4 = -0.5F;
-            } else if (forward > 0.0F) {
-                f4 = 0.5F;
-            }
-
-            if (strafe > 0.0F) {
-                yaw -= 90.0F * f4;
-            } else if (strafe < 0.0F) {
-                yaw += 90.0F * f4;
-            }
-
-            return yaw;
-        }
-
-        public static float moveYaw(float yaw) {
-            return moveYaw(
-                    yaw,
-                    IMinecraftInstance.mc.player.input.movementForward,
-                    IMinecraftInstance.mc.player.input.movementSideways);
-        }
-
         public static void setSpeed(double speed, float yaw) {
             if (speed == 0.0) {
                 IMinecraftInstance.mc.player.velocityZ = 0.0;
@@ -265,18 +197,11 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         }
 
         public static void strafe(double speed) {
-            setSpeed(
-                    speed,
-                    moveYaw(
-                            RotationHelper.get().fixMovement()
-                                            && RotationHelper.get().getServerYaw() != null
-                                    ? RotationHelper.get().getServerYaw()
-                                    : IMinecraftInstance.mc.player.yaw));
-        }
-
-        public static double speed() {
-            return Math.sqrt(IMinecraftInstance.mc.player.velocityX * IMinecraftInstance.mc.player.velocityX
-                    + IMinecraftInstance.mc.player.velocityZ * IMinecraftInstance.mc.player.velocityZ);
+            LocalClientPlayerEntity player = mc.player;
+            RotationHelper rotation = RotationHelper.get();
+            Float serverYaw = rotation.getServerYaw();
+            float yaw = rotation.fixMovement() && serverYaw != null ? serverYaw : player.yaw;
+            setSpeed(speed, RotationHelper.moveYaw(yaw, player.input.movementForward, player.input.movementSideways));
         }
     }
 
@@ -315,10 +240,6 @@ public final class ScaffoldSupport implements IMinecraftInstance {
             return IMinecraftInstance.mc.player.isInWater() || IMinecraftInstance.mc.player.isInLava();
         }
 
-        public static Vec3d eyes(double x, double y, double z) {
-            return new Vec3d(x, y + IMinecraftInstance.mc.player.getEyeHeight(), z);
-        }
-
         public static int idOffset() {
             int id = Math.abs(IMinecraftInstance.mc.player.getNetworkId());
             return id > 999 ? id + 213 : id * 99;
@@ -353,17 +274,9 @@ public final class ScaffoldSupport implements IMinecraftInstance {
             boolean was = IMinecraftInstance.mc.player.input.sneaking;
             IMinecraftInstance.mc.player.input.sneaking = sneak;
             if (!was && sneak) {
-                setForward((float) (getForward() * 0.3));
-                setStrafe((float) (getStrafe() * 0.3));
+                setForward((float) (IMinecraftInstance.mc.player.input.movementForward * 0.3));
+                setStrafe((float) (IMinecraftInstance.mc.player.input.movementSideways * 0.3));
             }
-        }
-
-        public static float getForward() {
-            return IMinecraftInstance.mc.player.input.movementForward;
-        }
-
-        public static float getStrafe() {
-            return IMinecraftInstance.mc.player.input.movementSideways;
         }
 
         public static void setForward(float f) {
@@ -374,48 +287,17 @@ public final class ScaffoldSupport implements IMinecraftInstance {
             IMinecraftInstance.mc.player.input.movementSideways = f;
         }
 
-        public static ScaffoldSupport.MoveDirection direction(double forward, double strafe) {
-            ScaffoldSupport.MoveDirection d = null;
-            if (forward == 0.0) {
-                if (strafe == 0.0) {
-                    d = ScaffoldSupport.MoveDirection.NONE;
-                } else if (strafe > 0.0) {
-                    d = ScaffoldSupport.MoveDirection.LEFT;
-                } else if (strafe < 0.0) {
-                    d = ScaffoldSupport.MoveDirection.RIGHT;
-                }
-            } else if (forward > 0.0) {
-                if (strafe == 0.0) {
-                    d = ScaffoldSupport.MoveDirection.FORWARD;
-                } else if (strafe > 0.0) {
-                    d = ScaffoldSupport.MoveDirection.FORWARD_LEFT;
-                } else if (strafe < 0.0) {
-                    d = ScaffoldSupport.MoveDirection.FORWARD_RIGHT;
-                }
-            } else if (forward < 0.0) {
-                if (strafe == 0.0) {
-                    d = ScaffoldSupport.MoveDirection.BACK;
-                } else if (strafe > 0.0) {
-                    d = ScaffoldSupport.MoveDirection.BACK_LEFT;
-                } else if (strafe < 0.0) {
-                    d = ScaffoldSupport.MoveDirection.BACK_RIGHT;
-                }
-            }
-
-            return d;
+        public static boolean hasForwardInput() {
+            return Utils.forwardInput() > 0.0F;
         }
 
-        public static ScaffoldSupport.MoveDirection direction() {
-            return direction(Utils.forwardInput(), Utils.strafeInput());
-        }
-
-        public static boolean diagonalYaw() {
-            float f = Math.abs(IMinecraftInstance.mc.player.yaw % 90.0F);
-            return f > 10.0F && f < 80.0F;
+        public static boolean hasDiagonalInput() {
+            return Utils.forwardInput() != 0.0F && Utils.strafeInput() != 0.0F;
         }
 
         public static boolean isDiagonal() {
-            return diagonalYaw() || direction().diagonal;
+            float f = Math.abs(IMinecraftInstance.mc.player.yaw % 90.0F);
+            return f > 10.0F && f < 80.0F || hasDiagonalInput();
         }
 
         public static float movementAngle() {
@@ -485,7 +367,7 @@ public final class ScaffoldSupport implements IMinecraftInstance {
             float fz = (float) (hit.facePos.z - hit.getPos().getZ());
             IMinecraftInstance.mc.player.networkHandler.sendPacket(
                     new PlayerUseC2SPacket(hit.getPos(), hit.face.getId(), itemStack, fx, fy, fz));
-            if (!isCreative()) {
+            if (!mc.player.abilities.creativeMode) {
                 itemStack.useOn(
                         IMinecraftInstance.mc.player, IMinecraftInstance.mc.world, hit.getPos(), hit.face, fx, fy, fz);
                 if (itemStack.size <= 0) {
@@ -494,64 +376,19 @@ public final class ScaffoldSupport implements IMinecraftInstance {
             }
         }
 
-        public static boolean isCreative() {
-            return IMinecraftInstance.mc.player.abilities.creativeMode;
+        private static HitResult rayTraceBlocks(double range, float yaw, float pitch) {
+            LocalClientPlayerEntity player = mc.player;
+            Vec3d eyes = new Vec3d(player.x, player.y + player.getEyeHeight(), player.z);
+            return pool.party.feral.utility.RotationUtils.rayTraceBlocks(eyes, range, yaw, pitch, false);
         }
 
-        public static boolean isAdventure() {
-            return !IMinecraftInstance.mc.player.abilities.canModifyWorld;
-        }
-
-        public static Direction facing() {
-            return IMinecraftInstance.mc.player.getHorizontalFacing();
-        }
-
-        public static HitResult rayTraceFrom(double range, double x, double y, double z, float yaw, float pitch) {
-            Vec3d from = eyes(x, y, z);
-            Vec3d dir = pool.party.feral.utility.RotationUtils.getVectorForRotation(pitch, yaw);
-            Vec3d to = from.add(dir.x * range, dir.y * range, dir.z * range);
-            return IMinecraftInstance.mc.world.rayTrace(from, to, false, false, false);
-        }
-
-        public static HitResult rayTraceBlocks(double range, float yaw, float pitch) {
-            return rayTraceFrom(
-                    range,
-                    IMinecraftInstance.mc.player.x,
-                    IMinecraftInstance.mc.player.y,
-                    IMinecraftInstance.mc.player.z,
-                    yaw,
-                    pitch);
-        }
-
-        public static HitResult rayTraceBlock(BlockPos pos, Direction facing, double range, float yaw, float pitch) {
-            HitResult hit = rayTraceBlocks(range, yaw, pitch);
-            if (hit != null && hit.type == Type.BLOCK) {
-                return ScaffoldSupport.BlockUtils.samePos(hit.getPos(), pos) && (facing == null || hit.face == facing)
-                        ? hit
-                        : null;
-            } else {
-                return null;
-            }
+        public static HitResult rayTraceBlock(BlockPos pos, float yaw, float pitch) {
+            HitResult hit = rayTraceBlocks(mc.interactionManager.getReach(), yaw, pitch);
+            return hit != null && hit.type == Type.BLOCK && hit.getPos().equals(pos) ? hit : null;
         }
     }
 
     public static final class RotationUtils {
-        public static float clampPitch(float pitch) {
-            return MathHelper.clamp(pitch, -90.0F, 90.0F);
-        }
-
-        public static float[] fixSensitivity(float yaw, float pitch, float lastYaw, float lastPitch, boolean jitter) {
-            float f5 = yaw - lastYaw;
-            float f7 = pitch - lastPitch;
-            float f8 = IMinecraftInstance.mc.options.mouseSensitivity * 0.6F + 0.2F;
-            double d = f8 * f8 * f8 * 1.2;
-            float f9 = (float) (Math.round(f5 / d) * d);
-            float f10 = (float) (Math.round(f7 / d) * d);
-            yaw = lastYaw + f9;
-            pitch = lastPitch + f10;
-            return new float[] {yaw, clampPitch(pitch)};
-        }
-
         public static float randomOffset() {
             return (float) (Math.random() - 0.5);
         }
@@ -567,35 +404,25 @@ public final class ScaffoldSupport implements IMinecraftInstance {
         }
 
         public static float[] searchBlockRotation(
-                BlockPos pos,
-                Direction facing,
-                float offset,
-                ScaffoldSupport.RotationUtils.Precision precision,
-                float airYaw,
-                boolean playerYaw) {
+                BlockPos pos, Direction facing, ScaffoldSupport.RotationUtils.Precision precision, float airYaw) {
             float bestYaw = 0.0F;
             float bestPitch = 0.0F;
-            float base = playerYaw
-                    ? IMinecraftInstance.mc.player.yaw
-                    : (IMinecraftInstance.mc.player.onGround ? ScaffoldSupport.PlayerUtils.movementAngle() : airYaw);
-            float from = base + offset;
+            float base = IMinecraftInstance.mc.player.onGround ? ScaffoldSupport.PlayerUtils.movementAngle() : airYaw;
+            float from = base + -170.0F;
             float to = base + 170.0F;
             float reach = IMinecraftInstance.mc.interactionManager.getReach();
             float best = 360.0F;
-            float yaw = from;
-
-            while (yaw <= to) {
+            for (float yaw = from; yaw <= to; yaw += precision.yawStep) {
                 float y = (float) (yaw + (Math.random() - 0.5));
-
-                for (float pitch = 90.0F; pitch > 30.0F; pitch -= precision.getOffsetPitch(pitch)) {
+                for (float pitch = 90.0F; pitch > 30.0F; pitch -= pitchStep(pitch)) {
                     float p = MathHelper.clamp((float) (pitch + (Math.random() - 0.5)), -90.0F, 90.0F);
-                    HitResult hit = ScaffoldSupport.WorldUtils.rayTraceBlocks(reach, y, p);
+                    HitResult hit = PlayerUtils.rayTraceBlocks(reach, y, p);
                     float diff;
                     BlockPos hitPos;
                     if (hit != null
                             && hit.type == Type.BLOCK
-                            && (facing == null || hit.face == facing)
-                            && ScaffoldSupport.BlockUtils.samePos(hitPos = hit.getPos(), pos)
+                            && hit.face == facing
+                            && (hitPos = hit.getPos()).equals(pos)
                             && awayFromEdge((float) (hit.facePos.y - hitPos.getY()))
                             && awayFromEdge((float) (hit.facePos.x - hitPos.getX()))
                             && awayFromEdge((float) (hit.facePos.z - hitPos.getZ()))
@@ -605,18 +432,15 @@ public final class ScaffoldSupport implements IMinecraftInstance {
                         bestPitch = p;
                     }
                 }
-
-                yaw += precision.getOffsetYaw();
             }
-
-            if (best == 360.0F) {
-                return null;
-            } else {
-                return playerYaw && best > 70.0F ? null : new float[] {bestYaw, bestPitch};
-            }
+            return best == 360.0F ? null : new float[] {bestYaw, bestPitch};
         }
 
-        public static boolean awayFromEdge(float f) {
+        private static float pitchStep(float pitch) {
+            return pitch > 75.0F ? 1.0F : pitch > 60.0F ? 2.0F : 5.0F;
+        }
+
+        private static boolean awayFromEdge(float f) {
             return f == 0.0F || f == 1.0F || f > 0.06 && f < 0.94;
         }
 
@@ -626,54 +450,11 @@ public final class ScaffoldSupport implements IMinecraftInstance {
             High(5.0F),
             Very_high(1.5F);
 
-            public final float offsetYaw;
+            private final float yawStep;
 
-            Precision(float offsetYaw) {
-                this.offsetYaw = offsetYaw;
+            Precision(float yawStep) {
+                this.yawStep = yawStep;
             }
-
-            public float getOffsetYaw() {
-                return this.offsetYaw;
-            }
-
-            public float getOffsetPitch(float pitch) {
-                if (pitch > 75.0F) {
-                    return 1.0F;
-                } else {
-                    return pitch > 60.0F ? 2.0F : 5.0F;
-                }
-            }
-        }
-    }
-
-    public static final class WorldUtils {
-        public static HitResult rayTraceBlocks(double range, float yaw, float pitch) {
-            Vec3d eyes = new Vec3d(
-                    IMinecraftInstance.mc.player.x,
-                    IMinecraftInstance.mc.player.y + IMinecraftInstance.mc.player.getEyeHeight(),
-                    IMinecraftInstance.mc.player.z);
-            float var11;
-            float f3 = MathHelper.cos((var11 = yaw * (float) (-Math.PI / 180.0)) - (float) Math.PI);
-            float f4 = MathHelper.sin(var11 - (float) Math.PI);
-            float var12;
-            float f5 = -MathHelper.cos(var12 = pitch * (float) (-Math.PI / 180.0));
-            float f6 = MathHelper.sin(var12);
-            Vec3d dir = new Vec3d(f4 * f5, f6, f3 * f5);
-            Vec3d end = eyes.add(dir.x * range, dir.y * range, dir.z * range);
-            return IMinecraftInstance.mc.world.rayTrace(eyes, end, false, false, false);
-        }
-
-        public static double distanceSq(double x, double y, double z, Vec3d p) {
-            double d4 = x - p.x;
-            double d5 = y - p.y;
-            double d6 = z - p.z;
-            return d4 * d4 + d5 * d5 + d6 * d6;
-        }
-
-        public static double behind(double x, double z, double dirX, double dirZ, Vec3d p) {
-            double d5 = p.x - x;
-            double d6 = p.z - z;
-            return -(d5 * dirX + d6 * dirZ);
         }
     }
 }

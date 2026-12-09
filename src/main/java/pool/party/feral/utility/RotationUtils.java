@@ -987,18 +987,37 @@ public class RotationUtils implements IMinecraftInstance {
         return MathHelper.clamp(n, -90.0F, 90.0F);
     }
 
+    public static float[] stepTowards(float[] from, float toYaw, float toPitch, double speed) {
+        float dx = MathHelper.wrapDegrees(toYaw - from[0]);
+        float dy = toPitch - from[1];
+        double length = Math.sqrt(dx * dx + dy * dy);
+        return length > speed
+                ? new float[] {(float) (from[0] + dx / length * speed), (float) (from[1] + dy / length * speed)}
+                : new float[] {from[0] + dx, toPitch};
+    }
+
+    public static float[] quantizeStep(float[] from, float[] to, boolean preserveTurnDirection) {
+        float sensitivity = mc.options.mouseSensitivity * 0.6F + 0.2F;
+        double gcd = (double) sensitivity * sensitivity * sensitivity * 8.0 * 0.15F;
+        double turn = Math.round((to[0] - from[0]) / gcd) * gcd;
+        if (preserveTurnDirection && Math.abs(turn) >= 180.0) {
+            turn -= Math.copySign(gcd, turn);
+        }
+        float pitch = (float) (Math.round((to[1] - from[1]) / gcd) * gcd + from[1]);
+        return new float[] {(float) (from[0] + turn), clampPitch(pitch)};
+    }
+
     public static float[] fixRotation(float targetYaw, float targetPitch, float yaw, float pitch) {
-        targetYaw = RotationHelper.unwrapYaw(targetYaw, yaw);
-        float n5 = targetYaw - yaw;
-        float abs = Math.abs(n5);
-        float n7 = targetPitch - pitch;
-        float n8 = mc.options.mouseSensitivity * 0.6F + 0.2F;
-        double n9 = n8 * n8 * n8 * 1.2;
-        float n10 = (float) (Math.round(n5 / n9) * n9);
-        float n11 = (float) (Math.round(n7 / n9) * n9);
-        targetYaw = yaw + n10;
-        targetPitch = pitch + n11;
-        return new float[] {targetYaw, clampPitch(targetPitch)};
+        return quantizeRotation(RotationHelper.unwrapYaw(targetYaw, yaw), targetPitch, yaw, pitch);
+    }
+
+    /** Quantizes a chosen turn without changing which revolution it ends on. */
+    public static float[] quantizeRotation(float targetYaw, float targetPitch, float yaw, float pitch) {
+        float sensitivity = mc.options.mouseSensitivity * 0.6F + 0.2F;
+        double step = sensitivity * sensitivity * sensitivity * 1.2;
+        float yawDelta = (float) (Math.round((targetYaw - yaw) / step) * step);
+        float pitchDelta = (float) (Math.round((targetPitch - pitch) / step) * step);
+        return new float[] {yaw + yawDelta, clampPitch(pitch + pitchDelta)};
     }
 
     public static float angle(double n, double n2) {
@@ -1034,11 +1053,13 @@ public class RotationUtils implements IMinecraftInstance {
     }
 
     public static HitResult rayTraceCustom(double blockReachDistance, float yaw, float pitch) {
-        Vec3d vec3 = mc.player.getEyePosition(1.0F);
-        Vec3d vec31 = getVectorForRotation(pitch, yaw);
-        Vec3d vec32 =
-                vec3.add(vec31.x * blockReachDistance, vec31.y * blockReachDistance, vec31.z * blockReachDistance);
-        return mc.world.rayTrace(vec3, vec32, false, false, true);
+        return rayTraceBlocks(mc.player.getEyePosition(1.0F), blockReachDistance, yaw, pitch, true);
+    }
+
+    public static HitResult rayTraceBlocks(Vec3d eyes, double reach, float yaw, float pitch, boolean includeMiss) {
+        Vec3d look = getVectorForRotation(pitch, yaw);
+        return mc.world.rayTrace(
+                eyes, eyes.add(look.x * reach, look.y * reach, look.z * reach), false, false, includeMiss);
     }
 
     public static HitResult rayTraceBlockIfNoEntityInFront(double reach, float yaw, float pitch) {

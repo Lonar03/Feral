@@ -2,6 +2,7 @@ package pool.party.feral.helper;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.living.player.Input;
+import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.LivingEntity;
 import net.minecraft.util.math.MathHelper;
@@ -33,6 +34,7 @@ public class RotationHelper {
     public boolean swappedForMouseOver;
     private boolean rotationsUpdatedThisTick = false;
     private boolean needsArmYawUpdate = false;
+    private LocalClientPlayerEntity returningAim;
     private Minecraft mc = Minecraft.getInstance();
 
     public static float unwrapYaw(float yaw, float prevYaw) {
@@ -315,6 +317,7 @@ public class RotationHelper {
     @ForgeEvents.SubscribeEvent
     public void onPreMotion(PreMotionEvent e) {
         if (this.setRotations) {
+            this.returningAim = null;
             if (this.serverYaw != null && !this.serverYaw.isNaN()) {
                 e.setYaw(this.serverYaw);
             }
@@ -322,7 +325,22 @@ public class RotationHelper {
             if (this.serverPitch != null && !this.serverPitch.isNaN()) {
                 e.setPitch(this.serverPitch);
             }
+        } else if (this.returningAim != null) {
+            // Return the rendered and sent aim after movement, without remapping the player's keys.
+            float[] from = RotationUtils.serverRotations;
+            double remaining = Math.hypot(MathHelper.wrapDegrees(e.getYaw() - from[0]), e.getPitch() - from[1]);
+            if (this.returningAim != this.mc.player || PreMotionEvent.setRotations || remaining <= 2.0) {
+                this.returningAim = null;
+            } else {
+                double step = MathHelper.clamp(remaining * 0.45, 2.0, 24.0);
+                float[] next = RotationUtils.stepTowards(from, e.getYaw(), e.getPitch(), step);
+                e.setRotations(next[0], next[1]);
+            }
         }
+    }
+
+    public void returnToCamera() {
+        this.returningAim = this.mc.player;
     }
 
     @ForgeEvents.SubscribeEvent
@@ -451,26 +469,23 @@ public class RotationHelper {
     }
 
     public static double getDirection(float rotationYaw, double moveForward, double moveStrafing) {
-        if (moveForward < 0.0) {
-            rotationYaw += 180.0F;
-        }
+        return Math.toRadians(moveYaw(rotationYaw, moveForward, moveStrafing));
+    }
 
-        float forward = 1.0F;
-        if (moveForward < 0.0) {
-            forward = -0.5F;
-        } else if (moveForward > 0.0) {
-            forward = 0.5F;
+    public static float moveYaw(float yaw, double forward, double strafe) {
+        float factor = 1.0F;
+        if (forward < 0.0) {
+            yaw += 180.0F;
+            factor = -0.5F;
+        } else if (forward > 0.0) {
+            factor = 0.5F;
         }
-
-        if (moveStrafing > 0.0) {
-            rotationYaw -= 90.0F * forward;
+        if (strafe > 0.0) {
+            yaw -= 90.0F * factor;
+        } else if (strafe < 0.0) {
+            yaw += 90.0F * factor;
         }
-
-        if (moveStrafing < 0.0) {
-            rotationYaw += 90.0F * forward;
-        }
-
-        return Math.toRadians(rotationYaw);
+        return yaw;
     }
 
     public static RotationHelper get() {
