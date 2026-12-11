@@ -268,7 +268,8 @@ Player,Head Hitter,"While sprint jumping forward it places a block 2 above where
 Clientside swing [on]: Shows the swing
 Render [on]: Highlights the planned block
 No jump delay [on]: Removes the 10-tick jump cooldown so you jump again right after landing (head-hit jumps land after ~3 ticks)
-Keep movement direction [on]: Rotations keep your movement yaw (8° steps) so sprint doesn't break; off = free rotations (4°)","Ported from Adjust. On open ground only gets one head-hit jump per 4 placed blocks. Unlike the original, no 8-tick jump cooldown after head hits, places on diagonals, and skips roofs over/next to a step up so it climbs 1:1 stairs."
+Keep movement direction [on]: Rotations keep your movement yaw (8° steps) so sprint doesn't break; off = free rotations (4°)
+Softest blocks first [on]: Uses the softest full block in the hotbar (wool before wood before end stone/obsidian), so hard blocks stay for Bed Defense/Block In; off = hardest first like Adjust","Ported from Adjust. On open ground only gets one head-hit jump per 4 placed blocks. Unlike the original, no 8-tick jump cooldown after head hits, places on diagonals, and skips roofs over/next to a step up so it climbs 1:1 stairs."
 Player,Hide Window,Hides chests/containers when they open: the server still has it open but your screen stays in-game with a small icon; press your inventory key to bring it up,Low-Med,You move/fight with a container open server-side (Grim Inventory checks for actions while a window is open),"Icon color / Icon scale [1.0] / Edit position: The ""hidden"" icon on screen
 Only while crouching [off]: Only hides containers you open while sneaking
 Whitelist [off] + Whitelist names: Only hides containers whose title matches","Old sheet described it as a boss key, that was wrong"
@@ -468,7 +469,7 @@ Auto close [off]: Picks the hovered slice after this many seconds without releas
 Show description [on]: Current state below each name
 Show toast [on]: Text under the crosshair after a pick
 Colors: State colors [on]: Colors names and states by On / Off / Dial value / Old value
-Key [G]: Hold to open","Right click settings / middle click modules in the ClickGUI to link them, or use .dial. Saved per profile. Picking a set-value slice again goes back to the old value. The modules it toggles keep their own risk."
+Key [none]: Hold to open. No default, so it tells you to set one (on enable, on linking, in .dial help)","Right click settings / middle click modules in the ClickGUI to link them, or use .dial. Saved per profile. Picking a set-value slice again goes back to the old value. The modules it toggles keep their own risk."
 Client,Keystrokes,"Sk1er-style keystrokes overlay (WASD, mouse + CPS, sneak, space, FPS, ping, custom keys); shows module inputs (sent swing/place/slot packets, held use items, movement input) unless Show physical only is on",OK,Client-side,"Edit layout: Move/add/remove keys (custom keys like hotbar/clutch)
 Show physical only [off]: Only your real key presses, hides what modules do
 Count Fast Place clicks [on]: Fast Place repeats count as clicks

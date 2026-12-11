@@ -178,6 +178,9 @@ public class DialCommand extends Command {
         if (!ModuleManager.dial.isEnabled()) {
             this.reply("&7The Dial module is off, turn it on with &b" + this.prefixed("toggle Dial") + "&7.");
         }
+        if (!ModuleManager.dial.hasKey()) {
+            this.reply("&7No Dial key set yet, set &bKey &7in the Dial module to open it.");
+        }
     }
 
     /** Index of the 1-based slice number in an argument, or -1 (with a reply) when it isn't one. */
@@ -195,6 +198,9 @@ public class DialCommand extends Command {
     private void help(CommandInput input) {
         String dial = " &b" + this.prefixed("dial ");
         this.replyTagged(input, "&7Hold the Dial key, flick the mouse to a slice, release.");
+        if (!ModuleManager.dial.hasKey()) {
+            this.reply("&7No key yet: set &bKey &7in the Dial module (Client category) first.");
+        }
         this.reply("&7In the ClickGUI: right click a setting name (cycle/flip) or value (set it), "
                 + "middle click a module. Again to remove.");
         this.reply(dial + "add KillAura &7Toggle a module.");
@@ -214,7 +220,8 @@ public class DialCommand extends Command {
     @Override
     public List<String> suggest(CommandInput input) {
         if (input.argumentCount() <= 1) {
-            return this.filterSuggestions(input, "add", "list", "set", "remove", "move", "rename", "export", "import");
+            return this.filterSuggestions(
+                    input, "help", "add", "list", "set", "remove", "move", "rename", "export", "import");
         }
         int target = targetArgument(input);
         return target > 0 && input.argumentCount() > target

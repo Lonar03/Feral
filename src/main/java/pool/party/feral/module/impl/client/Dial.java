@@ -87,6 +87,7 @@ public class Dial extends Module {
     private static String pendingToastText;
 
     private final KeySetting key;
+    private static boolean keyHintShown;
     private final SliderSetting font;
     private final SliderSetting blur;
     private final SliderSetting size;
@@ -123,7 +124,9 @@ public class Dial extends Module {
 
     public Dial() {
         super("Dial", Module.category.client);
-        this.registerSetting(new DescriptionSetting("Right click settings to link them"));
+        this.registerSetting(new DescriptionSetting("Set a Key, hold it, flick the mouse to a slice, let go"));
+        this.registerSetting(new DescriptionSetting("Right click a setting to link it, middle click a module"));
+        this.registerSetting(new DescriptionSetting("Type .dial help in chat for the rest"));
         this.registerSetting(new ButtonSetting("Edit dial", () -> mc.openScreen(new EditScreen())));
         this.registerSetting(this.font = FontManager.createFontSetting("Font"));
         this.registerSetting(this.blur = new SliderSetting("Background blur", "%", 40.0, 0.0, 100.0, 1.0));
@@ -141,7 +144,7 @@ public class Dial extends Module {
         this.registerSetting(this.offColor = new ColorSetting(colors, "Off", 255, 85, 85));
         this.registerSetting(this.dialColor = new ColorSetting(colors, "Dial value", 85, 220, 255));
         this.registerSetting(this.oldColor = new ColorSetting(colors, "Old value", 255, 170, 0));
-        this.registerSetting(this.key = new KeySetting("Key", Keyboard.KEY_G));
+        this.registerSetting(this.key = new KeySetting("Key", 0));
     }
 
     /* ---------------------------------------------------------------------- slices */
@@ -296,7 +299,10 @@ public class Dial extends Module {
         } else {
             ids.add(slice.id);
             dial.setSlices(ids);
-            notify("Added " + slice.label() + " to Dial" + (dial.isEnabled() ? "" : " (Dial is off)"), true);
+            notify(
+                    "Added " + slice.label() + " to Dial"
+                            + (!dial.isEnabled() ? " (Dial is off)" : !dial.hasKey() ? " (no Dial key set)" : ""),
+                    true);
         }
     }
 
@@ -405,6 +411,21 @@ public class Dial extends Module {
     }
 
     /* ----------------------------------------------------------------------- input */
+
+    @Override
+    public void onEnable() {
+        // Once per session, so loading a profile with Dial on doesn't keep repeating it
+        if (!this.hasKey() && !keyHintShown && Utils.nullCheck()) {
+            keyHintShown = true;
+            Utils.sendModuleMessage(
+                    this, "&7No key set yet. Set &bKey &7in the Dial module, then hold it to open the dial.");
+        }
+    }
+
+    /** Whether a key to open the dial is set (none by default). */
+    public boolean hasKey() {
+        return this.key.getKey() != 0;
+    }
 
     @Override
     public void onDisable() {
