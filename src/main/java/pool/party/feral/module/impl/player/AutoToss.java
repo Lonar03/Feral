@@ -122,7 +122,9 @@ public class AutoToss extends Module {
         boolean keyNow = this.tossKey.isPressed();
         if (keyNow && !this.prevKey && now - this.lastKeyToss > KEY_DEBOUNCE_MS) {
             this.lastKeyToss = now;
-            this.startToss();
+            if (this.hasTossableItem()) {
+                this.startToss();
+            }
         }
         this.prevKey = keyNow;
 
@@ -195,19 +197,21 @@ public class AutoToss extends Module {
 
     // ---- toss flow --------------------------------------------------------
 
-    static boolean ownsInventory() {
+    public static boolean ownsInventory() {
         AutoToss module = (AutoToss) ModuleManager.getModule(AutoToss.class);
         return module != null && module.isEnabled() && module.tossing;
     }
 
     private void startToss() {
-        if (this.tossing) {
+        if (this.tossing || mc.screen != null && !(mc.screen instanceof SurvivalInventoryScreen)) {
             return;
         }
         this.tossing = true;
         this.ticksWaitingForScreen = 0;
         this.delayTicks = 0;
-        openInventory();
+        if (mc.screen == null) {
+            openInventory();
+        }
     }
 
     private void tickToss() {

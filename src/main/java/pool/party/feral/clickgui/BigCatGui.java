@@ -61,7 +61,7 @@ public final class BigCatGui extends ScriptDefaults {
         this.pendingOpen = true;
     }
 
-    boolean ownsScreen(Screen caller) {
+    public boolean ownsScreen(Screen caller) {
         return caller == this.screen;
     }
 
