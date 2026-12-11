@@ -44,7 +44,9 @@ import pool.party.feral.event.ClientRotationEvent;
 import pool.party.feral.event.GameTickEvent;
 import pool.party.feral.event.PostPlayerInputEvent;
 import pool.party.feral.event.PrePlayerInputEvent;
+import pool.party.feral.event.RightClickDelayTickEvent;
 import pool.party.feral.event.RightClickMouseEvent;
+import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.setting.impl.ButtonSetting;
@@ -58,8 +60,8 @@ public class BridgeAssist extends Module {
     private static final int CLICK_GRACE_TICKS = 4;
     private static final Direction[] PRE_PLACE_SIDES = {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
     };
-    private final SliderSetting minDelay, maxDelay, offset;
-    private final ButtonSetting align, directionCheck, pitchCheck, blocksOnly, whileSneaking, prePlace;
+    private final SliderSetting minDelay, maxDelay, offset, fastPlaceDelay;
+    private final ButtonSetting align, directionCheck, pitchCheck, blocksOnly, whileSneaking, prePlace, fastPlace;
     private int delayTicksRemaining;
     private int useClickTicks;
 
@@ -74,6 +76,8 @@ public class BridgeAssist extends Module {
         this.registerSetting(this.blocksOnly = new ButtonSetting("Blocks only", true));
         this.registerSetting(this.whileSneaking = new ButtonSetting("While sneaking", false));
         this.registerSetting(this.prePlace = new ButtonSetting("Pre place", false));
+        this.registerSetting(this.fastPlace = new ButtonSetting("Fast place", false));
+        this.registerSetting(this.fastPlaceDelay = new SliderSetting("Fast place delay", " tick", 1.0, 0.0, 3.0, 1.0));
         this.closetModule = true;
         this.liteModule = true;
     }
@@ -82,6 +86,11 @@ public class BridgeAssist extends Module {
     public String getInfo() {
         int min = (int) this.minDelay.getInput(), max = (int) this.maxDelay.getInput();
         return min == max ? Integer.toString(min) : min + "-" + max;
+    }
+
+    @Override
+    public void guiUpdate() {
+        this.fastPlaceDelay.setVisible(this.fastPlace.isToggled(), this);
     }
 
     @Override
@@ -120,6 +129,19 @@ public class BridgeAssist extends Module {
 
         // Skip manual slowdown; the ordinary post-input handler still controls edge sneak.
         if (!SafeWalk.ownsSneak()) e.setSneak(false);
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onRightClickDelayTick(RightClickDelayTickEvent e) {
+        // Fast place only while bridging, so Fast Place itself can stay off for the rest of the game.
+        if (!this.fastPlace.isToggled()
+                || !mc.focused
+                || !Utils.isBindDown(mc.options.useKey)
+                || !this.meetsBridgeChecks(true)) return;
+        int delay = (int) this.fastPlaceDelay.getInput();
+        if (((IAccessorMinecraft) mc).getRightClickDelayTimer() > delay) {
+            ((IAccessorMinecraft) mc).setRightClickDelayTimer(delay);
+        }
     }
 
     private void reset() {

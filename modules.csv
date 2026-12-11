@@ -228,7 +228,9 @@ Direction check [on]: Does not assist while the forward key is pressed
 Pitch check [on]: Requires looking down at least 69 degrees
 Blocks only [on]: Requires a suitable bridging block in hand
 While sneaking [off]: Keeps manual crouch unless you move with blocks and hold or tap Use; normal edge-sneak timing still applies
-Pre place [off]: Silently aims at a nearby placement face, using Feral's original targeting and smoothing",
+Pre place [off]: Silently aims at a nearby placement face, using Feral's original targeting and smoothing
+Fast place [off]: Lowers the right-click delay while bridging (same checks as above, block in hand), so Fast Place can stay off otherwise
+Fast place delay [1 tick, 0-3]: Right-click delay while bridging (vanilla = 4)",
 Player,Clutch,"While you hold the key (or automatically when you'd fall far), aims at a nearby block and places blocks under you to save you",Med,"Rotation snap to the placement + snap back, place timing mid-fall (Scaffold-like checks)","Reach [4.5 blocks]: How far away the block it builds from can be
 Speed [8] / Snapback Speed [12]: Rotation speed toward the block / back to where you looked (0-100)
 Max distance [10 blocks]: Max blocks it places per clutch (0 = unlimited)
