@@ -1,10 +1,8 @@
 package pool.party.feral.module.impl.movement;
 
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
-import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
 import net.minecraft.client.Minecraft;
@@ -96,7 +94,6 @@ public class InvWalk extends Module {
     private final ButtonSetting debug = new ButtonSetting("Debug", false);
 
     private final Deque<TimedPacket> outgoing = new ArrayDeque<>();
-    private final List<TimedPacket> cachedOpens = new ArrayList<>();
     private final Set<Packet<?>> seenMenuPackets =
             Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
     private LocalClientPlayerEntity player;
@@ -195,7 +192,6 @@ public class InvWalk extends Module {
         this.managedInventoryOpen = this.serverInventoryOpen = true;
         this.managedPacketTick = this.tick;
         this.clickMenu = this.player.playerMenu;
-        this.cachedOpens.clear();
         this.lockInput();
         this.clearMovementInput();
     }
@@ -210,9 +206,10 @@ public class InvWalk extends Module {
             this.requestedCloseScreen = screen;
             return true;
         }
-        // Consume a managed close key before vanilla can run another slot action bound to it.
-        if (!this.managedInventoryOpen && (!this.mode.is(HYPIXEL) || keyCode != mc.options.dropKey.getKeyCode()))
-            return false;
+        // Consume the close key before vanilla can run another slot action bound to it.
+        if (!this.managedInventoryOpen
+                && !(this.activeMode == HYPIXEL_PLUS && this.openStatus != null)
+                && !(this.mode.is(HYPIXEL) && keyCode == mc.options.dropKey.getKeyCode())) return false;
         this.player.closeMenu();
         return true;
     }
@@ -346,7 +343,6 @@ public class InvWalk extends Module {
             this.beginManagedInventory();
             return false;
         }
-        if (this.activeMode == HYPIXEL_PLUS) this.cachedOpens.add(new TimedPacket(packet, this.tick));
         this.log("Inventory open held");
         return true;
     }
@@ -376,22 +372,14 @@ public class InvWalk extends Module {
         }
         boolean hypixel = this.activeMode == HYPIXEL;
         if (id == PLAYER_MENU ? this.openStatus == null : !hypixel || this.playerClose == null) return false;
+        boolean hypixelPlus = this.activeMode == HYPIXEL_PLUS;
+        if (hypixelPlus && this.serverInventoryOpen && this.outgoing.isEmpty()) return false;
         int action = packet.getAction();
-        if (this.activeMode != HYPIXEL_PLUS
-                && packet.getSlot() == OUTSIDE_SLOT
-                && (action == CLONE_CLICK || action == THROW_CLICK)) return true;
+        if (!hypixelPlus && packet.getSlot() == OUTSIDE_SLOT && (action == CLONE_CLICK || action == THROW_CLICK))
+            return true;
 
-        if (hypixel) {
+        if (hypixel || hypixelPlus) {
             this.queueHypixelClick(packet);
-        } else if (this.activeMode == HYPIXEL_PLUS) {
-            if (!this.cachedOpens.isEmpty()) {
-                this.queueOpens();
-                this.cachedOpens.clear();
-            } else if (!this.serverInventoryOpen && this.outgoing.isEmpty()) {
-                // After a managed close, the GUI still has its original open packet available.
-                this.queue(this.openStatus, 0);
-            }
-            this.queue(packet, 1);
         } else {
             if (this.activeMode == LEGIT && this.serverInventoryOpen && this.outgoing.isEmpty()) return false;
             if (!this.serverInventoryOpen) this.send(this.openStatus);
@@ -415,16 +403,19 @@ public class InvWalk extends Module {
             this.queue(packet, 1);
             return;
         }
-        if (!this.serverInventoryOpen && this.outgoing.isEmpty()) this.queue(this.openStatus, 0);
-        int delay = packet.getAction() == HOTBAR_SWAP_CLICK && this.wantsMovement()
-                ? HOTBAR_SWAP_CLOSE_DELAY
-                : HYPIXEL_CLOSE_DELAY;
-        // A hotbar swap must not shorten a mouse click's remaining wait.
-        this.closeDelayTicks = Math.max(this.closeDelayTicks, delay);
+        boolean opening = !this.serverInventoryOpen && this.outgoing.isEmpty();
+        if (opening) this.queue(this.openStatus, 0);
+        if (this.activeMode == HYPIXEL) {
+            int delay = packet.getAction() == HOTBAR_SWAP_CLICK && this.wantsMovement()
+                    ? HOTBAR_SWAP_CLOSE_DELAY
+                    : HYPIXEL_CLOSE_DELAY;
+            // A hotbar swap must not shorten a mouse click's remaining wait.
+            this.closeDelayTicks = Math.max(this.closeDelayTicks, delay);
+        }
         // Vanilla emits all stages of a drag together. Keep its slot-add and end packets with the start.
         boolean continuesDrag =
                 packet.getAction() == DRAG_CLICK && InventoryMenu.unpackClickDragStage(packet.getClickData()) != 0;
-        this.queue(packet, continuesDrag ? 0 : 1);
+        this.queue(packet, continuesDrag || this.activeMode == HYPIXEL_PLUS && !opening ? 0 : 1);
     }
 
     private boolean onMenuClose(CloseInventoryMenuC2SPacket packet) {
@@ -454,7 +445,8 @@ public class InvWalk extends Module {
         }
         if (this.openStatus == null) return false;
         if (this.activeMode == HYPIXEL_PLUS && !this.outgoing.isEmpty()) {
-            this.queue(packet, 1);
+            // An early close waits for the opening clicks, without adding another tick.
+            this.queue(packet, 0);
             this.openStatus = null;
             return true;
         }
@@ -465,19 +457,11 @@ public class InvWalk extends Module {
         return suppress;
     }
 
-    private void queueOpens() {
-        int previousTick = this.cachedOpens.get(0).tick;
-        for (TimedPacket open : this.cachedOpens) {
-            this.queue(open.packet, open.tick - previousTick);
-            previousTick = open.tick;
-        }
-    }
-
     private void queue(Packet<?> packet, int wait) {
         // The script's waits are relative to the preceding packet, starting next player tick.
         TimedPacket last = this.outgoing.peekLast();
         int nextTick = this.tick + 1;
-        // Keep HYPIXEL + packet spacing if clicks arrive during the managed close's movement hold.
+        // Keep the first manual click spaced from its open if it follows a managed close.
         if (this.activeMode == HYPIXEL_PLUS) nextTick = Math.max(nextTick, this.managedResumeTick);
         this.outgoing.addLast(new TimedPacket(packet, (last == null ? nextTick : last.tick) + wait));
     }
@@ -494,7 +478,9 @@ public class InvWalk extends Module {
     private void tickQueue() {
         if (this.tick < this.managedResumeTick) return;
         while (!this.outgoing.isEmpty() && this.outgoing.peekFirst().tick <= this.tick) {
-            this.send(this.outgoing.removeFirst().packet);
+            Packet<?> packet = this.outgoing.removeFirst().packet;
+            this.send(packet);
+            if (packet instanceof CloseInventoryMenuC2SPacket) this.clearWindow();
         }
         if (!this.outgoing.isEmpty() || this.closeDelayTicks < 0) return;
         // Closing the player menu drops its cursor stack and any crafting inputs.
@@ -541,7 +527,10 @@ public class InvWalk extends Module {
     public boolean locksManagedMovement() {
         return this.isEnabled()
                 && this.currentPlayer()
-                && (this.managedInventoryOpen || this.tick < this.managedResumeTick);
+                && (this.managedInventoryOpen
+                        || this.tick < this.managedResumeTick
+                        || this.activeMode == HYPIXEL_PLUS
+                                && (this.openStatus != null && this.serverInventoryOpen || !this.outgoing.isEmpty()));
     }
 
     private void send(Packet<?> packet) {
@@ -610,7 +599,6 @@ public class InvWalk extends Module {
 
     private void clearWindow() {
         this.outgoing.clear();
-        this.cachedOpens.clear();
         this.clickMenu = null;
         this.openStatus = null;
         this.requestedCloseScreen = null;
@@ -660,7 +648,7 @@ public class InvWalk extends Module {
                         && this.outgoing.isEmpty()
                         && !this.cursorLocked();
             case HYPIXEL_PLUS:
-                return !ownInventory || this.openStatus != null && !this.serverInventoryOpen && this.outgoing.isEmpty();
+                return !ownInventory || this.openStatus != null;
             default:
                 return false;
         }
