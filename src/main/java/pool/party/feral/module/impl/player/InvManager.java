@@ -1,15 +1,12 @@
 package pool.party.feral.module.impl.player;
 
-import java.lang.ref.WeakReference;
-import java.util.ArrayDeque;
-import java.util.Deque;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.function.Predicate;
 import net.minecraft.block.Blocks;
-import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.client.gui.screen.game.inventory.SurvivalInventoryScreen;
 import net.minecraft.enchantment.Enchantment;
 import net.minecraft.enchantment.EnchantmentHelper;
@@ -25,18 +22,12 @@ import net.minecraft.item.PickaxeItem;
 import net.minecraft.item.ShearsItem;
 import net.minecraft.item.ShovelItem;
 import net.minecraft.item.SwordItem;
-import net.minecraft.nbt.NbtCompound;
-import net.minecraft.nbt.NbtList;
-import net.minecraft.network.packet.c2s.play.InventoryMenuClickSlotC2SPacket;
-import org.lwjgl.input.Mouse;
-import pool.party.feral.Feral;
 import pool.party.feral.event.GameTickEvent;
-import pool.party.feral.event.GuiUpdateEvent;
 import pool.party.feral.event.PrePlayerInputEvent;
 import pool.party.feral.event.PreUpdateEvent;
-import pool.party.feral.event.SendPacketEvent;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
+import pool.party.feral.module.impl.movement.InvWalk;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.GroupSetting;
 import pool.party.feral.module.setting.impl.InventoryItemListSetting;
@@ -60,18 +51,8 @@ public class InvManager extends Module {
 
     private final InventoryOpenPass inventoryPass = new InventoryOpenPass();
     private final InventoryOpenPass.ClickSink inventoryClick = this::click;
-    private final Deque<Short> pendingClicks = new ArrayDeque<>();
     private SurvivalInventoryScreen activeScreen;
-    private SurvivalInventoryScreen manualScreen;
-    // The player menu (window 0) outlives each individual inventory screen.
-    private WeakReference<PlayerMenu> transactionMenu;
-    private Short rejectedClick;
-    private boolean receivedContents;
-    private boolean clickedThisOpening;
-    private boolean handledTick;
     private boolean freezeInput;
-    private boolean sendingClick;
-    private boolean queuedClick;
 
     public InvManager() {
         super("InvManager", Module.category.player);
@@ -105,54 +86,32 @@ public class InvManager extends Module {
     @ForgeEvents.SubscribeEvent
     public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
         this.reset();
-        this.bindPlayerMenu(null);
-    }
-
-    @ForgeEvents.SubscribeEvent
-    public void onScreenChange(GuiUpdateEvent event) {
-        if (!event.opened || event.guiScreen != mc.screen) {
-            if (this.activeScreen != null) this.outsideInventory();
-            this.clearScreen();
-            this.manualScreen = null;
-        }
     }
 
     @ForgeEvents.SubscribeEvent
     public void onGameTick(GameTickEvent event) {
-        this.handledTick = false;
         this.freezeInput = false;
     }
 
     // Let Auto Toss reserve the inventory before planning any clicks this tick.
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOW)
     public void onPreUpdate(PreUpdateEvent event) {
-        if (this.handledTick) return;
-        this.handledTick = true;
+        this.freezeInput = false;
         SurvivalInventoryScreen screen = openInventory();
         if (screen == null
                 || AutoToss.ownsInventory()
                 || ModuleManager.noReload != null && ModuleManager.noReload.ownsInventory()) {
             this.outsideInventory();
-            this.clearScreen();
-            this.manualScreen = null;
             return;
         }
-        PlayerMenu playerMenu = (PlayerMenu) screen.menu;
-        this.bindPlayerMenu(playerMenu);
-        if (this.activeScreen != screen) {
-            if (this.activeScreen != null) this.outsideInventory();
-            this.clearScreen();
-            this.activeScreen = screen;
-        }
-        boolean manual = this.manualScreen == screen || Mouse.isButtonDown(0) || Mouse.isButtonDown(1);
-        this.manualScreen = null;
-        if (manual
-                || ModuleManager.invWalk != null && !ModuleManager.invWalk.allowsVanillaMenuAutomation()
-                || Feral.lagHandler != null && Feral.lagHandler.isBuffering()) {
+        if (this.activeScreen != null && this.activeScreen != screen) this.outsideInventory();
+        this.activeScreen = screen;
+        InvWalk invWalk = ModuleManager.invWalk;
+        if (invWalk != null && !invWalk.allowsVanillaMenuAutomation()) {
             return;
         }
         this.freezeInput = this.inventoryPass.tick(
-                playerMenu,
+                (PlayerMenu) screen.menu,
                 mc.player.inventory,
                 this.equipArmor.isToggled(),
                 this.sortHotbar.isToggled(),
@@ -161,7 +120,6 @@ public class InvManager extends Module {
                 (float) this.speed.getInput(),
                 this.smartSpeed.isToggled(),
                 this.randomize.isToggled(),
-                this.pendingClicks.isEmpty() && this.rejectedClick == null,
                 this.inventoryClick);
     }
 
@@ -174,100 +132,25 @@ public class InvManager extends Module {
         }
     }
 
-    private boolean click(int slot, int button, int mode) {
-        LocalClientPlayerEntity player = mc.player;
-        if (this.activeScreen == null
-                || openInventory() != this.activeScreen
-                || !this.ownsPlayerMenu()
-                || !this.pendingClicks.isEmpty()
-                || this.rejectedClick != null
-                || player.networkHandler != mc.getNetworkHandler()) {
-            return false;
-        }
-        this.queuedClick = false;
-        this.sendingClick = true;
-        try {
-            // Same vanilla controller call as InventoryMenuScreen.clickSlot and the script API.
-            mc.interactionManager.clickSlot(player.playerMenu.networkId, slot, button, mode, player);
-        } finally {
-            this.sendingClick = false;
-        }
-        if (this.queuedClick && this.debug.isToggled()) {
+    private void click(int slot, int button, int mode) {
+        mc.interactionManager.clickSlot(mc.player.menu.networkId, slot, button, mode, mc.player);
+        if (this.debug.isToggled()) {
             Chat.print("[InvManager] Click: " + slot + ", " + button + ", " + mode);
         }
-        return this.queuedClick;
     }
 
-    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LAST, receiveCanceled = true)
-    public void onSendPacket(SendPacketEvent event) {
-        if (!(event.getPacket() instanceof InventoryMenuClickSlotC2SPacket) || !mc.isOnSameThread()) return;
-        InventoryMenuClickSlotC2SPacket packet = (InventoryMenuClickSlotC2SPacket) event.getPacket();
-        SurvivalInventoryScreen screen = openInventory();
-        if (screen == null || screen.menu.networkId != packet.getMenuId()) return;
-        this.bindPlayerMenu((PlayerMenu) screen.menu);
-        if (!this.sendingClick) {
-            this.manualScreen = screen;
-            this.inventoryPass.interrupt();
-        }
-        // Vanilla has already applied our click locally, even if a different listener holds the send.
-        if (this.sendingClick || !event.isCanceled()) {
-            this.pendingClicks.addLast(packet.getActionId());
-            if (this.sendingClick) {
-                this.clickedThisOpening = true;
-                this.queuedClick = !event.isCanceled();
-            }
-        }
-    }
+    // Keep the existing network hooks; the sorter uses the local menu and never waits on these callbacks.
+    public void onMenuContents(int menuId) {}
 
-    public void onMenuContents(int menuId) {
-        if (this.rejectedClick != null && this.matchesMenu(menuId)) this.receivedContents = true;
-    }
+    public void onCursorApplied() {}
 
-    public void onCursorApplied() {
-        if (this.rejectedClick == null || !this.receivedContents || !this.ownsPlayerMenu()) return;
-        // Vanilla sends contents followed by cursor on rejection. Later outstanding clicks may have been ignored.
-        this.clearTransactions();
-        if (this.clickedThisOpening) this.inventoryPass.stop();
-    }
-
-    public void onMenuConfirm(int menuId, short actionId, boolean accepted) {
-        if (!this.matchesMenu(menuId)) return;
-        if (accepted) {
-            if (this.pendingClicks.removeFirstOccurrence(actionId)
-                    && this.rejectedClick != null
-                    && this.rejectedClick == actionId) {
-                this.rejectedClick = null;
-                this.receivedContents = false;
-            }
-        } else if (this.rejectedClick == null && this.pendingClicks.contains(actionId)) {
-            // Unrelated confirms (e.g. latency probes) are not rejected inventory clicks.
-            this.rejectedClick = actionId;
-            this.receivedContents = false;
-        }
-    }
-
-    private boolean matchesMenu(int menuId) {
-        return this.ownsPlayerMenu() && mc.player.playerMenu.networkId == menuId;
-    }
-
-    private boolean ownsPlayerMenu() {
-        return mc.player != null && this.transactionMenu != null && this.transactionMenu.get() == mc.player.playerMenu;
-    }
-
-    private void bindPlayerMenu(PlayerMenu menu) {
-        if (menu != null && this.transactionMenu != null && this.transactionMenu.get() == menu) return;
-        this.transactionMenu = menu == null ? null : new WeakReference<>(menu);
-        this.clearTransactions();
-    }
+    public void onMenuConfirm(int menuId, short actionId, boolean accepted) {}
 
     private static SurvivalInventoryScreen openInventory() {
         if (!(mc.screen instanceof SurvivalInventoryScreen)
                 || mc.world == null
                 || mc.player == null
                 || mc.interactionManager == null
-                || !mc.player.isAlive()
-                || mc.player.isSpectator()
-                || mc.player.abilities.creativeMode
                 || !(mc.player.menu instanceof PlayerMenu)
                 || mc.player.menu != mc.player.playerMenu) return null;
         SurvivalInventoryScreen screen = (SurvivalInventoryScreen) mc.screen;
@@ -275,24 +158,15 @@ public class InvManager extends Module {
     }
 
     private void outsideInventory() {
+        this.activeScreen = null;
+        this.freezeInput = false;
         this.inventoryPass.outsideInventory((float) this.delayAfterOpen.getInput(), this.randomize.isToggled());
     }
 
     private void reset() {
-        this.clearScreen();
-        this.inventoryPass.reset();
-        this.manualScreen = null;
-    }
-
-    private void clearScreen() {
         this.activeScreen = null;
-        this.clickedThisOpening = this.freezeInput = false;
-    }
-
-    private void clearTransactions() {
-        this.pendingClicks.clear();
-        this.rejectedClick = null;
-        this.receivedContents = false;
+        this.freezeInput = false;
+        this.inventoryPass.reset();
     }
 
     /** InvManagerv1's one-pass player-inventory planner and tick clock. */
@@ -311,9 +185,15 @@ public class InvManager extends Module {
         }
 
         private enum Kind {
-            QUICK_MOVE,
-            HOTBAR_SWAP,
-            REPLACE_ARMOR
+            QUICK_MOVE(1),
+            HOTBAR_SWAP(2),
+            REPLACE_ARMOR(0);
+
+            final int mode;
+
+            Kind(int mode) {
+                this.mode = mode;
+            }
         }
 
         private final Random seed = new Random();
@@ -347,15 +227,6 @@ public class InvManager extends Module {
             this.previousY = 4.0F;
         }
 
-        void interrupt() {
-            if (this.step != 0) {
-                // A manual click or correction takes ownership of the cursor.
-                this.advance(Phase.DONE);
-            } else {
-                this.move = null;
-            }
-        }
-
         void stop() {
             this.advance(Phase.DONE);
         }
@@ -370,54 +241,32 @@ public class InvManager extends Module {
                 float speed,
                 boolean smartSpeed,
                 boolean randomize,
-                boolean transactionsReady,
                 ClickSink click) {
             if (this.phase == Phase.DONE || this.timer > 0.0F && --this.timer > 0.0F) return false;
-            if (!transactionsReady) return false;
-            ItemStack cursor = inventory.getCursorItem();
-            if (this.step == 0 && cursor != null) return false;
-
             if (this.move != null) {
                 Move planned = this.move;
-                if (!planned.matches(menu, cursor, this.step)) {
-                    this.interrupt();
-                } else if (this.step == 1) {
-                    if (!click.send(planned.target, 0, 0)) {
-                        this.stop();
-                        return true;
-                    }
+                if (this.step == 1) {
+                    click.send(planned.destination, 0, 0);
                     this.step = 2;
                     this.delay(this.previousX - 2.0F, this.previousY, speed, smartSpeed, randomize);
                     return true;
                 } else if (this.step == 2) {
-                    if (!click.send(OUTSIDE, 0, 0)) {
-                        this.stop();
-                        return true;
-                    }
+                    click.send(OUTSIDE, 0, 0);
                     this.finishMove();
                 } else {
-                    if (!click.send(
-                            planned.source,
-                            planned.button,
-                            planned.kind == Kind.REPLACE_ARMOR ? 0 : planned.kind == Kind.QUICK_MOVE ? 1 : 2)) {
-                        this.stop();
-                        return true;
-                    }
+                    int button = planned.kind == Kind.HOTBAR_SWAP ? planned.destination : 0;
+                    click.send(planned.source, button, planned.kind.mode);
                     this.processed |= 1L << this.scan;
                     if (this.phase == Phase.ARMOR) this.scan++;
                     if (planned.kind == Kind.REPLACE_ARMOR) {
                         this.step = 1;
-                        this.delay(planned.target, speed, smartSpeed, randomize);
+                        this.delay(planned.destination, speed, smartSpeed, randomize);
                         return true;
                     }
-
-                    // Some full-menu quick-moves are legal but don't change anything. Don't retry forever.
-                    if (this.phase == Phase.HOTBAR && planned.matches(menu, inventory.getCursorItem(), 0)) this.scan++;
                     this.finishMove();
                 }
             }
 
-            if (this.phase == Phase.DONE) return true;
             if (this.phase == Phase.ARMOR && !equipArmor) this.advance(Phase.HOTBAR);
             if (this.phase == Phase.HOTBAR) {
                 if (sortHotbar) {
@@ -447,7 +296,7 @@ public class InvManager extends Module {
                 for (; this.scan < HOTBAR_SIZE; this.scan++) {
                     RowMatches matches = snapshot.firstMatch(priorities[this.scan].getItems(), fallbacks);
                     if (matches == null) continue;
-                    Move planned = snapshot.hotbar(menu, this.scan, matches, this.processed);
+                    Move planned = snapshot.hotbar(this.scan, matches, this.processed);
                     if (planned != null) {
                         this.schedule(planned, speed, smartSpeed, randomize);
                         return true;
@@ -518,37 +367,17 @@ public class InvManager extends Module {
 
         @FunctionalInterface
         interface ClickSink {
-            boolean send(int slot, int button, int mode);
+            void send(int slot, int button, int mode);
         }
 
         private static final class Move {
             final Kind kind;
-            final int source, target, button;
-            final ItemStack expectedSource, expectedTarget;
+            final int source, destination;
 
-            Move(Kind kind, PlayerMenu menu, int source, int target, int button) {
+            Move(Kind kind, int source, int destination) {
                 this.kind = kind;
                 this.source = source;
-                this.target = target;
-                this.button = button;
-                this.expectedSource = ItemStack.copyOf(menu.getSlot(source).getItem());
-                this.expectedTarget = ItemStack.copyOf(menu.getSlot(target).getItem());
-            }
-
-            boolean matches(PlayerMenu menu, ItemStack cursor, int step) {
-                ItemStack sourceStack = menu.getSlot(this.source).getItem();
-                ItemStack targetStack = menu.getSlot(this.target).getItem();
-                if (step == 0) {
-                    return cursor == null
-                            && ItemStack.matches(this.expectedSource, sourceStack)
-                            && ItemStack.matches(this.expectedTarget, targetStack);
-                }
-                return sourceStack == null
-                        && (step == 1
-                                ? ItemStack.matches(this.expectedSource, cursor)
-                                        && ItemStack.matches(this.expectedTarget, targetStack)
-                                : ItemStack.matches(this.expectedTarget, cursor)
-                                        && ItemStack.matches(this.expectedSource, targetStack));
+                this.destination = destination;
             }
         }
 
@@ -604,9 +433,9 @@ public class InvManager extends Module {
                 ItemStack equipped = menu.getSlot(target).getItem();
                 int best = this.bestArmorSlot[slot];
                 if (Integer.compareUnsigned(this.bestArmorScore[slot], armorScore(equipped)) <= 0) return null;
-                if (equipped == null) return new Move(Kind.QUICK_MOVE, menu, toMenuSlot(best), target, 0);
-                if (best < HOTBAR_SIZE) return new Move(Kind.HOTBAR_SWAP, menu, target, toMenuSlot(best), best);
-                return new Move(Kind.REPLACE_ARMOR, menu, best, target, 0);
+                if (equipped == null) return new Move(Kind.QUICK_MOVE, toMenuSlot(best), 0);
+                if (best < HOTBAR_SIZE) return new Move(Kind.HOTBAR_SWAP, target, best);
+                return new Move(Kind.REPLACE_ARMOR, best, target);
             }
 
             RowMatches firstMatch(List<String> rows, boolean fallbacks) {
@@ -650,7 +479,7 @@ public class InvManager extends Module {
                 return score;
             }
 
-            Move hotbar(PlayerMenu menu, int target, RowMatches matches, long processed) {
+            Move hotbar(int target, RowMatches matches, long processed) {
                 ItemStack original = this.slots[target];
                 int count = original == null ? 0 : Math.max(0, original.size);
                 int max = original == null ? 0 : original.getMaxSize();
@@ -664,12 +493,11 @@ public class InvManager extends Module {
                     int i = Long.numberOfTrailingZeros(remaining);
                     ItemStack candidate = this.slots[i];
                     int combined = 0;
-                    // Vanilla needs matching full tags, not just the script wrapper's name and enchantment list.
                     if (originalScore != 0
                             && count < max
                             && candidate.size < max
                             && ItemStack.matchesItem(original, candidate)
-                            && ItemStack.matchesNbt(original, candidate)) {
+                            && sameMergeTags(original, candidate)) {
                         combined = Math.min(max, count + candidate.size) * originalScore;
                     }
                     int score = this.score(matches, i) * candidate.size;
@@ -684,13 +512,18 @@ public class InvManager extends Module {
                 }
                 return best == target
                         ? null
-                        : new Move(
-                                merge ? Kind.QUICK_MOVE : Kind.HOTBAR_SWAP,
-                                menu,
-                                toMenuSlot(best),
-                                toMenuSlot(target),
-                                merge ? 0 : target);
+                        : new Move(merge ? Kind.QUICK_MOVE : Kind.HOTBAR_SWAP, toMenuSlot(best), merge ? 0 : target);
             }
+        }
+
+        private static boolean sameMergeTags(ItemStack first, ItemStack second) {
+            // InvManagerv1 compares the visible name and ordered enchantments.
+            if (!first.getHoverName().equals(second.getHoverName())) return false;
+            List<Map.Entry<Integer, Integer>> firstEnchantments =
+                    new ArrayList<>(EnchantmentHelper.getEnchantments(first).entrySet());
+            List<Map.Entry<Integer, Integer>> secondEnchantments =
+                    new ArrayList<>(EnchantmentHelper.getEnchantments(second).entrySet());
+            return firstEnchantments.equals(secondEnchantments);
         }
 
         static int armorScore(ItemStack stack) {
@@ -698,11 +531,10 @@ public class InvManager extends Module {
             ArmorItem armor = (ArmorItem) stack.getItem();
             float other = 0.0F;
             float protection = 0.0F;
-            NbtList tags = stack.getEnchantments();
-            for (int i = 0; tags != null && i < tags.size(); i++) {
-                NbtCompound tag = tags.getCompound(i);
-                int id = tag.getShort("id") & 0xFFFF;
-                int level = tag.getShort("lvl");
+            Map<Integer, Integer> enchantments = EnchantmentHelper.getEnchantments(stack);
+            for (Map.Entry<Integer, Integer> tag : enchantments.entrySet()) {
+                int id = tag.getKey() & 0xFFFF;
+                int level = tag.getValue().shortValue();
                 if (level < 0) continue;
                 if (id >= 1 && id <= 4) {
                     other = (float) (level * 0.1 + other);
