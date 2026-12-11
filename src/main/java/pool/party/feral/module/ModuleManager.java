@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import pool.party.feral.Feral;
 import pool.party.feral.module.impl.client.ChatCommands;
+import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.impl.client.Gui;
 import pool.party.feral.module.impl.client.Relationships;
 import pool.party.feral.module.impl.client.Settings;
@@ -247,6 +248,7 @@ public class ModuleManager {
     public static TargetStrafe targetStrafe;
     public static Weather weather;
     public static ChatCommands chatCommands;
+    public static Dial dial;
     public static AutoBlockin autoBlockin;
     public static Relationships relationships;
     public static HideWindow hideWindow;
@@ -257,6 +259,7 @@ public class ModuleManager {
         this.addModule(chatCommands = new ChatCommands());
         this.addModule(new Gui());
         this.addModule(new Settings());
+        this.addModule(dial = new Dial());
         this.addModule(relationships = new Relationships());
         if (Feral.playerRelationsManager == null || Feral.playerRelationsManager.isActive()) {
             relationships.enable();

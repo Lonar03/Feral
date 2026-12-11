@@ -27,6 +27,7 @@ import pool.party.feral.event.PostMouseSelectionEvent;
 import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.mixin.interfaces.ISaturationRenderer;
 import pool.party.feral.module.ModuleManager;
+import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.impl.combat.AimAssist;
 import pool.party.feral.module.impl.player.Freecam;
 import pool.party.feral.module.impl.render.Freelook;
@@ -126,7 +127,7 @@ public class MixinEntityRenderer implements ISaturationRenderer {
 
     @Redirect(method = "render(FJ)V", at = @At(value = "FIELD", target = "Lnet/minecraft/client/Minecraft;focused:Z"))
     private boolean freelookOverrideMouse(Minecraft mc) {
-        return IncomingZoneEditor.active() == null && Freelook.overrideMouse(mc);
+        return IncomingZoneEditor.active() == null && !Dial.captureMouse(mc) && Freelook.overrideMouse(mc);
     }
 
     @Redirect(

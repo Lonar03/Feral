@@ -358,6 +358,12 @@ public class Script {
                 + ScriptDefaults.modules.class.getName().replace("$", ".")
                 + "(\""
                 + name
+                + "\");public static final "
+                + ScriptDefaults.dial.class.getName().replace("$", ".")
+                + " dial = new "
+                + ScriptDefaults.dial.class.getName().replace("$", ".")
+                + "(\""
+                + name
                 + "\");public static final String scriptName = \""
                 + name
                 + "\";\n"

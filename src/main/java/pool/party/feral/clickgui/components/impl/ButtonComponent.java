@@ -5,6 +5,7 @@ import org.lwjgl.opengl.GL11;
 import pool.party.feral.Feral;
 import pool.party.feral.clickgui.components.Component;
 import pool.party.feral.module.Module;
+import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.impl.client.Gui;
 import pool.party.feral.module.impl.client.Settings;
 import pool.party.feral.module.setting.impl.ButtonSetting;
@@ -32,6 +33,11 @@ public class ButtonComponent extends Component {
     @Override
     public void render() {
         FeralFontRenderer renderer = Gui.getClickGuiSettingFontRenderer();
+        if (Dial.isLinked(this.mod, this.buttonSetting)) {
+            ModuleComponent.drawDialMark(
+                    this.moduleComponent.categoryComponent.getX() + 0.5F + this.xOffset / 2.0F,
+                    this.moduleComponent.categoryComponent.getY() + this.o + 7.0F);
+        }
         GL11.glPushMatrix();
         GL11.glScaled(0.5, 0.5, 0.5);
         renderer.drawString(
@@ -72,6 +78,15 @@ public class ButtonComponent extends Component {
 
     @Override
     public boolean onClick(int x, int y, int b) {
+        if (b == 1
+                && !this.buttonSetting.isMethodButton
+                && this.i(x, y)
+                && this.moduleComponent.isOpened
+                && this.moduleComponent.isVisible(this)) {
+            Dial.toggleLink(this.mod, this.buttonSetting);
+            return true;
+        }
+
         if (this.i(x, y) && b == 0 && this.moduleComponent.isOpened && this.moduleComponent.isVisible(this)) {
             if (this.buttonSetting.isMethodButton) {
                 this.buttonSetting.runMethod();

@@ -14,7 +14,7 @@ Require mouse [on]: Only aims while left mouse is held
 Ignore teammates [on]: Skips players on your team
 Stop when breaking [off]: Pauses while you mine a block, after Hover delay [100 ms]
 Weapon only [off]: Only while holding a sword/axe","Original smoothing is the reference, don't change it. KillAura target takes priority; paused while BedAura mines."
-Combat,Auto Block,"Blocks with your sword between hits, timed from your own hurt time",High,"Attacking while blocking (C08 block then C02 attack without a release in between) is an impossible packet order on 1.8 and gets flagged. Lag mode holds packets, which Hypixel's prediction AC catches (bans)","Mode [Vanilla]: Vanilla = normal block/unblock packets. Lag = after a block ends, holds your packets for a moment to fake-block (Dead on Hypixel)
+Combat,Auto Block,"Blocks with your sword between hits, timed from your own hurt time",High,"Attacking while blocking (C08 block then C02 attack without a release in between) is an impossible packet order on 1.8 and gets flagged. Lag mode holds packets, which Hypixel's prediction AC catches (bans)","Mode [Vanilla]: Vanilla = normal block/unblock packets. Lag = after a block ends, holds your packets for a moment to fake-block (Dead on Hypixel). Post = blocks after the movement packet of the tick
 Range [4.0]: Only blocks when an enemy is this close
 Maximum hurt time [200 ms]: Blocks when your hurt timer hits this point (i.e. predicted moment before the next hit can land); lower = blocks later
 Maximum hold duration [150 ms]: Force-unblocks after this long so you can attack again
@@ -27,7 +27,9 @@ Force attack [off]: Lets you attack while right click is held (unblocks for the 
 Force block animation [on]: Shows the blocking animation the whole time a target is near
 Require left mouse [on] / Require right mouse [off]: Only active while those buttons are held
 Damaged [off]: Only blocks after you've been hit (otherwise also blocks when hurt time is 0)
-Ignore teammates [on]: Teammates don't count as targets","Lag mode is a lag trick, patched on Hypixel (see no-lag rule); Auto Block (Adjust) is the better version. Works with KillAura (counts as holding left mouse when KillAura doesn't require it)."
+Ignore teammates [on]: Teammates don't count as targets
+Send interact at [off] (Post): Also sends an interact packet on the target before blocking
+Work with NoSlow [off] (Post): NoSlow also applies to these blocks","Lag mode is a lag trick, patched on Hypixel (see no-lag rule); Auto Block (Adjust) is the better version. Works with KillAura (counts as holding left mouse when KillAura doesn't require it)."
 Combat,Auto Block (Adjust),Adjust's autoblock without its Lag part. Predictive blocks for one tick right before the enemy's next hit can land (from hurt times + ping); Full holds block whenever an enemy or dangerous projectile is near,Med,Block/unblock packet timing; attacking while blocking if the hold time is long. Full mode = blocking nonstop while attacking,"Mode [Predictive]: Predictive = short block timed to the enemy's next possible hit. Full = keeps blocking whenever a threat is in range
 Range [6 blocks]: How close an enemy/projectile has to be
 Targets > Players [on] / Hostile [off] / Teammates [off] / Invisibles [on]: What counts as a threat (bots and friends never count)
@@ -45,17 +47,6 @@ Break blocks [off]: When looking at a block it just holds left click so you can 
 Weapon only [off]: Only clicks while holding a sword/axe
 Disable in creative [off]
 Inventory [off]: Also auto-clicks the hovered slot while left mouse is held in a chest/inventory (shift-click if shift held), after Start delay [100 ms]",Best with Delay Remover.
-Combat,AutoAim,Bow and fishing rod aimbot with packet-based movement prediction (aims ahead of where the target will be),Med,Rotation checks (snaps onto a target while drawing the bow/casting). Automatic rod mode also swaps slots and throws on its own,"Weapons > Bow [on] / Rod [on]: Which items it aims with (bow while drawing with right click)
-FOV [8 degrees]: Target must be inside this angle around your crosshair
-Range [80 blocks]: Max target distance
-Targets > Players [on] / Teammates [off] / Invisible [off]
-Bow Flight [1.5 s]: Won't aim at targets the arrow needs longer than this to reach
-Minimum Confidence [40%]: Only aims/throws if the movement prediction is at least this sure (higher = fewer but better shots)
-Rod Mode [Manual]: Manual = aims while you hold the rod. Automatic = swaps from sword to rod, throws at the target, reels in and swaps back
-Minimum / Maximum Rod Range [2.8 / 4.5 blocks] (Automatic): Only auto-rods targets in this distance band
-Cooldown [0.5 s] (Automatic): Wait after a rod throw before the next
-Automatic Conditions > Not whilst holding left [on] / Not whilst holding right [on] / Holding weapon [on] / Opponent looking [on]: Auto-rod only when these are true (opponent looking = they face you)
-Visualise [off]: Draws the predicted target position","[Meower only, not in Feral] Ported from Jade (one file)"
 Combat,ClickAssist,Adds an extra click on top of some of your real clicks (left and/or right) to boost CPS,Med,"Click statistics; every boosted click is a perfect double click, which spikes consistency/double-click checks","Disable in creative [on]
 Left click [on]: Boost left clicks; Chance left [80%] = how many of your clicks get a second one
 Weapon only [on] (left): Only boosts while holding a weapon
@@ -75,7 +66,9 @@ Ignore teammates [on]
 Only knockback items [off]: Only when your held item has Knockback
 Override attack [off]: Takes over your click: flicks away, attacks, flicks back in its own sequence instead of riding your normal hit
 Render arrow [on]: Shows the push direction
-Weapon only [off]",Arrow shows where the target will get pushed. Clicks on the first displaced tick are held back a tick so they land with the displaced yaw. Offset mode's locked side follows your aim. Scripts: modules.displaceOverride(yaw) / getDisplaceTarget().
+Weapon only [off]
+Predict movement [off] (Void): Uses where the target is moving when looking for void
+Require sprinting [on]: Only displaces while you sprint",Arrow shows where the target will get pushed. Clicks on the first displaced tick are held back a tick so they land with the displaced yaw. Offset mode's locked side follows your aim. Scripts: modules.displaceOverride(yaw) / getDisplaceTarget().
 Combat,Hit Select,"Cancels badly timed clicks so you only hit when it counts (after the target's hurt window ends, or only on crits)",OK,Just fewer clicks reach the server; nothing abnormal is sent. Fake swing sends swings without attacks (normal for missed clicks),"Pause duration [500 ms]: How long clicks stay blocked once a block reason starts (0 = only the exact bad ticks)
 Mode [Burst]: Burst = skips hits while the target is still invulnerable from your last hit (predicted 10-tick window). Criticals = while airborne only lets hits through when they'd crit (falling)
 Wait for first hit [0 ms]: When a new target shows up, holds your clicks this long first (lets them hit first for the combo)
@@ -107,32 +100,30 @@ Sort mode [Distance]: Distance / Health / Hurt time / Yaw (smallest turn)
 Switch delay [200 ms] / Targets [3]: Cycles between up to N targets, switching every delay
 Target invis [on] / Attack mobs [off]: In a Zombies game every hostile mob (monsters, slimes, ghasts, wither boss, golems, wolves, like Zombies Aimbot). Elsewhere hostile mobs (incl. slimes, magma cubes, ghasts; not withers/snow golems), Bed Wars silverfish and iron golems not on your team, the Ender Dragon during a Bed Wars game (aims at and hits its body part; can't tell your team's dragon apart), and neutral mobs only when angry: pigmen (anger speed modifier + you hit one nearby or it's coming at you), endermen/wolves (synced angry flag), spiders (in the dark, or hit/coming at you in daylight), iron golems outside Bed Wars (you hit it or it's coming at you)
 Hit through walls / Hit through entities [off]: Allows attacking with the ray blocked (server raytrace flags through walls)
-Disable in inventory [on] / Disable while mining [off] / Not using item [off] / Weapon only [off] / Require mouse down [off]: Pause conditions
+Disable in inventory [on] / Disable while mining [off] / Disable while using [on] / Disable while blocking [on] / Weapon only [off] / Require mouse down [off]: Pause conditions
 Ignore teammates [on]
-Prioritize enemies [off]: Players marked as enemies in Relationships go first",Skips mobs with AI off (NoAI).
+Prioritize enemies [off]: Players marked as enemies in Relationships go first
+Silent swing while blocking [off]: No swing animation while you block
+Use packets [off]: Sends attack packets directly instead of clicking (more blatant)",Skips mobs with AI off (NoAI).
 Combat,Piercing,Your crosshair ignores blocks/non-players so hits go to the player behind them,Med,"Hypixel only raytraces against blocks: through blocks gets rejected/flagged, through other entities (armor stands, NPCs, other players) works","Sort mode [Hurt time]: When several players are on the ray, hits the one with lowest Hurt time or Health
 Ignore blocks [off]: Lets the ray pass through blocks (flags on Hypixel)
 Ignore non-players [on]: Skips mobs/armor stands on the ray
 Ignore teammates [on]
-Ignore armor stands [off]
 Weapon only [off]
 Inside hitbox only [off]: Only redirects when you're standing inside the blocking entity's hitbox","Half works (entities yes, blocks no)."
 Combat,Raw Input,"Reads mouse movement raw, without OS mouse acceleration",OK,"Not a cheat, the server can't tell",No settings,
 Combat,Reach,Lets you hit from further than 3 blocks (random distance between Min and Max per hit),High,Grim Reach check with lag compensation (3.0 + tiny margin). Anything over ~3.0 flags on Grim/Hypixel,"Min / Max [3.1 / 3.3]: Reach range picked randomly each hit
 Weapon only [off] / Moving only [off] / Sprint only [off]: Only extends reach in those cases
 Hit through blocks [off]: Lets the extended ray go through blocks",
-Combat,WTap,Releases and re-presses W after hitting someone (sprint reset) for extra knockback,OK,"Legit technique, done by hand by most players","Chance [100%]: How often a hit gets a W-tap
+Combat,WTap,Stops your sprint for a moment after hitting someone (sprint reset) for extra knockback,OK,"Legit technique, done by hand by most players","Chance [100%]: How often a hit gets a W-tap
 Delay between reset [300 ms]: Minimum time between two W-taps
-Delay until reset [150 ms]: How long after the hit W is re-pressed (how long W stays released)
+Delay until reset [150 ms]: How long after the hit the sprint reset happens
 Players only [on]: Only on hits against players",
-Movement,45 Jump,"When you sprint-jump with W + A/D, turns your yaw 45 degrees on the jump tick so the jump boost goes the fastest direction",Low,"The movement is valid (a real 45 jump), only the quick yaw change on the takeoff tick shows in rotation checks. Skipped while another module rotates","Holding blocks [on] / Holding throwable [on] / Holding rod [on]: Only works while holding one of these (if any is on)
-Moving forward [on]: Requires W
-In liquid [off]: Also works when jumping out of water/lava
-Targeting [off]: Only while you're aiming at someone",
-Movement,Auto Stairs,"Adds a jump while sprinting uphill on stairs if it predicts that you'll reach the next tread and gain ground over ordinary sprinting",,,No settings,
-Movement,Instant Stop,Zeroes your horizontal speed the moment you let go of the movement keys,Med,Prediction expects friction slowdown over a few ticks; an instant stop is a velocity mismatch (Grim Simulation),"Only on ground [on]: Doesn't stop you mid-air
+Movement,45 Jump,"While you sprint in the air holding W without A/D, turns your server yaw 45 degrees so you move diagonally (faster air strafe)",Low,Rotation checks: your server yaw turns 45 degrees every jump and snaps back on landing. Skipped while another module rotates,Disable while > Flying [off] / Holding blocks [on] / Holding bow [on] / Holding throwable [on] / Holding rod [on] / In liquid [off] / Targeting [on]: Doesn't turn in those cases,
+Movement,Auto Stairs,Adds a jump while sprinting uphill on stairs if it predicts that you'll reach the next tread and gain ground over ordinary sprinting,OK,Only normal jump inputs; very consistent timing,No settings,"Added by Tnop, from Meowtils. Not with jump boost."
+Movement,Instant Stop,"Presses the opposite direction for one tick when you let go of the movement keys, so you stop faster",OK,"Only normal movement inputs, so prediction accepts it; the perfect one-tick counter-press every time is the only pattern","Only on ground [on]: Doesn't stop you mid-air
 Disable when flying [on]",
-Movement,InvWalk,"Lets you use movement keys with an inventory screen open",Med,"The selected mode determines when inventory clicks and movement are allowed","Mode [LEGIT]: VANILLA keeps normal inventory packets. LEGIT allows movement until the first player-inventory click. LEGIT+ resumes movement after a timed close. HYPIXEL primes on the first player-inventory close and groups drag clicks. It waits three quiet ticks after the last click is sent, or one for a hotbar-key swap while moving. It only closes the server inventory when you request movement or close the screen, and only with the cursor and crafting grid empty. In HYPIXEL +, the first manual click opens the server inventory and later clicks run without an added delay. Movement stays locked until you close the inventory. NONE disables inventory movement and keeps Keep Action available.
+Movement,InvWalk,Lets you use movement keys with an inventory screen open,Med,The selected mode determines when inventory clicks and movement are allowed,"Mode [LEGIT]: VANILLA keeps normal inventory packets. LEGIT allows movement until the first player-inventory click. LEGIT+ resumes movement after a timed close. HYPIXEL primes on the first player-inventory close and groups drag clicks. It waits three quiet ticks after the last click is sent, or one for a hotbar-key swap while moving. It only closes the server inventory when you request movement or close the screen, and only with the cursor and crafting grid empty. In HYPIXEL +, the first manual click opens the server inventory and later clicks run without an added delay. Movement stays locked until you close the inventory. NONE disables inventory movement and keeps Keep Action available.
 Screen [Inventory only]: Use only the survival inventory or include all non-creative containers
 Click GUI [on]: Allow movement in the Classic and Big Cat Click GUIs
 LEGIT+ > Open Delay [0 ticks] / Close Delay [4 ticks]: Delays for sending clicks and closing the player-inventory window
@@ -151,10 +142,14 @@ Movement,Null Move,"When you hold opposite keys (W+S or A+D), the last one press
 Movement,Sprint,Keeps the sprint key held for you (toggle sprint),OK (High with Backwards/Sideways),Legit by default. The Allow while options sprint in ways vanilla can't (Grim Sprint/Simulation flags them),"Allow while > Using item [off]: Keep sprinting while eating/blocking (flags)
 Backwards [off] / Sideways [off]: Omni-sprint (flags)
 In inventory [off]: Keeps sprint held with your inventory/a chest open",
-Movement,Stasis,"Hangs you midair: zeroes your motion and stores it, then gives it back; can pulse to move a bit every few ticks",High,Lag based (no movement packets sent); timer pulses use the Timer balance check. Getting hit or landing ends it,"Pulse [65 ticks, lowest = Disabled]: How long you stay frozen before a short pulse lets you move",Raven bS 17's Stasis (Meower has its own with Pulse delay). Scaffold (Adjust) auto stasis turns it on and off by itself (off on landing/ladder/teleport/world change). Pulse Disabled = hangs in the air until you turn it off.
+Movement,Stasis,"Hangs you midair: zeroes your motion and stores it, then gives it back; can pulse to move a bit every few ticks",High,Lag based (no movement packets sent); timer pulses use the Timer balance check. Getting hit or landing ends it,"Pulse [65 ticks, lowest = Disabled]: How long you stay frozen before a short pulse lets you move",Raven bS 17's Stasis. Scaffold (Adjust) auto stasis turns it on and off by itself (off on landing/ladder/teleport/world change). Pulse Disabled = hangs in the air until you turn it off.
 Movement,Stop Motion,"When enabled, instantly zeroes your speed on the chosen axes (one-shot)",High,Prediction (Grim Simulation): your velocity changes without a reason,Stop X / Stop Y / Stop Z [all on]: Which motion axes get zeroed,
-Movement,Timer,Changes how fast the game ticks for you (speed up or slow down),Low,Grim Timer (packet-rate balance). Under 1.0 is safe; above 1.0 gets caught once the balance runs out. F3+S lag spikes cause the same pattern so it's lenient,"Speed [1.0, 0-2]: Tick speed multiplier
-Gameplay only [on]: Only your player/world ticks speed up, rendering and animations stay normal speed",
+Movement,Timer,Changes how fast the game ticks for you (speed up or slow down),Low,Grim Timer (packet-rate balance). Slightly under 1.0 is safe; very slow values (Slider B near 0) stop your packets and look like lag; above 1.0 gets caught once the balance runs out. F3+S lag spikes cause the same pattern so it's lenient,"Multiplier slider [A]: Which of the three sliders is used
+Slider A [1.0x, 0.7-1.5] / Slider B [0x, 0-0.7] / Slider C [3.0x, 1.5-9]: Normal, slow and fast speed
+Disable chat & menu [off]: Blocks opening chat and the pause menu
+Disable on teleport [off]: Turns off when the server teleports you
+Reset on input [off]: Back to normal speed when you click or switch slot
+Strafe only [off] / Only while scaffolding [off] / Only while bhopping [off]: Only active in those cases",
 Player,Anti Fireball,"Deflects nearby fireballs. Uses your current view for a clear hit, otherwise aims silently, and tracks the projectile until the deflection is confirmed",Med,"Rotation checks (silent snap to the fireball and back), hitting an entity you weren't looking at. Smoothing makes the turn less sudden","Range [5 blocks, 3–8]: Controls target selection; hits still require normal entity reach
 FOV [360°]: Limits the angle for targeting fireballs
 Swing [on]: Shows the swing (off = no swing animation, the server still gets a swing)
@@ -164,7 +159,7 @@ Smoothing [20%, 0–100]: Smooths the turn toward the fireball and back
 Aim through blocks [on]: Can track a fireball behind blocks; a clear hit ray is still required
 Only incoming [off]: Filters by whether the fireball's path crosses the incoming zone
 Customize incoming zone (Only incoming): Edits the size and position of the zone around you
-Return to sender [off]: Tries to deflect fireballs back toward the sender","Based on tnop's script, CPS-paced hits. Holding left click lifts Only incoming."
+Return to sender [off]: Tries to deflect fireballs back toward the sender",Made by Tnop. Holding left click lifts Only incoming.
 Player,AntiAFK,"Moves, jumps, spins, clicks or swaps items at random intervals so you don't get AFK-kicked",OK,Not a cheat (only normal inputs),"AFK [None]: Movement pattern: Wander / Lateral shuffle (A-D) / Forward / Backward
 Jump [off] + Jump only when collided [off]: Jumps on each action (or only when walking into a wall)
 Random clicks [off]: Random left/right clicks
@@ -184,14 +179,14 @@ Swap > Override swap back [on]: Scrolling while it's active changes which slot i
 Swap > Spoof item [off]: Your hand keeps showing the original item while the tool is used
 Held item blacklist [off] + Held items: Doesn't switch while holding these
 Block whitelist [off] + Whitelisted blocks / Block blacklist [off] + Blacklisted blocks: Which blocks it works on",
-Player,Auto Toss,"Drops selected Bed Wars resources on a key press or when falling into the void. Checks your local inventory first and opens it only if there are matching stacks.",Low,"Drops whole stacks using inventory clicks.","Delay [0 ticks, up to 10]: Ticks between each dropped stack (0 = all at once)
+Player,Auto Toss,Drops selected Bed Wars resources on a key press or when falling into the void. Checks your local inventory first and opens it only if there are matching stacks.,Low,Drops whole stacks using inventory clicks.,"Delay [0 ticks, up to 10]: Ticks between each dropped stack (0 = all at once)
 Iron / Gold / Diamonds / Emeralds [on]: Which resources get dropped
 Toss key [none]: Drops them right away, anywhere
 Auto [off]: Drops them by itself when you're at or below the map's min build + Height offset with no block anywhere under you (Hypixel Bed Wars only, map from /locraw)
 Height offset [3 blocks, up to 40]: How far above min build the auto drop starts
 Disable on pearl [on]: No auto drop while a pearl is in your hotbar
 Disable on bridge egg [on]: No auto drop while an egg is in your hotbar
-Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","InvWalk and InvManager yield during a toss. Map build limits come from Polyfrost's map data via the shared LocrawHelper."
+Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Map build limits come from Polyfrost's map data via the shared LocrawHelper; .setminbuild [y] saves your own min build for the current map (feral/custom_maps.json), which wins over Polyfrost's"
 Player,AutoBlockin,"While you hold the activation key, builds blocks around you (walls + roof) with silent rotations, strongest blocks next to you",Med-High,Rotation snaps to each placement and fast place rate (Scaffold-style checks); placing against faces you can't see,"Speed [10] / Randomization [10%]: Rotation speed and jitter toward each placement
 Rotation tolerance [25°]: How close the aim must be before it places
 Show progress [Circle]: Circle or Percentage of how much of the box is done (can be turned off)
@@ -202,7 +197,8 @@ Ignore blocks [off] + Items: Never uses these blocks",
 Player,AutoLadder,"Ladder clutch: when you fall from high enough next to a wall, swaps to ladders and places one on the wall to catch you",Med,"Silent rotation snap to the wall + placement mid-fall, instant slot switch. Gives way to Clutch if both are on","Minimum height [4 blocks]: Only for falls at least this high (0 = always)
 Rotation speed [90°/tick]: How fast it turns to the wall (lower = smoother but can be too late)
 Only while holding ladder [off]: Only when ladders are already in your hand
-Render placements [off]: Shows the planned ladder spot",
+Render placements [off]: Shows the planned ladder spot
+Block blacklist [off] + Blacklisted blocks: Never places ladders on these",
 Player,Bed Defense,"Covers your bed using the highest-priority enabled preset your hotbar can build, including custom layouts",Med,Silent rotations to each spot and many placements in a row (Scaffold-like place rate),"Build bind [none]: Starts or stops a build. With no bind, building starts when you enable the module
 Hold build bind [off]: Build only while you hold the bound key
 Wait to place [0 ticks, up to 3]: Delay between placements (slower = safer)
@@ -234,21 +230,23 @@ Direction check [on]: Does not assist while the forward key is pressed
 Pitch check [on]: Requires looking down at least 69 degrees
 Blocks only [on]: Requires a suitable bridging block in hand
 While sneaking [off]: Keeps manual crouch unless you move with blocks and hold or tap Use; normal edge-sneak timing still applies
-Pre place [off]: Silently aims at a nearby placement face, using Feral's original targeting and smoothing",
+Pre place [off]: Silently aims at a nearby placement face, using Feral's original targeting and smoothing
+Fast place [off]: Lowers the right-click delay while bridging (same checks as above, block in hand), so Fast Place can stay off otherwise
+Fast place delay [1 tick, 0-3]: Right-click delay while bridging (vanilla = 4)",
 Player,Clutch,"While you hold the key (or automatically when you'd fall far), aims at a nearby block and places blocks under you to save you",Med,"Rotation snap to the placement + snap back, place timing mid-fall (Scaffold-like checks)","Reach [4.5 blocks]: How far away the block it builds from can be
 Speed [8] / Snapback Speed [12]: Rotation speed toward the block / back to where you looked (0-100)
 Max distance [10 blocks]: Max blocks it places per clutch (0 = unlimited)
-Rotation Tolerance [25°]: How close the aim must be before placing
+Rotation Tolerance [20°]: How close the aim must be before placing
 Minimum fall distance [10 blocks] (Auto Clutch): Only auto-clutches falls at least this far
 Simulate future position [on]: Picks the block based on where you'll be next tick (better while moving)
 Auto Clutch [off]: Triggers by itself on long falls, no key needed
 Require void [off]: Only when there's void below you
 Select Keybind [none]: Hold to clutch
 Item blacklist: Blocks it never uses",
-Player,Cobweb,"While you're holding a cobweb, predicts eligible players' movement and places a web into a reachable spot in their path. Skips players already in a web",,,"Targets > Teammates [off] / Enemy [on] / Invisible [off]: Which players can be targeted
+Player,Cobweb,"While you're holding a cobweb, predicts eligible players' movement and places a web into a reachable spot in their path. Skips players already in a web",Low,Silent rotation to the placement + snap back (Scaffold-like place checks),"Targets > Teammates [off] / Enemy [on] / Invisible [off]: Which players can be targeted
 Smoothing [100%, 0–100]: Higher values slow the turn toward placement and back to your view
 Predict [2 ticks, 0–10]: How far ahead to estimate the target's position (0 = no prediction)
-FOV [180°, 0–360]: Targeting angle around your view (360° = any direction)",
+FOV [180°, 0–360]: Targeting angle around your view (360° = any direction)",Made by Tnop. Your own clicks are blocked while it aims.
 Player,Delay Remover,Removes the 1.8 left-click delay after missing (1.7 hit registration) and optionally the jump cooldown,Low,"Client-side click timing only; 1.7 hitreg just lets more clicks through. Removing jump ticks lets you jump again the very tick you land (holding space), visible to Grim's prediction as a fast re-jump but it's still a valid jump","1.7 hitreg [on]: No 10-tick click delay after a miss
 Remove jump ticks [off]: No 10-tick wait between jumps while holding space (faster bunnyhop up stairs/blocks)",
 Player,Fast Mine,Breaks blocks faster and/or with less delay between blocks,High,"Server checks break time per block (Grim FastBreak, Hypixel too). Small speed values still flag over time; the delay part is lower risk","Break delay [250 ms]: Pause between breaking one block and starting the next (vanilla 250)
@@ -257,7 +255,7 @@ Disable in creative [on]
 Decrease break delay [off]: Lets the delay count down even while you aren't holding click
 Ignore shears [off]: No speed-up while holding shears (wool is already instant)
 Block blacklist [off] + Blacklisted blocks: No speed-up on these",Low risk only on small delay changes; speed above 1.0x flags.
-Player,Fast Place,Lowers the delay between right-click placements (vanilla 4 ticks) while holding right click,Med,Place-rate checks (Grim/Hypixel count placements per tick/second). 1-2 tick delay is close to fast human clicking,"Delay [0 ticks, 0-3]: Right-click delay while held (vanilla = 4)
+Player,Fast Place,Lowers the delay between right-click placements (vanilla 4 ticks) while holding right click,Med,Place-rate checks (Grim/Hypixel count placements per tick/second). 1-2 tick delay is close to fast human clicking,"Delay [1 tick, 0-3]: Right-click delay while held (vanilla = 4)
 Minimum hold time [0 ms]: Only kicks in after you've held right click this long
 Blocks only [on]: Only for blocks; Gun exception [off] = also for zombies guns, Perk exception [off] + Perk items = also for these items (redstone, blaze powder, gray dye, gold nugget, sugar)
 Pitch check [off]: Only while looking down (70+)
@@ -276,56 +274,57 @@ Player,Head Hitter,"While sprint jumping forward it places a block 2 above where
 Clientside swing [on]: Shows the swing
 Render [on]: Highlights the planned block
 No jump delay [on]: Removes the 10-tick jump cooldown so you jump again right after landing (head-hit jumps land after ~3 ticks)
-Keep movement direction [on]: Rotations keep your movement yaw (8° steps) so sprint doesn't break; off = free rotations (4°)","Ported from Adjust. On open ground only gets one head-hit jump per 4 placed blocks. Unlike the original, no 8-tick jump cooldown after head hits, places on diagonals, and skips roofs over/next to a step up so it climbs 1:1 stairs."
+Keep movement direction [on]: Rotations keep your movement yaw (8° steps) so sprint doesn't break; off = free rotations (4°)
+Softest blocks first [on]: Uses the softest full block in the hotbar (wool before wood before end stone/obsidian), so hard blocks stay for Bed Defense/Block In; off = hardest first like Adjust","Ported from Adjust. On open ground only gets one head-hit jump per 4 placed blocks. Unlike the original, no 8-tick jump cooldown after head hits, places on diagonals, and skips roofs over/next to a step up so it climbs 1:1 stairs."
 Player,Hide Window,Hides chests/containers when they open: the server still has it open but your screen stays in-game with a small icon; press your inventory key to bring it up,Low-Med,You move/fight with a container open server-side (Grim Inventory checks for actions while a window is open),"Icon color / Icon scale [1.0] / Edit position: The ""hidden"" icon on screen
 Only while crouching [off]: Only hides containers you open while sneaking
-Whitelist [off] + Whitelist names: Only hides containers whose title matches","Old sheet described it as a boss key, that was wrong"
+Whitelist [off] + Whitelist names: Only hides containers whose title matches",
 Player,Ignore Block,"Your crosshair goes through every block except chests, buttons, levers, stained glass, dispensers and cauldrons, so you can click those through walls",Med,Server raytrace on interactions (Grim checks you can actually see the block you click),Ignore entities [off]: Also passes through mobs (players and armor stands stay targetable),Entity filter uses MixinExtras instead of a @Redirect.
-Player,InvManager,"On opening your survival inventory, equips armor first and then fills hotbar slots in priority order. Does not interact with chests or other containers.",Med,"Uses vanilla window clicks at the same cadence as InvManagerv1, without waiting for server confirmations.","Delay After Open [3 ticks] / Speed [2x] / Smart Speed [on] / Randomize [on]: Control the timing of the inventory pass.
-Equip Armor / Sort Hotbar [on]: Enable each stage. An armor upgrade from main storage drops the replaced piece, as in InvManagerv1.
- Smart Fallbacks [on]: Also consider related items in the same priority row. Slot 1–9: Searchable drag-to-reorder item priorities, highest first.
-  Debug [off]: Logs inventory clicks to chat","Made by Tnop. With InvWalk, a sort starts only on a fresh open that has work. Manual clicks take over for the rest of that opening."
+Player,InvManager,"On opening your survival inventory, equips armor first and then fills hotbar slots in priority order. Does not interact with chests or other containers.",Med,"Uses vanilla window clicks at the same cadence as InvManagerv1, without waiting for server confirmations.","Delay After Open [3 ticks] / Speed [2x] / Smart Speed [on] / Randomize [on]: Control the timing of the inventory pass
+Equip Armor / Sort Hotbar [on]: Enable each stage. An armor upgrade from main storage drops the replaced piece
+Smart Fallbacks [on]: Also consider related items in the same priority row
+Hotbar priorities > Slot 1-9: Searchable drag-to-reorder item priorities, highest first
+Debug [off]: Logs inventory clicks to chat","Made by Tnop. With InvWalk, a sort starts only on a fresh open that has work. Manual clicks take over for the rest of that opening."
 Player,Keep Inventory,Closing a chest/container with Esc or E keeps it open server-side so you can reopen it later from anywhere (Shift+Esc closes for real),Low-Med,Interacting with a window the server still has open while you walk away; servers that close it themselves end the save,Forget key [none]: closes the saved container for real (server-side too) and forgets it,"Esc keeps the chest open server-side, E reopens it (reopen deferred to tick end for Feral's KeyEvent)."
 Player,NoRotate,Ignores the rotation the server forces on you when it teleports/sets you back (keeps your own view),Low,The server expects your next rotation to match its teleport; Grim tolerates it but it's visible in logs,No settings,
-Player,Right Clicker,"Auto right-clicker for blocks, eating, bow etc. while you hold right click",Med,Click statistics (CPS caps/consistency); high CPS block placing also hits place-rate checks,"Min CPS / Max CPS [12 / 16]: Random click speed range
-Jitter right [0]: Shakes your aim a little while clicking
-Rightclick delay (ms) [85]: Wait after pressing right click before auto-clicking starts
-Don't rightclick sword [on] / Ignore rods [on]: Normal behaviour for these
-Only rightclick with blocks [off]
-Allow eat & drink [on] / Allow bow [on]: Holds instead of clicking for these so they still work
-Click event [Render]: Clicks on render frames (smoother) or game ticks
-Click Style [Raven]: Raven = Raven's random delay pattern, SKid = different random pattern","[Meower only, not in Feral] "
-Player,SafeWalk,"Protects against ledges and falls. Legit Movements steers around unsafe terrain and can request Clutch; Blink and Packet recover from falls; Sneak crouches at ledges.",,,"Mode [Legit Movements]: Legit Movements / Blink / Packet / Sneak
- Disable Bind [none]: Hold to suspend protection
- Void Distance [41 blocks] (Legit Movements, Blink, Packet): How far below you to check for support; 41 means void
- Void Dist. Override Key [none] / Void Dist. Override [41 blocks]: Use a different void distance while holding the override key
- Fall Distance [0 blocks] (Blink, Packet): Minimum fall distance before triggering recovery
- Fall Simulations [1] (Blink): Additional simulation steps to confirm the predicted fall
- Flag as last option [on] (Blink): Allows a last-resort position correction when ordinary recovery cannot find a route
- Feature restrictions [on] (Blink, Packet): Limits these modes based on the detected server and game
- Display Freeze [off] (Legit Movements): Shows a ghost preview at the predicted landing spot
- Block Clutch [on] (Legit Movements): Requests Clutch when no safe movement path is found
- Max. Fall Dist. [20 blocks] (Legit Movements): Maximum drop to a candidate landing; 41 disables this limit
- Sneak delay [0 ticks] (Sneak): Extra ticks to stay crouched after reaching safety
- Motion [1.0x] (Sneak): Horizontal motion multiplier while moving on the ground
- Blocks only [on] (Sneak): Only while holding blocks
- Disable on forward [off] (Sneak): Off while the forward key is held
- Pitch check [off] (Sneak): Only while looking down (70° or more)","Adjust AntiVoid with some tweaks + SafeWalk."
-Player,Scaffold,"Places blocks under you while you walk, with telly (jump-bridge while sprinting, turning back mid-air to place) and keep-Y modes",High,"Rotation (snapping back and forth between forward and the placement), place angles/faces, place rate, sprinting while placing behind you (Scaffold heuristics on Grim and Hypixel)","Telly [Short]: Telly bridging while you hold jump: Short = turns back for one placement per jump, Long = stays locked onto placing through the whole jump (can be turned off)
-Keep Y [Telly A]: Keeps building at the height you started even while jumping: Telly A = places when you're back at that height, Telly B = also places mid-air on the way down (can be turned off)
-Multi-place [off, 2-3]: Places up to this many blocks per tick when needed (flags place rate)
-Click speed [0 CPS]: Fake right clicks per second between placements (0 = only real placements)
-Ice threshold [-0.6 = off]: Prefers ice/packed ice blocks on the ground or when falling faster than this
-Auto swap [on]: Switches to blocks automatically
-Disable on jump potion [off]: No keep-Y with jump boost
-Keep Y on RMB [off]: Keep-Y only while right click is held
-Telly on jump [off]: Telly only while you hold jump
-Sneak > Enabled [off] / Edge distance [0.13] / Sneak delay [80 ms]: Sneaks near the edge like eagle
-Show block count [off] + Edit position: Block counter HUD
+Player,SafeWalk,Protects against ledges and falls. Legit Movements steers around unsafe terrain and can request Clutch; Blink and Packet recover from falls; Sneak crouches at ledges.,Low,Legit Movements and Sneak only change your inputs (very consistent edge timing). Blink holds packets and replays a changed path; Packet sends a far-away position so the server sets you back (both Dead-type lag/setback tricks on Hypixel),"Mode [Legit Movements]: Legit Movements / Blink / Packet / Sneak
+Disable Bind [none]: Hold to suspend protection
+Void Distance [41 blocks] (Legit Movements, Blink, Packet): How far below you to check for support; 41 means void
+Void Dist. Override Key [none] / Void Dist. Override [41 blocks]: Use a different void distance while holding the override key
+Fall Distance [0 blocks] (Blink, Packet): Minimum fall distance before triggering recovery
+Fall Simulations [1] (Blink): Additional simulation steps to confirm the predicted fall
+Flag as last option [on] (Blink): Allows a last-resort position correction when ordinary recovery cannot find a route
+Feature restrictions [on] (Blink, Packet): Limits these modes based on the detected server and game
+Display Freeze [off] (Legit Movements): Shows a ghost preview at the predicted landing spot
+Block Clutch [on] (Legit Movements): Requests Clutch when no safe movement path is found
+Max. Fall Dist. [20 blocks] (Legit Movements): Maximum drop to a candidate landing; 41 disables this limit
+Sneak delay [0 ticks] (Sneak): Extra ticks to stay crouched after reaching safety
+Motion [1.0x] (Sneak): Horizontal motion multiplier while moving on the ground
+Blocks only [on] (Sneak): Only while holding blocks
+Disable on forward [off] (Sneak): Off while the forward key is held
+Pitch check [off] (Sneak): Only while looking down (70° or more)","Made by Tnop, based on Adjust's AntiVoid."
+Player,Scaffold,"Places blocks under you while you walk, with fast scaffold modes (jump, keep-Y, float, constant speed) and Tower for going up",High,"Rotation (snapping to the placement), place angles/faces, place rate, sprinting or extra speed while placing (Scaffold heuristics on Grim and Hypixel). Legit motion off and Motion above 1.0x change your speed = prediction flags","Motion [1.0x, 0.5-1.2]: Speed multiplier on the ground while scaffolding
+Rotation [Strict]: How it aims at placements: None / Strict / Smooth / Simple / Lazy / Offset
+Rotation (fake) [None]: Rotation shown on your own screen only: Smooth / Forward / Spin
+Fast scaffold [Disabled]: Vanilla / Constant A-B (fixed ground speed) / Float A-B / Jump A-D (jumps while bridging) / Keep-Y A-B (jumps but keeps the bridge at the same height) / Side
+Fast scaffold RMB [Disabled]: Same modes, used while right click is held
+Fast scaffold motion [1.0x]: Speed multiplier while fast scaffolding
+Multi-place [Disabled]: 1 or 2 extra placements per tick (flags place rate)
+Precision [High]: How finely it searches for a rotation that hits the block (Low - Very high)
+Sneak every [off, up to 20 blocks]: Sneaks once every this many blocks
+Speed boost [1.3]: Extra speed with a speed potion
+Highlight blocks [on] + Highlight theme [Default]: Highlights placed blocks
+Auto swap [off]: Switches to blocks automatically
+Cancel knockback [off]: Ignores knockback and explosions while bridging (flags)
+Disable in inventory [on]: Pauses with a GUI open
+Jump facing forward [on]: Looks forward for the jump in Jump/Keep-Y modes and Tower
+Legit motion [on]: Doesn't change your speed beyond what vanilla allows
+SafeWalk [off]: Never walk off the edge
+Show block count [on] + Edit position: Block counter HUD
 Silent swing [off]: No swing animation on screen (server still gets swings)
+Slow on enable [off] / Slow speed potion [off]: Slows you when it starts / with a speed potion
 Spoof item [off]: Your hand keeps showing your previous item after auto swap
-Sprint [off]: Keeps sprinting while scaffolding (flags more)
-Debug [None]: Basic / Verbose chat output or Visual placement rendering",
+Tower [off]: Lets the Tower module work while you hold jump",
 Player,Scaffold (Adjust),"Adjust's scaffold. Normal: backwards bridging at walk speed with stable yaw and Adjust's rotation models. Hypixel + No ascend: sprint-jump bridging (looks forward on the ground, turns back mid-air to place, ~6 blocks/s). Tower, safe walk, extend, auto stasis",High,"Rotation (turning back mid-air every jump), place angles, Scaffold heuristics. Movement is always fixed (Movement Fix), so Grim Simulation stays clean; Normal Tower is a motion tower and flags Simulation","Mode [Hypixel]: Normal = regular scaffold with the rotation options below. Hypixel = fixed rotations tuned for Hypixel, forces no ascend on jump, no extend
 Rotations > Enabled [on]: Rotate to placements (off = place with your current look)
 Rotations > Rotation mode [Step] (Normal): Linear / Distributed / Step / Organic / Instant turn styles toward the placement
@@ -353,14 +352,17 @@ Extend [on]: Uses Auto swap to place up to 3 support blocks when there is no nea
 Pause on exception items [off] / Exception items: Doesn't act while you hold one of these items
 Swap > Auto swap [on]: Switches to the sponge (and support blocks) by itself
 Swap > Switch back when done [on]: Switches back to your old slot afterwards",Made by Tnop.
-Network,Backtrack,"After you hit someone, delays incoming packets so you keep seeing (and hitting) them where they were a moment ago",Dead (bans),"Delaying inbound packets also delays transactions/keepalives; Grim/Hypixel see you lagging behind and compensate themselves, so there's no gain, only lag flags","Delay [200 ms]: How long incoming packets get held
-Distance (min / max) [0 / 4]: Only active while the target's real position is in this range; leaving it flushes
-Cooldown [0 ms]: Wait after it stops before it can start again
-Max hurt time [500 ms]: Only starts when the target's hurt time is below this (500 = always)
+Network,Backtrack,"Delays incoming packets while a target is near, so you keep seeing (and hitting) them where they were a moment ago",Dead (bans),"Delaying inbound packets also delays transactions/keepalives; Grim/Hypixel see you lagging behind and compensate themselves, so there's no gain, only lag flags","Delay [150 ms]: How long incoming packets get held
+Distance (min) [2.7] / Distance (max) [5]: Only active while the target's real position is in this range
+Cooldown [0 s = off]: Wait after it stops before it can start again
+FOV [360]: Only targets inside this angle (KillAura's and Aim Assist's targets go first)
 Disable adventure [on]: Off in adventure mode (lobbies)
+Disable while chasing [off]: Off while the target is running away from you
 Flush on damage [on]: Releases everything when you get hit
 Ignore teammates [on] / Weapon only [off]
-Show server position [on] + Position color: Draws the target's real position","Maybe Minemen. Lag based, never use on Hypixel"
+Only hittable [off]: Only targets whose hurt time is low enough to hit (Settings > Hittable hurt time)
+Only movement [off]: Only holds movement packets
+Show server position [off] + Position color: Draws the target's real position","Maybe Minemen. Lag based, never use on Hypixel"
 Network,Blink,"Holds your packets (outbound, inbound or both) and sends them all at once when you turn it off",Dead (bans),Prediction checks the whole burst when it arrives; long holds trigger setbacks/timer flags and transaction timeouts,"Mode [Outbound]: Which direction gets held
 Max duration [off] + Disable after [500 ms]: Turns itself off after this long
 Release packet every [off, 1-20 ticks]: Lets one packet through every N ticks (pulse blink)
@@ -368,7 +370,7 @@ Disable on > Attack [off]: Turns off when you attack someone
 Show initial position [on]: Shows where the server still thinks you are",Maybe Minemen
 Network,Fake Lag,"Delays all your packets by a fixed amount, like having higher ping on purpose",Dead (bans),"Same as Blink: transaction/keepalive delay, Grim compensates and flags bursts","Mode [Outbound]: Inbound / Outbound / Both
 Packet delay [0 ms, up to 1500]: How long each packet is held",Maybe Minemen
-Network,Freeze,Freezes incoming packets so the world stops updating for you (e.g. delay knockback right after a hit),Dead (bans),Not answering the server's transactions = lag; Grim times you out and flags velocity (delayed knockback),"Auto-disable [2 s]: Turns off after this long (0 = never)
+Network,Freeze,Freezes incoming packets so the world stops updating for you (e.g. delay knockback right after a hit),Dead (bans),Not answering the server's transactions = lag; Grim times you out and flags velocity (delayed knockback),"Auto-disable [0 = never]: Turns off after this long
 Activate on hit [off]: Waits armed and only freezes the moment you take knockback
 Disable on bed break [off] / Disable on interact [off]: Stops when a bed breaks / you click something
 Show freeze ticks [on] / Show knockback direction [on]: On-screen info
@@ -379,19 +381,21 @@ Ignore teammates [on]
 Flush conditions > Sprint reset / Block sword / Used splash potion [all on]: Sends the held packets when you do these
 Indicator > Real position indicator [on], Show in first person [off], Indicator color, line width [2], filled [off]: Box where the server still has you
 Conditions > Holding a weapon [on]",Maybe Minemen
-Network,Limbo,"Sends 12 ""/"" messages so Hypixel kicks you to Limbo for spam (AFK spot), hides the spam",OK,"Uses Hypixel's own spam kick, normal behaviour",No settings,"Only works on Hypixel, turns itself off"
+Network,Limbo,Sends an invalid use-item packet so Hypixel sends you to Limbo,OK,Sends one bad packet on purpose; Hypixel answers it by moving you to Limbo,"Lock [on]: Safety lock, the module refuses to turn on until you turn this off","Only works on Hypixel, turns itself off"
 Render,Anti Debuff,Removes the blindness and nausea screen effects,OK (Low with side effects),"Client-side. Remove side effects makes the game think the effect isn't there at all, so you can sprint while blind, which the server can see (Grim Sprint check)","Remove blindness [on] / Remove nausea [on]: Which effects get hidden
 Remove side effects [off]: Also removes the gameplay part (sprinting while blind)",
 Render,AntiInvis,Renders invisible players semi-transparent so you can see them,OK,Client-side,Opacity [50%]: How visible invisible players are,Players only (not mobs).
 Render,Arrows,"Arrows in a circle around your crosshair pointing at other players, with distance",OK,Client-side,"Arrow [Caret]: Caret / Greater than / Triangle shape
 Circle radius [50]: Distance of the arrows from the crosshair
 Range [200 blocks]: Max player distance shown
-Font [MeowClient-Regular]: Font of the distance text
+Font [Crafty Girls]: Font of the distance text
 Team color [on]: Arrows in the player's team color
 Hide teammates [on]
 Render friends (green) [on] / Render enemies (red) [on]: Show players marked in Relationships
 Render distance [on]: Distance text under each arrow
-Render only offscreen [off]: Only for players you can't see on screen",
+Render only offscreen [off]: Only for players you can't see on screen
+Sscale [1.0]: Arrow size (spelled like this in the GUI)
+Tilt arrow [off]: Tilts the arrow circle with your camera",
 Render,Barrier Vis,Makes barrier blocks visible,OK,Client-side,No settings,Needed the BlockModelDefinitions mixin.
 Render,BedESP,"Highlights beds through walls, shows which sides are exposed and what the defense is made of",OK,Client-side,"Color mode [Static] + Theme / Color / Color 2 / Gradient speed: Bed highlight colors (Static, Gradient between 2 colors, Rainbow, Theme)
 Range [10]: Search radius in blocks
@@ -402,7 +406,8 @@ Render full block [off]: Full-block box instead of the bed's real shape
 Render exposed [off, 1-8 blocks] + Exposed color: Marks exposed spots around the bed up to this many blocks out
 Outline exposed [on] + Exposed outline color / Disable fully exposed [off]: Outlines beds that can be reached (skip beds with nothing on them)
 Show defense layers [off]: Floating label above each bed with the defense blocks; Show break tools [off] = the tool to break each layer instead, Show defense counts [on] = block counts
-Defense height [0.6] / Defense scale [1.0] / Auto Scale [off]: Label position and size (auto scales with distance)",
+Defense height [0.6] / Defense scale [1.0] / Auto Scale [off]: Label position and size (auto scales with distance)
+Draw beam [off]: Beacon-style beam on beds",
 Render,Block Overlay,Custom fill and outline for the block you're looking at,OK,Client-side,"Mode [Side]: Hidden (no highlight) / Vanilla / Side (only the looked-at face) / Full (whole block)
 Overlay > Visible [on], Color mode [Static] (Static / Gradient / Fade / Chroma), Color, Color 2, Fade speed, Chroma speed: Fill
 Outline > same options: Outline
@@ -425,9 +430,9 @@ Render self [off]: Also applies to you (third person)","On the OneClient (Fabric
 Render,ChestESP,"Highlights chests, trapped chests and ender chests through walls",OK,Client-side,"Chest / Trapped chest / Ender chest > Outline [off] + color, Shade [off] + color, Chams [off] (see the chest model through walls), Disable if opened [off] (stop highlighting chests you already opened)
 Max distance [128]",
 Render,Damage Tags,Floating damage numbers where an entity takes damage,OK,Client-side,"Duration [1200 ms]: How long each number stays
-Scale [1.0] / Font [MeowClient-Regular] / Text Shadow [off] / Background [on] + Background Opacity [0.25]: Look of the numbers
+Scale [1.0] / Font [Crafty Girls] / Text Shadow [off] / Background [on] + Background Opacity [0.25]: Look of the numbers
 Depth [Vanilla]: Vanilla (hidden behind blocks), Visible, Through walls",
-Render,Damage Tint,Tints the screen when you take damage,OK,Client-side,"Tint color [red]
+Render,Damage Tint,Changes the color of the tint on players and mobs when they get hurt,OK,Client-side,"Tint color [red]
 Fade out [off]: Fades the tint instead of cutting off",
 Render,ExtendCamera,Moves the third-person camera further back,OK,Client-side,"Distance [4 blocks, up to 40]: Camera distance (vanilla 4)",
 Render,Fall View,Shows how much fall damage you'd take if you landed now (and optionally the fall distance),OK,Client-side,"Damage threshold [0%]: Only shows when the damage is more than this % of your health
@@ -438,29 +443,40 @@ Render,Free Look,Hold/toggle a key to look around in third person without turnin
 Invert pitch [off] / Lock pitch [on] (no looking past straight up/down)
 Custom FOV [off] + FOV [90]: Different FOV while free looking",
 Render,Hold Look,"Hold a key for rear or front third-person view, back to first person when released",OK,Client-side,Rear cam [none] / Front cam [none]: The keys,
-Render,Holo Vis,"Makes hologram text (armor stand names, NPC/lobby text) render bright and through walls",OK,Client-side,No settings,Shows names behind walls too. Feral draws labels in RenderWorldLast (Meower's in-renderer draw showed nothing with Argentum).
-Render,HUD,"Displays enabled modules and notifications on screen",OK,Client-side,"Arraylist > Show arraylist [on] / Style [Raven]: Raven or the animated Big cat list
+Render,Holo Vis,"Makes hologram text (armor stand names, NPC/lobby text) render bright and through walls",OK,Client-side,No settings,Shows names behind walls too
+Render,HUD,Arraylist of enabled modules on screen (Raven or Big cat style) and module notifications,OK,Client-side,"Arraylist > Show arraylist [on] / Style [Raven]: Raven = the list below, Big cat = the Big Cat GUI's animated list
 Big cat: Arraylist corner [Top right] / Arraylist scale [1.0x] / Arraylist opacity [100%] (background)
-Color mode [Static] + Theme / Color / Color 2: Text colors (Static, Gradient, Rainbow, Theme). Big cat also offers Category (follows the selected category tab in the Big Cat GUI, saved as ""Arraylist.Big cat color mode"")
+Color mode [Static] + Theme / Color / Color 2: Text colors (Static, Gradient, Rainbow, Theme). Both styles; Big cat uses them for the side bar and module names and has its own Color mode with an extra Category option (follows the category tab selected in the Big Cat GUI, saved as ""Big cat color mode"")
 Wave axis [Vertical] / Wave direction [Down or Left] / Wave speed [1.0] / Wave length [1.0]: How the color wave moves over the list
 Font [Crafty Girls] / Scale [1.0] / Outline [None] (Full or Side) / Text shadow [on] / Lowercase [off] / Draw background [off]
 Edit position / Align right [off]
 Alphabetical sort [off]: Sort by name instead of width
 Show module info [on]: Mode/value next to each module name (both styles)
-Notifications > Show notifications [on] / Notification style [Classic] (Classic or Modern) / Notification corner [Bottom right] / Notification scale [1.0x] / Notification opacity [100%]
-Notification blacklist [off] + Blacklisted modules: Hide notifications for the selected modules",
+Notifications > Show notifications [on] / Notification style [Classic] (or Modern) / Notification corner [Bottom right] / Notification scale [1.0x] / Notification opacity [100%]
+Notifications > Notification blacklist [off] + Blacklisted modules: No notifications for these modules",
 Render,Indicators,"Arrows around your crosshair pointing at incoming projectiles (arrows, pearls, fireballs, eggs, snowballs)",OK,Client-side,"Arrow [Caret] / Circle radius [50] / Font
 Item colors [on]: Color per projectile type; Render item [on] = shows the item icon; Render distance [on]
 Only when approaching [off]: Only projectiles coming toward you
 Render only offscreen [off]
-Items > Render arrows [on] / ender pearls [on] / fireballs [on] / eggs [off] / snowballs [off]",
-Render,ItemESP,"Highlights dropped items with screen-space boxes and stack labels (tnop's Better Item ESP settings)",OK,Client-side,"Display > Box Opacity [25%] / Outline [off]: Controls boxes and outlines. Colors are determined from the item
-Item Count [on] / ESP [Number]: Show item counts, with names in Text mode
-Scale [1.0] / Auto Scale [on]: Label size, optionally scaled by distance
-Text Effect [All Around] / Character Edge Color [black]: Label text styling
-Label Background [on] / Label Background Color [black with 55% opacity] / Label Background Rounding [2, 0–5]
-Item Filters > Ores Only [off]: Show only emerald, diamond, gold, and iron drops, subject to the blacklist
-Blacklisted Items: Hides selected items; defaults to stone swords, ladders, arrows, wool, end stone, planks, and acacia/dark oak logs",
+Items > Render arrows [on] / ender pearls [on] / fireballs [on] / eggs [off] / snowballs [off]
+Sscale [1.0]: Arrow size (spelled like this in the GUI)
+Tilt arrow [off]: Tilts the arrow circle with your camera",
+Render,ItemESP,"Highlights dropped items: screen-space boxes, count or name labels (tnop's Better Item ESP settings)",OK,Client-side,"Display > Box Opacity [25%] / Outline [off] / Auto Scale [on] (shrinks with distance) / Scale [1.0]
+Display > Item Count [on] / ESP [Number]: Stack size (Number) or item name (Text)
+Display > Text Effect [All Around] + Character Edge Color: Drop Shadow / Depressed / Raised / None
+Display > Label Background [on] + Label Background Color / Label Background Rounding [2]
+Item Filters > Ores Only [off]: Only ores/ingots/gems
+Item Filters > Blacklisted Items: Never highlighted",
+Client,Dial,"Radial menu: hold the key, flick the mouse to a slice, release. Up to 8 slices: toggle a module, flip/cycle/set a setting, load a profile, send a command, run a script entry",OK,Client-side (the camera stands still while the ring is open),"Edit dial: Drag slices to swap them, click one to rename or remove it
+Font / Background blur [40%] / Size [1.0x]: Look of the ring
+Text size [1.0x]: Biggest size for the text in the slices; text that doesn't fit its slice shrinks by itself
+Dead zone [8]: How far to move the mouse before a slice is selected
+Sensitivity [1.0x]: Mouse speed inside the ring (1.0x = 2.5x your camera speed)
+Auto close [off]: Picks the hovered slice after this many seconds without releasing the key
+Show description [on]: Current state below each name
+Show toast [on]: Text under the crosshair after a pick
+Colors: State colors [on]: Colors names and states by On / Off / Dial value / Old value
+Key [none]: Hold to open. No default, so it tells you to set one (on enable, on linking, in .dial help)","Right click settings / middle click modules in the ClickGUI to link them, or use .dial. Saved per profile. Picking a set-value slice again goes back to the old value. The modules it toggles keep their own risk."
 Client,Keystrokes,"Sk1er-style keystrokes overlay (WASD, mouse + CPS, sneak, space, FPS, ping, custom keys); shows module inputs (sent swing/place/slot packets, held use items, movement input) unless Show physical only is on",OK,Client-side,"Edit layout: Move/add/remove keys (custom keys like hotbar/clutch)
 Show physical only [off]: Only your real key presses, hides what modules do
 Count Fast Place clicks [on]: Fast Place repeats count as clicks
@@ -492,7 +508,7 @@ Render,PlayerESP,"Boxes, outlines or other highlights around players through wal
 Color [green] / Rainbow [off] / Team color [off]: Highlight color
 Health bar [on] / Red on damage [on]
 Render self [off] / Show invis [on]
-Max distance [128] / Box thickness [2] / Outline thickness [2]",
+Max distance [128]",
 Render,Potion HUD,List of your active potion effects with time left,OK,Client-side,"Time Format [1m20s]: 1m20s or 01:20
 Sort By [Duration] / Sort Direction [Descending]
 Horizontal / Vertical Alignment [Left / Top] / Font / Scale [1.0] / Edit position / Draw background [off] / Text shadow [on]
@@ -501,34 +517,35 @@ Blacklisted potions: Never shown",
 Render,Radar,Minimap radar with dots for nearby players,OK,Client-side,"Range [20 blocks] / Scale [1.0] / Edit position
 Show tracer lines [off]: Lines from the center to each dot",
 Render,Saturation,Color saturation shader over the game,OK,Client-side,"Saturation [1.0 = normal, -1 to 5]: 0 = grayscale, above 1 = more colorful",
-Render,TargetHUD,Health panel for the player you're fighting,OK,Client-side,"Mode [Legacy]: Modern or Legacy panel (can be turned off to only use Render ESP)
-Theme [Rainbow]: Health bar colors (Modern)
+Render,TargetHUD,Health panel for the player you're fighting,OK,Client-side,"Mode [Modern]: Modern or Legacy panel (can be turned off to only use Render ESP)
+Theme [Default]: Health bar colors (Modern)
 Edit position
 Render ESP [on]: Marks the target in the world
 Show difference [on]: Your health vs theirs; Show win or loss [on]: Whether you're predicted to win
 Traditional health color [off]: Green-yellow-red instead of the theme
-Targets > Manual [off] (whoever you hit) / AimAssist [off] / KillAura [on]: Whose targets it shows",
+Targets > Manual [off] (whoever you hit) / AimAssist [off] / KillAura [on]: Whose targets it shows
+Show health [on]: Health number",
 Render,TeamHUD,"Cards with your teammates' health, armor, status and distance",OK,Client-side,"Theme [0]: Accent and non-traditional health color
 Edit position / Max players [4] / Show self [off]
 Show health [on] / Show armor [on] / Show effects [on] (own effects only) / Show status [on] / Show distance [on]
-Traditional health color [on]: Green-yellow-red instead of the theme","WIP: data comes from utility/team/TeammateTracker. Only loaded teammates so far, Zombies/Bed Wars status still TODO"
+Traditional health color [on]: Green-yellow-red instead of the theme",Teammates come from the tab list; health and armor update only while they're in render distance (last known values otherwise). Status shows Bed / No Bed in Bed Wars. Effects are only your own
 Render,TNT Timer,Fuse timer over lit TNT,OK,Client-side,Scale [1.0],
-Render,Tracers,Lines from your crosshair to other players,OK,Client-side,"Players [on] / Show invis [on]
-Line Width [1] / Color [green] / Rainbow [off]",Zombies boss tracers moved to Boss Tracker
+Render,Tracers,Lines from your crosshair to other players,OK,Client-side,"Show invis [on]
+Line Width [1] / Color [green] / Rainbow [off]",Zombies boss tracers are in Boss Tracker
 Render,Trajectories,Shows where your (or enemies') projectile will fly and land,OK,Client-side,"Line thickness [2] / Max ticks [100] (how far the path is simulated)
 Target [Cross]: Landing marker shape (Cross or Box); Auto-scale [on]; Show landing [on]
 Default / Enemy Hit / Wall Hit / Ground Hit colors: Line color by what it'll hit; Highlight on entity [on] marks the entity it would hit
-Disable uncharged bow [off]: Hides the line for a bow that isn't drawn yet (default on)
+Disable uncharged bow [on]: Hides the line for a bow that isn't drawn yet
 Shorten line [off]: Starts the line a bit in front of you
 Only when holding [on]: Only while holding a projectile
 Add player velocity [off]: Adds your own movement to the arrow (like 1.9+; 1.8 doesn't, so keep off)
-With AutoAim [Follow aim]: While AutoAim aims, show its aim / Hide / Ignore
 Items > Splash potions / Fishing rod / Snowballs / Eggs / Ender pearl [on]: Which held items get a path (bows and XP bottles always do)
-Items > Fireball / Fireball (Thrown) / Pearl (Thrown) / Arrow (Thrown) [on], Fireball (Enemy) / Pearl (Enemy) / Arrow (Enemy) [off]: Which projectiles get a path (thrown = already flying)",
-Render,Weapon Names,Rename items client-side with .weaponname (only you see the name),OK,Client-side,No settings (use the .weaponname command),"[Meower only; on Fabric it is the separate TextReplacer mod, not a Feral module] "
+Items > Fireball / Fireball (Thrown) / Pearl (Thrown) / Arrow (Thrown) [on], Fireball (Enemy) / Pearl (Enemy) / Arrow (Enemy) [off]: Which projectiles get a path (thrown = already flying)
+Enable depth (bow) [off] (Arrow (Enemy)): Enemy bow lines are hidden behind blocks",
 Render,Xray,Highlights chosen ores/blocks near you through walls,Low,Client-side; only suspicious mining paths show. Hypixel obfuscates ores in many modes (fake ores),"Range [20] / Rate [0.5 s]: Scan radius and how often it rescans
 Coal / Diamond / Emerald / Gold / Iron / Lapis / Obsidian / Redstone / Spawner [all on]",
-World,Anti Bot,Marks Watchdog bots and NPCs as bots so combat/render modules ignore them,OK,Not a cheat,"Delay [off, 0.5-15 s]: Players that just joined the world count as bots for this long
+World,Anti Bot,Marks Watchdog bots and NPCs as bots so combat/render modules ignore them,OK,Not a cheat,"Delay (spawn) [off, 0.5-15 s]: Players that just joined the world count as bots for this long
+Delay (respawn) [off, 0.5-15 s]: Same, for a while after you respawn
 Pit spawn [off, y 70-120]: In the Pit, players above this height (spawn) count as bots
 Tab list [off]: Players missing from the tab list are bots
 Print world join [off]: Chat line when a player entity appears (debug)",Turned on at startup
@@ -536,41 +553,32 @@ World,Ghost Block,Press a key to remove the block you're looking at client-side 
 Hold [on]: Keeps removing blocks while held (off = one per press)
 Debug [off]: Chat line per removed block",Held Ghost key removes the block client-side only (server still has it).
 World,Weather,Client-side time of day and rain/lightning,OK,Client-side,"Time [0, 0-24]: Time of day shown
-Lightning [0] / Rain [off]",
+Lightning [Disabled] (Vanilla up to Chaotic) / Rain [off]",
 Minigames,Auto Requeue,Queues the next game automatically when yours ends (clicks Hypixel's Play Again),OK,Not a cheat,Delay [0.5 s]: Wait before requeueing,
-Minigames,Auto Who,Runs /who automatically when a game starts,OK,Not a cheat (Artificial sends nothing),"Artificial [off]: Builds the player list from the tab list instead of sending /who
+Minigames,Auto Who,Runs /who automatically when a Bed Wars or SkyWars game starts,OK,Not a cheat (Artificial sends nothing),"Artificial [off]: Builds the player list from the tab list instead of sending /who
 Hide message [off]: Hides the ""ONLINE:"" line
 Remove bots [on] (Artificial): Leaves out players with fake ping (bots)",
 Minigames,AutoGG,"Says gg (and optionally a second message) when a game ends, and gl at the start",OK,Not a cheat,"Auto GG > GG enabled [on] / GG random message [off] (random gg variant)
 Send first message [on] + First message [gg] + First delay [0 ms]
 Send second message [off] + Second message [<3] + Second delay [0 ms]
 Auto GL > GL enabled [off] / GL random message [off] / GL message [glhf] / Send at [5 s] (countdown second it's sent at)",
-Minigames,Bed Tracker,"Bed Wars: alerts when enemies get near your bed, closest-enemy HUD and arrows pointing at enemies",OK,Client-side (team/party chat alerts are just chat messages),"Alerts [on]: Chat alert when an enemy is near your bed; Alert range [48 blocks], Alert sound [None] (Meow / Anvil / Ping), Alert frequency [5 s] (min time between alerts), Prefix [on] ([BedTracker] tag)
-Ranked BedWars [off]: Also starts tracking on Ranked's ""Game started!"" message
-Whitelist own bed [on]: Your own bed isn't treated as an enemy bed
-Out of range warning [on]: Warns when your bed is past render distance (alerts can't see it then)
-Alert teammates [Team chat]: Also send alerts to Team chat / Party chat / None / Me alone
-HUD settings > Toggle HUD [on], Distance only when alerted [off], Background opacity [47%]
-Closest enemy [1, up to 5]: List of the N closest enemies (can be turned off); Edit HUD
-Arrows > Enable arrows [on], Arrow [Caret], Circle radius [50], Range [200], Distance text scale [0.8], Team color [on], Render enemies (red) [on]
-Arrows > Render distance [Both]: Distance From me / From bed / Both / None
-Arrows > Blink when close [on] / Dynamic color [on] (color by distance) / Render only offscreen [off]
-Arrows > Arrows shown [All]: All / Incoming (moving toward your bed) / Closest
-Arrows > Arrow above incoming [1.0]: Size of the blinking arrow above enemies inside alert range (0 = off)","[Meower only, not in Feral] Needs MVP++ while nicked."
-Minigames,Bed Wars,"Bed Wars helpers: enemy purchase alerts (seen in their hands), consume alerts, magic milk timer, build-height HUD, armor reminder on respawn",OK,Client-side (map comes from the /locraw Feral already sends on join; wool recolor is client-side rendering only),"Remove game id [off]: Hides the game/server id line on the scoreboard (for recording)
+Minigames,Bed Wars,"Bed Wars helpers: enemy purchase alerts (seen in their hands), magic milk timer, build-height HUD, armor reminder on respawn",OK,Client-side (map comes from the /locraw Feral already sends on join; wool recolor is client-side rendering only),"Remove game id [off]: Hides the game/server id line on the scoreboard (for recording)
 Target unicorn [off]: Lets KillAura target the Dream unicorn mount in-game
 Magic milk timer [on]: Timer for your magic milk
-Height HUD [on]: Your Y vs the map's build limit (green below, red at/above); Height wool overlay [on] + Wool color [Light gray / Black / Orange] recolors wool at the top layer and above; Edit positions
+Height HUD [on]: Your Y vs the map's build limit (green below, red at/above), .setmaxbuild [y] saves your own limit for the current map; Height wool overlay [on] + Wool color [Light gray / Black / Orange] recolors wool at the top layer and above; Edit positions
 Reminders > Armor reminder [on]: Chat reminder ""buy armor?"" after respawning if you don't have iron or diamond armor
 Game alerts > Alert interval [5 s]: Min time between alerts for the same player
-Bow / Diamond armor / Dream defender / Knockback stick / Magic milk / Obsidian / Ender pearl / Potions / Water bucket [on], Fireball [off]: Alert when an enemy gets these
-Ignore teammate [off]: No alerts for teammates; Should ping [on]: plays a ping with alerts
-Consume alerts [on] > Consumed golden apple / milk / speed potion / jump potion / invis potion [on]: Alert when an enemy uses them
-Consume max distance [0 = any] / Consume show distance [on]",
+Bow / Diamond armor / Dream defender / Knockback stick / Magic milk / Obsidian / Ender pearl / Potions / Water bucket / Rotation items (Block Zapper, Charlie Unicorn, Ice Bridge, Sleeping Dust) [on], Fireball [off]: Alert when an enemy gets these
+Ignore teammates [off]: No alerts for teammates; Should ping [on]: plays a ping with alerts
+Instant shop [on]: Shop clicks are sent as middle clicks so items buy instantly (not while holding shift)
+Whitelist own bed [on]: Bed modules skip your own bed while you are near your spawn
+Closest enemy [1, up to 10, can be off]: HUD with the closest enemies
+Dragon [on]: Ender dragon distance HUD and highlights
+Render time warp [on]: Marks the spot where you threw your Time Warp Pearl",
 Minigames,Bridge Info,"The Bridge (solos): HUD with your opponent's name, your/their distance to the goal and your block count",OK,Client-side,Edit position,
-Minigames,Duels Stats,"When an opponent joins a duel, fetches their wins/losses/WLR/winstreak from the Hypixel API and shows a threat level",OK,"Client-side (API calls go to Hypixel's API, not the game server)","Mode [VERY HIGH]: Meant to pick which duel mode's stats to fetch (see bug in notes)
+Minigames,Duels Stats,"When an opponent joins a duel, fetches their wins/losses/WLR/winstreak from the Hypixel API and shows a threat level",OK,"Client-side (API calls go to Hypixel's API, not the game server)","Mode [OVERALL]: Which duel mode's stats to fetch (BRIDGE, UHC, SKYWARS, CLASSIC, SUMO, OP)
 Send ign on join [off]: Prints ""Opponent found: name""
-Threat Level [on]: Adds a threat rating (VERY LOW to VERY HIGH) based on their stats","BUG: Mode lists threat levels but the code uses it as a duel mode index minus 1, so the default (first option) crashes with index -1 once an opponent is found with an API key set. Without an API key it only prints ""API Key is empty"""
+Threat Level [on]: Adds a threat rating (VERY LOW to VERY HIGH) based on their stats","Without an API key it only prints ""API Key is empty"""
 Minigames,Murder Mystery,"Finds the murderer (whoever holds a murder weapon) and detective (first player seen with a bow; later bows are bow holders), highlights players, bow and gold, alerts in chat",OK,Client-side,"Murder weapons: Items that mark someone as the murderer
 Alert murderer [on] / Alert detective [on]: Chat alert when found
 Name icons [on]: Red !! (murderer) or gold arrow (detective) after their name in nametags and the tab list
@@ -618,7 +626,7 @@ Reload boss list: Re-reads zombiesbosses.json","Boss table from Adjust (incomple
 Zombies,Easter Eggs,"Highlights easter-egg blocks on Prison, Dead End and Bad Blood",OK,Client-side,"Prison / Dead End / Bad Blood [all on]: Maps it highlights on
 Color [gold] / Outline [on] / Fill [on]
 Debug log [off] + Debug key [none]: Hold the key and look at blocks to log their positions (for adding new eggs)",
-Zombies,Easy Revive,"Downed (sleeping) players get a full standing-size hitbox so they're easier to aim at for reviving. Revive aura taps downed players in reach by itself (silent rotation, knife swap, one hit)",Low,"Server raytrace on the revive click (aiming where the server's hitbox isn't). Revive aura: silent rotation snap + instant slot swaps","Revive aura [off]: Taps downed players within 3 blocks once (revive finishes 1.5 s later unless you die or sneak)
+Zombies,Easy Revive,"Downed (sleeping) players get a full standing-size hitbox so they're easier to aim at for reviving. Revive aura taps downed players in reach by itself (silent rotation, knife swap, one hit)",Low,Server raytrace on the revive click (aiming where the server's hitbox isn't). Revive aura: silent rotation snap + instant slot swaps,"Revive aura [off]: Taps downed players within 3 blocks once (revive finishes 1.5 s later unless you die or sneak)
 Min health [8 HP]: Don't start a revive below this
 Max zombies nearby [2]: Don't start with more mobs than this within 4 blocks; Any = no limit (Alien Arcadium: lots of weak mobs)
 Skip if teammate closer [on]: Leave it to a standing teammate who is closer to the downed player
@@ -627,9 +635,7 @@ Only while holding [none]: Optional key that must be held","Doesn't check the ho
 Zombies,Five Player Lobby,Experimental exploit tools for getting 5 players into a Zombies lobby (party roles triggered by a keyword),High,"Self-interact kick (""Cannot interact with self!""), disconnect/rejoin timing exploit","Role [Leader]: Leader = runs /play <map> on the keyword. Limbo = disconnects. SelfKick = sends a self-interact packet (kick). Watch = only logs
 Keyword [frty1]: Party chat word that triggers the role
 Map [Bad Blood] + Delay (sec) [3] (Leader): Which map to queue and how long after the keyword
-Timing [Before warp] (Limbo/SelfKick): Before warp = act Kick delay after the keyword, still in the old lobby (leader warps after); On world load = act once the new lobby loads
-Kick delay (sec) [1.5] (Before warp): Wait after the keyword before acting
-Action delay [0 ms] (On world load): Wait after the world load before acting
+Action delay [0 ms]: Wait after the world load before acting
 Self interact [Right click]: Packet type for SelfKick / the key: Right click / Left click / Both
 Self interact key [none]: Sends the self-interact packet by hand
 Lobby alerts [on]: Pling when someone joins as 0/N or above N/N, or a glitch message shows up
@@ -640,18 +646,15 @@ Step delay [2 ticks]: Delay between each inventory step
 Ignored items: Guns it doesn't touch
 Never swap with [bed]: Slots it never uses as the spare
 Resume movement [on]: Re-presses your held movement keys after the inventory closes",
-Zombies,Quick Switch,"While you hold right click, cycles through your gun slots 2-4 at a set interval so every gun keeps firing (5 switch profiles)",Low,Inventory/slot timing (very regular slot switches),"Profile [P1] / Cycle profile [Y]: Active profile and the key to cycle through them
+Zombies,Quick Switch,"While you hold right click, cycles through your gun slots 2-4 at a set interval so every gun keeps firing (5 switch profiles)",Low,Inventory/slot timing (very regular slot switches),"Profile [P1] / Cycle profile [P]: Active profile and the key to cycle through them
 Disable on interact [on]: Pauses while looking at a button/lever/chest so your right click uses it
 Reverse [off]: Cycles 4-3-2 instead of 2-3-4
 Ignored items [light gray dye]: Slots with these are skipped (empty weapon slot)
 Per profile: Delay [50 ms, 50-80] between switches; Slot2 / Slot3 / Slot4 [on] = which slots are in the cycle",
-Fun,Flame Trail,Flame particles behind you,OK,Client-side,No settings,"[Meower only, not in Feral] "
-Fun,Spin,Spins your body around once (others see you spin),Low,Rotation (fast constant spinning),"Rotation [360°]: How far it spins before stopping
-Speed [25°/tick]","[Meower only, not in Feral] "
 Other,Account Hider,"Hides your name (and optionally everyone's) on screen and can give you a custom skin, client-side only",OK,Client-side,"Hide name [on] + Fake name [You]: Your name gets replaced everywhere on screen
 Hide all names [off] + Hide-all prefix [Player]: Every player's name becomes Player1, Player2, ...
 Custom skin > Enabled [off], Skin [None], Arms [Default/Slim]: Skin from your skins folder (only you see it)
-Open skins folder / Load skins",Replaces Name Hider; old Name Hider profiles load into it.
+Open skins folder / Load skins",
 Other,AutoChannel,Switches Hypixel's chat channel to party when you join a party and back to all when it's gone,OK,Not a cheat (sends /chat commands),No settings,
 Other,Debug,"Developer tools: a client-side dummy player to test on, block/held item info, speed display, post-packet alerts",OK,Client-side,"Spawn dummy [on]: Spawns a fake player (client-only) at your position when enabled
 Alert post [off]: Warns in chat when a packet is sent after your movement packet in the same tick (post packets, what Grim's Post check looks for)
@@ -672,22 +675,18 @@ Auto accept good nick [on]: Uses the first nick that matches
 Rejoin from limbo [off]: Goes back to a lobby if spam sends you to Limbo
 List skipped nicks [off]: Prints every rejected nick
 Accept nicks that are > Legacy nicks [on] / Four char [on] / Max char [off] (16 letters) / Plain text [off] (only letters/_) / Special affixes [on] (xx..xx) / Custom words [on] (your word list)",Needs MVP++.
-Other,Unscramble,Makes scrambled (§k obfuscated) text readable,OK,Client-side,No settings,Was Anti Shuffle (render)
-Other,Text Replacer,"Replaces any text the game draws (names, chat, scoreboard, tab) with your own text, from a list edited with .textreplace (add <text> = <replacement>, remove/toggle <n>, list, import <TextReplacer json>). Placeholders ¶username, ¶serverIp, ¶serverDomain, ¶hypixelScoreboardIp",OK,Client-side,No settings (the list lives in hypixelmeower/textreplacer.json),"[Meower only; on Fabric it is the separate TextReplacer mod, not a Feral module] Ported from cxntered's TextReplacer (OneConfig mod); same json format so its config can be imported"
+Other,Unscramble,Makes scrambled (§k obfuscated) text readable,OK,Client-side,No settings,
 Other,View Packets,Logs packets to chat for debugging,OK,Client-side,"Sent [off] / Received [off]: Which direction gets logged
 Include cancelled [on]: Also packets another module cancelled
 Singleplayer [off]: Also log in singleplayer
 Ignore C00 (keepalive) / Ignore C03 (movement) / Ignore C0F (transactions) [off], Compact C03 [off] (one short line)",
-Client,Category cats + Profiles / Scripts managers,"One ""cat"" module per category (Combat Cat ... Zombies Cat, Profiles Cat, Scripts Cat) that styles that category's window in the Cats GUI, plus the Profiles and Scripts managers",-,-,"Category color / Background color / Disabled color / Text color: Window colors
-Cat model [Rounded]: Rounded / Squared
-Animate tail [on] / Blinking eyes [on] / Ear animation [On hover] (Always / Off)","[Meower only, not in Feral] "
-Client,Chat Commands,"Client chat commands (.toggle, .profiles, .weaponname, ...)",-,Commands never reach the server,"Prefix [.]: Command prefix
+Client,Chat Commands,"Client chat commands (.toggle, .profiles, .setminbuild, .setmaxbuild, ...)",-,Commands never reach the server,"Prefix [.]: Command prefix
 Lowercase [off]: Accepts commands typed in any case",
 Client,Gui,"ClickGUI look and behaviour (Classic, Big cat)",-,-,"Scale [1.0x] / Style [Classic] / Font / Font size [1.0x] / Font thickness [0] / Background blur [0%] / Scroll speed [20] / Dark background [on]
 Hide player model [off] / Hide watermark [off] / Rainbow outlines [on] / Lite mode [off] (only lite/closet modules shown)
 Save category positions [off] / Reset positions
 Colors > Enabled color / Disabled color: Module name colors
-Big cat window > Width [540] / Height [410] / Opacity [100%]",The Big cat arraylist moved to HUD (Arraylist: Big cat); old profiles are mapped
+Big cat window > Width [540] / Height [410] / Opacity [100%] / Background color / Text color",The arraylist (Raven and Big cat style) and notifications are in HUD
 Client,Relationships,"Friends and enemies list used by combat/render modules (friends are never targeted, enemies get priority/colors)",-,-,"Friends > Players / Enemies > Players: Name lists
 Middle click > Middle click friends [off]: Middle-click a player to add/remove them as a friend",Turned on at startup
 Client,Settings,"Global client settings: cape, theme, health display, what counts as a weapon, silent rotation look",-,Random yaw factor adds noise to every module's silent rotations (helps against too-perfect rotation checks),"Custom cape [None] / Default theme [Cherry] / Theme colors > Offset [0.5] / Time multiplier [0.5]
@@ -697,28 +696,88 @@ Extra weapons > Axe / Enchanted / Fist / Hoe / Rod / Shovel [off], Stick [on]: A
 Rotations > Rotate body [on]: Your body follows silent rotations in third person; Full body [off] = head and body both
 Rotations > Random yaw factor [0, up to 10]: Random offset added to silent yaw rotations
 Profiles > Send message on enable [on]: Chat line when a profile loads
-Resources > Open/Load fonts, Open/Load capes, Reload map data (checks Polyfrost for new Hypixel map build limits and says in chat what happened)",
-Render,Anti Shuffle,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Other,AntiCheat,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Combat,AntiKnockback,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,BHop,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,Boost,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Other,Chat Bypass,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,Dolphin,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Render,Extra Bobbing,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,Fly,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Render,Item Physics,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,Keep Sprint,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Combat,Knockback Delay,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,Long Jump,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Player,NoFall,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Combat,Reduce,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Combat,RodAimbot,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,Speed,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,Step,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Combat,TPAura,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,TargetStrafe,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,Teleport,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Player,Tower,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Movement,VClip,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
-Combat,Velocity,"TODO: describe (Feral module, Meower removed or doesn't have it)",,,,Not described yet
+Resources > Open/Load fonts, Open/Load capes, Reload map data (checks Polyfrost for new Hypixel map build limits and says in chat what happened)
+Hittable hurt time [3]: Highest hurt time at which a target counts as hittable (Displace, Backtrack)
+Aim closest point [90%]: How much Backtrack aims at the closest point of the hitbox instead of its center
+Profiles > Keep unsaved changes [off]: Keeps changes you did not save to the profile",
+Other,AntiCheat,Watches other players and tells you in chat when one looks like a cheater,OK,Client-side. Auto report sends /report by itself,"Flag interval [5 s]: Min time between alerts
+Add cheaters as enemy [off]: Marks them as enemy in Relationships
+Auto report [off] / Send party chat [off]: Sends /report or a party message for you
+Disable outside minigames [off] / Hide chat alerts [off] / Ignore teammates [off] / Should ping [off]
+Detected cheats: Autoblock, Legit scaffold, NoSlow, Nuker, Bed Nuker, Scaffold. Experimental: AimAssist, AutoClicker, Blink, FastMine, NoFall, Protocol",Can be wrong: laggy players look like cheaters.
+Combat,AntiKnockback,Removes or lowers the knockback you take by changing the velocity packet,High,Prediction (Grim Simulation / Hypixel): you don't move the way the server's knockback says,"Horizontal [0] / Vertical [0]: Percent of knockback you still take
+Disable in lobby [off]
+Cancel burning [on]: Also while you're on fire
+Cancel explosion [on]: Ignores explosion knockback
+Cancel while falling [on] / Cancel off ground [on]: No knockback at all while falling / in the air
+Damage boost [1.0x] + Boost with LMB [off]: Speed multiplier when hit (only while left click is held)",Overrides Velocity.
+Movement,BHop,Jumps and speeds you up automatically while you move,Dead,Prediction (Grim Simulation / Hypixel): faster than vanilla movement,"Mode [Strafe A]: Strafe A / Ground / 9 tick / 8 tick / 7 tick / Strafe B / Low
+Speed [2.0, 0.7-2]
+Steps [40.3] / Fast fall [off] / Strafe fix [on] (Strafe B, Low): Turn per tick, faster falling, small jump height correction
+Disable in liquid [on] / Disable while sneaking [on] / Disable while flying [on]
+Only jump when moving [on] / Rotate yaw [off] (turns you when hopping backwards)
+Damage boost > Enable [off] / Require key [off] + Enable key [comma]: Extra speed after taking damage",
+Movement,Boost,"Speeds up the game timer for a short moment, then turns itself off",High,Grim Timer (packet-rate balance),"Multiplier [2.0x, 1-3]
+Time [15 ticks, up to 80]",Turns Timer off while it runs.
+Other,Chat Bypass,Swaps letters in your messages for lookalikes so Hypixel's chat filter doesn't catch them,Med,You can still get muted when someone reports the message,Only filter known words [on]: Only changes words on the built-in list (off = every message),"Also works in /pc, /gc, /ac, /shout and private messages."
+Movement,Dolphin,Swim faster,High,Prediction (Grim Simulation / Hypixel): faster than vanilla in water,"Horizontal speed [1.0] / Vertical speed [1.0]: Up to 8
+Buoyant [off]: No sinking
+Disable while using [on] / Disable vertical while moving [off] / Forward only [on]",
+Render,Extra Bobbing,Stronger view bobbing,OK,Client-side,"Level [1.0, up to 8]",
+Movement,Fly,Lets you fly,Dead,Prediction (Grim Simulation / Hypixel): gets set back right away,"Fly [Vanilla]: Vanilla / Fast / Fast 2 / Walk (walk on air) / Hover / Damage (flight after a damage boost)
+Horizontal speed [2] / Vertical speed [2]
+Decay [159] / Boost timer [2.0x] / Boost ticks [15] / Wait for damage [off] / Use timer [off] (Damage)
+Keep-Y [off] (Walk): Stays at the height you started
+Show BPS [off] / Stop motion [off] (stops you when it turns off)",
+Render,Item Physics,Dropped items lie flat on the ground and tumble while falling,OK,Client-side,"Rotation speed [1.0, up to 5]: Tumble speed in the air",
+Movement,Keep Sprint,Lowers the slowdown you get from hitting someone while sprinting,High,Prediction (Grim Simulation / Hypixel): the server knows how much a sprint hit slows you,"Slow % [40, 0-40]: How much a hit slows you (40 = vanilla)
+Stop Sprint [on]: Extra slowdown on one axis on each hit
+Disable while jumping [off]: Vanilla slowdown in the air
+Only reduce reach hits [off]: Vanilla slowdown for hits within 3 blocks",Reduce overrides it.
+Combat,Knockback Delay,"Holds incoming packets when you get knocked back, so the knockback reaches you later",Dead,Lag based: delayed velocity and transactions,"Distance to target [6]: Only with an enemy this close
+Chance [100%] / Maximum delay [200 ms]
+Conditions > In air [on] / Looking at player [off] / Require Left mouse [off]
+Restrict held item [off] + Whitelisted items: Only while holding these",Maybe Minemen. Conflicts with inbound Blink.
+Movement,Long Jump,Throws a fireball at your feet and uses the explosion to jump far,High,"Prediction (Grim Simulation / Hypixel): the explosion knockback is real, the extra motion added to it is not","Mode [Float]: Float / Boost / Launch (straight up and forward)
+Horizontal boost [1.7] (Float, Boost) / Vertical motion [0.4-0.9] / Motion decay [17] (Float)
+Activation time (v) [45 ticks] / Activation time (h) [2 ticks] (Launch): How long it pushes you up / forward
+Manual [off]: You throw the fireball yourself; Only while velocity enabled [off] and Disable key [space] go with it
+Allow strafe [off] / Invert yaw [on] (Float, Boost): Steer in the air / throw it behind you
+Stop movement [off] / Hide explosion [off] / Spoof item [off]
+Vertical key [space] (Float)",Doesn't throw at 3 health or less.
+Player,NoFall,Prevents fall damage by faking being on the ground,High,Grim NoFall/GroundSpoof: on-ground packets while in the air,"Mode [Packet A]: Spoof (always on ground) / NoGround (never on ground) / Packet A / Packet B (ground packets while falling, with the game slowed down)
+Minimum fall distance [3] (Packet A, Packet B)
+Disable adventure [off] / Ignore void [on]",
+Combat,Reduce,Changes how much your own speed drops when you hit someone (vanilla: 40% lost),High,Prediction (Grim Simulation / Hypixel): the server knows how much a sprint hit slows you,"Attack reduction % [60, 60-100]: Percent of your speed you lose on a hit (lower knockback when trading hits)
+Chance [100%]: How often it applies, otherwise vanilla",Overrides Keep Sprint.
+Combat,RodAimbot,"When you throw a fishing rod, silently aims it at a player in range",Med,Rotation checks (silent snap on the throw),"FOV [180] / Distance [6]: Which players it aims at
+Predicted ticks [5]: Leads moving targets by this much
+Aim invis [off] / Ignore teammates [off]",
+Movement,Speed,Moves you faster on the ground,Dead,Prediction (Grim Simulation / Hypixel): faster than vanilla movement,"Speed [Vanilla]: Vanilla (multiplier) or Float (fixed speeds with a small height offset)
+Multiplier [1.2x, 1-1.5] (Vanilla)
+Only forward [off] / Only strafe [off]",
+Movement,Step,Walks up full blocks without jumping,High,Sends the positions of a jump in one tick: Timer and prediction checks,"Delay [150 ms]: Min time between steps
+Timer [off]: Slows the game for a tick after a step to make up for the extra packets
+Speed check [off]: Off while BHop is on",
+Combat,TPAura,Teleports you next to players in range and attacks them,Dead,Teleporting gets set back right away,"Range [0, up to 50]: Has to be above 0 or it turns itself off
+Weapon only [off]",
+Movement,TargetStrafe,Circles around KillAura's target while you hold W,High,Movement direction not matching your rotation (worse with BHop/Speed),"Radius [1.5] / Range [4]: Circle size / how close the target has to be
+Yaw offset [45] / Steps [60]: Angle to the target / max turn per tick
+Held bind [middle mouse]: Only while held (none = always)
+Avoid void [on] / Reverse on collision [on] / Strafe behind target [off] / Render path [off]",Only works with KillAura.
+Movement,Teleport,Teleports you to the block you look at (up to 150 blocks),Dead,Gets set back right away,"Right click teleport [on]: On right click; off = once when you turn the module on
+Highlight target [on] / Highlight path [off]
+Instant [off]: One jump instead of a path of packets",
+Player,Tower,Settings for building straight up or diagonally up with Scaffold while you hold jump,High,"Faster upward movement than vanilla jumping (prediction), place rate","Mode [Vanilla]: Vanilla / Normal / Fly / 2 / 2.3 / 2.5 / 4 / 5 / 6 tick / Drop / Stairs
+Speed [1.2] / Diagonal speed [1.2, lowest = off] / Speed boost [1.3] (with a speed potion)
+Slowed speed [1.0] / Slowed ticks [0] / Skip slow with fast scaffold [off]: Slows you after towering
+Allow sprinting [off] / Disable bhop [off] / Disable safewalk [off]
+Disable in liquid [on] / Disable while collided [off] / Disable while hurt [off] / Only while right clicking [off]
+Setback recovery [off]: Pauses for 2 seconds after a setback
+Tower centered [off] (Stairs)",Can't be turned on by itself: use Tower in Scaffold.
+Movement,VClip,Teleports you up or down once,Dead,Gets set back right away,"Distance [3, -20 to 20]
+Send message [on]",
+Combat,Velocity,Lowers the knockback you take by a percentage,High,Prediction (Grim Simulation / Hypixel): any horizontal or vertical value under 100% is a velocity mismatch,"Horizontal [90%] / Vertical [100%]: How much knockback you keep
+Chance [100%]: How often it applies
+Attack after knockback [on]: Holds your attacks until the end of the tick so the hit slowdown applies to knockback from that tick
+Only while targeting [off] / Disable while holding S [off]",Does nothing while AntiKnockback is on.

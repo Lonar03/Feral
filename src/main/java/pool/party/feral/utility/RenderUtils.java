@@ -52,6 +52,7 @@ import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL20;
 import org.lwjgl.util.glu.GLU;
 import pool.party.feral.Feral;
 import pool.party.feral.clickgui.ClickGui;
@@ -162,7 +163,7 @@ public class RenderUtils implements IMinecraftInstance {
         GlStateManager.enableBlend();
         GlStateManager.disableCull();
         GlStateManager.depthMask(false);
-        GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
         float red = (color >> 16 & 0xFF) / 255.0F;
         float green = (color >> 8 & 0xFF) / 255.0F;
         float blue = (color & 0xFF) / 255.0F;
@@ -171,7 +172,7 @@ public class RenderUtils implements IMinecraftInstance {
         double minZ = z + 0.5 - width;
         double maxZ = z + 0.5 + width;
         double top = y + height;
-        renderer.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        renderer.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         renderer.vertex(minX, top, minZ).color(red, green, blue, alpha).nextVertex();
         renderer.vertex(minX, y, minZ).color(red, green, blue, alpha).nextVertex();
         renderer.vertex(maxX, y, minZ).color(red, green, blue, alpha).nextVertex();
@@ -304,7 +305,7 @@ public class RenderUtils implements IMinecraftInstance {
 
         if (wasEnabled) {
             ((Buffer) SCISSOR_PUSH_BUF).clear();
-            GL11.glGetInteger(3088, SCISSOR_PUSH_BUF);
+            GL11.glGetInteger(GL11.GL_SCISSOR_BOX, SCISSOR_PUSH_BUF);
             saved[0] = 1;
             saved[1] = SCISSOR_PUSH_BUF.get(0);
             saved[2] = SCISSOR_PUSH_BUF.get(1);
@@ -496,7 +497,7 @@ public class RenderUtils implements IMinecraftInstance {
             Tesselator ts = Tesselator.getInstance();
             BufferBuilder vb = ts.getBuffer();
             if (shade) {
-                vb.begin(7, DefaultVertexFormat.POSITION_COLOR);
+                vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
                 if (faces.contains(Direction.DOWN)) {
                     vb.vertex(xPos, yPos, zPos).color(r, g, b, shadeA).nextVertex();
                     vb.vertex(maxX, yPos, zPos).color(r, g, b, shadeA).nextVertex();
@@ -544,7 +545,7 @@ public class RenderUtils implements IMinecraftInstance {
 
             if (outline) {
                 GL11.glColor4f(r, g, b, outlineA);
-                vb.begin(1, DefaultVertexFormat.POSITION);
+                vb.begin(GL11.GL_LINES, DefaultVertexFormat.POSITION);
                 if (faces.contains(Direction.DOWN)) {
                     vb.vertex(xPos, yPos, zPos).nextVertex();
                     vb.vertex(maxX, yPos, zPos).nextVertex();
@@ -674,13 +675,13 @@ public class RenderUtils implements IMinecraftInstance {
         Tesselator ts = Tesselator.getInstance();
         BufferBuilder wr = ts.getBuffer();
         if (overlay) {
-            wr.begin(7, DefaultVertexFormat.POSITION_COLOR);
+            wr.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
             drawBoxFaceVertices(wr, face, box, overlayColor, overlayColor);
             ts.end();
         }
 
         if (outline) {
-            wr.begin(2, DefaultVertexFormat.POSITION_COLOR);
+            wr.begin(GL11.GL_LINE_LOOP, DefaultVertexFormat.POSITION_COLOR);
             drawBoxFaceVertices(wr, face, box, outlineColor, outlineColor);
             ts.end();
         }
@@ -895,9 +896,9 @@ public class RenderUtils implements IMinecraftInstance {
             BufferBuilder getWorldRenderer = getInstance.getBuffer();
             GlStateManager.enableBlend();
             GlStateManager.disableTexture();
-            GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+            GlStateManager.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
             glColor(n5, n6);
-            getWorldRenderer.begin(6, DefaultVertexFormat.POSITION);
+            getWorldRenderer.begin(GL11.GL_TRIANGLE_FAN, DefaultVertexFormat.POSITION);
 
             for (int i = 0; i < n4; i++) {
                 double n10 = (Math.PI * 2) * i / n4 + Math.toRadians(180.0);
@@ -965,7 +966,7 @@ public class RenderUtils implements IMinecraftInstance {
     public static void drawBoundingBox(Box abb, float r, float g, float b, float a) {
         Tesselator ts = Tesselator.getInstance();
         BufferBuilder vb = ts.getBuffer();
-        vb.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.minX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
@@ -975,7 +976,7 @@ public class RenderUtils implements IMinecraftInstance {
         vb.vertex(abb.minX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
         ts.end();
-        vb.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.maxX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
@@ -985,7 +986,7 @@ public class RenderUtils implements IMinecraftInstance {
         vb.vertex(abb.maxX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
         ts.end();
-        vb.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.minX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
@@ -995,7 +996,7 @@ public class RenderUtils implements IMinecraftInstance {
         vb.vertex(abb.maxX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         ts.end();
-        vb.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.minX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
@@ -1005,7 +1006,7 @@ public class RenderUtils implements IMinecraftInstance {
         vb.vertex(abb.maxX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         ts.end();
-        vb.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.minX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
@@ -1015,7 +1016,7 @@ public class RenderUtils implements IMinecraftInstance {
         vb.vertex(abb.maxX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         ts.end();
-        vb.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.minX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
@@ -1045,7 +1046,7 @@ public class RenderUtils implements IMinecraftInstance {
         GlStateManager.pushMatrix();
         GlStateManager.translated(xPos, yPos, zPos);
         GlStateManager.enableBlend();
-        GlStateManager.blendFunc(770, 771);
+        GlStateManager.blendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         GlStateManager.disableTexture();
         GlStateManager.disableCull();
         GlStateManager.disableDepthTest();
@@ -1080,7 +1081,7 @@ public class RenderUtils implements IMinecraftInstance {
         int[] vertexData = quad.getVertices();
         int vertexCount = 4;
         int intsPerVertex = vertexData.length / 4;
-        wr.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        wr.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
 
         for (int i = 0; i < 4; i++) {
             int baseIndex = i * intsPerVertex;
@@ -1211,10 +1212,7 @@ public class RenderUtils implements IMinecraftInstance {
                 }
 
                 int c = Utils.getChroma(2L, d);
-                float r2 = (c >> 16 & 0xFF) / 255.0F;
-                float g2 = (c >> 8 & 0xFF) / 255.0F;
-                float b2 = (c & 0xFF) / 255.0F;
-                GL11.glColor3f(r2, g2, b2);
+                glColor(c, 1.0F);
             }
 
             double angle = (Math.PI * 2) * i / sides + Math.toRadians(180.0);
@@ -1252,7 +1250,11 @@ public class RenderUtils implements IMinecraftInstance {
     }
 
     public static void drawFilledCaret(double size, int color) {
-        GL11.glPushAttrib(24837);
+        GL11.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT
+                | GL11.GL_ENABLE_BIT
+                | GL11.GL_DEPTH_BUFFER_BIT
+                | GL11.GL_LINE_BIT
+                | GL11.GL_CURRENT_BIT);
 
         try {
             GL11.glEnable(GL11.GL_BLEND);
@@ -1263,11 +1265,7 @@ public class RenderUtils implements IMinecraftInstance {
             GL11.glDisable(GL11.GL_CULL_FACE);
             GL11.glEnable(GL11.GL_LINE_SMOOTH);
             GL11.glLineWidth(1.0F);
-            GL11.glColor4f(
-                    (color >> 16 & 0xFF) / 255.0F,
-                    (color >> 8 & 0xFF) / 255.0F,
-                    (color & 0xFF) / 255.0F,
-                    (color >>> 24 & 0xFF) / 255.0F);
+            glColor(color, (color >> 24 & 0xFF) / 255.0F);
             GL11.glBegin(GL11.GL_TRIANGLE_FAN);
             GL11.glVertex2d(0.0, -size);
             GL11.glVertex2d(-size, size);
@@ -1399,11 +1397,11 @@ public class RenderUtils implements IMinecraftInstance {
             BufferBuilder worldrenderer = tessellator.getBuffer();
             GlStateManager.enableBlend();
             GlStateManager.disableTexture();
-            GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+            GlStateManager.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
             GL11.glEnable(GL11.GL_LINE_SMOOTH);
             glColor(color, a);
             double rad180 = Math.toRadians(180.0);
-            worldrenderer.begin(6, DefaultVertexFormat.POSITION);
+            worldrenderer.begin(GL11.GL_TRIANGLE_FAN, DefaultVertexFormat.POSITION);
 
             for (int i = 0; i < sides; i++) {
                 double angle = (Math.PI * 2) * i / sides + rad180;
@@ -1447,12 +1445,12 @@ public class RenderUtils implements IMinecraftInstance {
     }
 
     public static void bindTexture(int texture) {
-        GL11.glBindTexture(3553, texture);
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
     }
 
     public static void setAlphaLimit(float limit) {
         GlStateManager.enableAlphaTest();
-        GlStateManager.alphaFunc(516, (float) (limit * 0.01));
+        GlStateManager.alphaFunc(GL11.GL_GREATER, (float) (limit * 0.01));
     }
 
     public static Color interpolateColorC(Color color1, Color color2, float amount) {
@@ -1477,9 +1475,9 @@ public class RenderUtils implements IMinecraftInstance {
     }
 
     public static Vec3d convertTo2D(int scaleFactor, double x, double y, double z) {
-        GL11.glGetFloat(2982, MODELVIEW);
-        GL11.glGetFloat(2983, PROJECTION);
-        GL11.glGetInteger(2978, VIEWPORT);
+        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, MODELVIEW);
+        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, PROJECTION);
+        GL11.glGetInteger(GL11.GL_VIEWPORT, VIEWPORT);
         boolean result =
                 GLU.gluProject((float) x, (float) y, (float) z, MODELVIEW, PROJECTION, VIEWPORT, SCREEN_COORDS);
         return result
@@ -1500,9 +1498,9 @@ public class RenderUtils implements IMinecraftInstance {
         ((Buffer) context.modelView).clear();
         ((Buffer) context.projection).clear();
         ((Buffer) context.viewport).clear();
-        GL11.glGetFloat(2982, context.modelView);
-        GL11.glGetFloat(2983, context.projection);
-        GL11.glGetInteger(2978, context.viewport);
+        GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, context.modelView);
+        GL11.glGetFloat(GL11.GL_PROJECTION_MATRIX, context.projection);
+        GL11.glGetInteger(GL11.GL_VIEWPORT, context.viewport);
         ((Buffer) context.modelView).rewind();
         ((Buffer) context.projection).rewind();
         ((Buffer) context.viewport).rewind();
@@ -1651,17 +1649,17 @@ public class RenderUtils implements IMinecraftInstance {
         GlStateManager.disableTexture();
         GlStateManager.enableBlend();
         GlStateManager.disableAlphaTest();
-        GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-        GlStateManager.shadeModel(7425);
+        GlStateManager.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+        GlStateManager.shadeModel(GL11.GL_SMOOTH);
         Tesselator tessellator = Tesselator.getInstance();
         BufferBuilder wr = tessellator.getBuffer();
-        wr.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        wr.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         wr.vertex(left, bottom, 0.0).color(lr, lg, lb, la).nextVertex();
         wr.vertex(right, bottom, 0.0).color(rr, rg, rb, ra).nextVertex();
         wr.vertex(right, top, 0.0).color(rr, rg, rb, ra).nextVertex();
         wr.vertex(left, top, 0.0).color(lr, lg, lb, la).nextVertex();
         tessellator.end();
-        GlStateManager.shadeModel(7424);
+        GlStateManager.shadeModel(GL11.GL_FLAT);
         GlStateManager.disableBlend();
         GlStateManager.enableAlphaTest();
         GlStateManager.enableTexture();
@@ -1767,8 +1765,8 @@ public class RenderUtils implements IMinecraftInstance {
                 renderScale = renderPixelSize / 16.0;
                 double screenX = Math.round(centerX - renderPixelSize * 0.5);
                 double screenY = Math.round(centerY - renderPixelSize * 0.5);
-                int previousMatrixMode = GL11.glGetInteger(2976);
-                int previousProgram = GLX.usePostProcess ? GL11.glGetInteger(35725) : 0;
+                int previousMatrixMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
+                int previousProgram = GLX.usePostProcess ? GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM) : 0;
                 float previousBrightnessX = ClientPlatform.lastBrightnessX();
                 float previousBrightnessY = ClientPlatform.lastBrightnessY();
                 float previousZLevel = mc.getItemRenderer().zOffset;
@@ -1778,7 +1776,7 @@ public class RenderUtils implements IMinecraftInstance {
                 boolean modelViewPushed = false;
                 if (scissorEnabled) {
                     ((Buffer) GUI_ITEM_SCISSOR).clear();
-                    GL11.glGetInteger(3088, GUI_ITEM_SCISSOR);
+                    GL11.glGetInteger(GL11.GL_SCISSOR_BOX, GUI_ITEM_SCISSOR);
                 }
 
                 try {
@@ -1791,13 +1789,13 @@ public class RenderUtils implements IMinecraftInstance {
                     prepareGuiItemRenderState();
                     GlStateManager.depthMask(true);
                     GlStateManager.clear(256);
-                    GlStateManager.matrixMode(5889);
+                    GlStateManager.matrixMode(GL11.GL_PROJECTION);
                     GlStateManager.pushMatrix();
                     projectionPushed = true;
                     GlStateManager.loadIdentity();
                     GlStateManager.ortho(
                             0.0, viewportWidth / renderScale, viewportHeight / renderScale, 0.0, 1000.0, 3000.0);
-                    GlStateManager.matrixMode(5888);
+                    GlStateManager.matrixMode(GL11.GL_MODELVIEW);
                     GlStateManager.pushMatrix();
                     modelViewPushed = true;
                     GlStateManager.loadIdentity();
@@ -1813,12 +1811,12 @@ public class RenderUtils implements IMinecraftInstance {
                     Lighting.turnOff();
                     GLX.multiTexCoord2f(GLX.GL_TEXTURE1, previousBrightnessX, previousBrightnessY);
                     if (modelViewPushed) {
-                        GlStateManager.matrixMode(5888);
+                        GlStateManager.matrixMode(GL11.GL_MODELVIEW);
                         GlStateManager.popMatrix();
                     }
 
                     if (projectionPushed) {
-                        GlStateManager.matrixMode(5889);
+                        GlStateManager.matrixMode(GL11.GL_PROJECTION);
                         GlStateManager.popMatrix();
                     }
 
@@ -1869,7 +1867,7 @@ public class RenderUtils implements IMinecraftInstance {
         GlStateManager.disableTexture();
         Tesselator tess = Tesselator.getInstance();
         BufferBuilder wr = tess.getBuffer();
-        wr.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        wr.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         wr.vertex(xPos + 2, yPos + 15, 0.0).color(0.0F, 0.0F, 0.0F, 1.0F).nextVertex();
         wr.vertex(xPos + 2, yPos + 16, 0.0).color(0.0F, 0.0F, 0.0F, 1.0F).nextVertex();
         wr.vertex(xPos + 15, yPos + 16, 0.0).color(0.0F, 0.0F, 0.0F, 1.0F).nextVertex();
@@ -1878,7 +1876,7 @@ public class RenderUtils implements IMinecraftInstance {
         float r = (barColor >> 16 & 0xFF) / 255.0F;
         float g = (barColor >> 8 & 0xFF) / 255.0F;
         float b = (barColor & 0xFF) / 255.0F;
-        wr.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        wr.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         wr.vertex(xPos + 2, yPos + 15, 0.0).color(r, g, b, 1.0F).nextVertex();
         wr.vertex(xPos + 2, yPos + 16, 0.0).color(r, g, b, 1.0F).nextVertex();
         wr.vertex(xPos + 2 + barWidth, yPos + 16, 0.0).color(r, g, b, 1.0F).nextVertex();
@@ -1922,9 +1920,9 @@ public class RenderUtils implements IMinecraftInstance {
         GlStateManager.depthMask(false);
         GlStateManager.enableTexture();
         GlStateManager.enableAlphaTest();
-        GlStateManager.alphaFunc(516, 0.1F);
+        GlStateManager.alphaFunc(GL11.GL_GREATER, 0.1F);
         GlStateManager.enableBlend();
-        GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
         GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
     }
 
@@ -1932,9 +1930,9 @@ public class RenderUtils implements IMinecraftInstance {
         GlStateManager.disableLighting();
         GlStateManager.enableTexture();
         GlStateManager.enableAlphaTest();
-        GlStateManager.alphaFunc(516, 0.1F);
+        GlStateManager.alphaFunc(GL11.GL_GREATER, 0.1F);
         GlStateManager.enableBlend();
-        GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
         GlStateManager.enableDepthTest();
         GlStateManager.depthMask(true);
         GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
@@ -2102,11 +2100,7 @@ public class RenderUtils implements IMinecraftInstance {
             boolean depthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
             prepareGuiTextureRenderState();
             mc.getTextureManager().bind(texture);
-            float a = (argbColor >>> 24 & 0xFF) / 255.0F;
-            float r = (argbColor >> 16 & 0xFF) / 255.0F;
-            float g = (argbColor >> 8 & 0xFF) / 255.0F;
-            float b = (argbColor & 0xFF) / 255.0F;
-            GlStateManager.color4f(r, g, b, a);
+            setColor(argbColor);
             GL11.glPushMatrix();
             GL11.glTranslatef(x, y, 0.0F);
             GuiElement.drawTexture(0, 0, 0.0F, 0.0F, size, size, size, size);
@@ -2245,7 +2239,7 @@ public class RenderUtils implements IMinecraftInstance {
     public static void beginRect() {
         GlStateManager.enableBlend();
         GlStateManager.disableTexture();
-        GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+        GlStateManager.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
     }
 
     public static void rawRect(float f, float f2, float f3, float f4, int n) {
@@ -2265,14 +2259,10 @@ public class RenderUtils implements IMinecraftInstance {
             f4 = t;
         }
 
-        float a = (n >>> 24) / 255.0F;
-        float r = (n >> 16 & 0xFF) / 255.0F;
-        float g = (n >> 8 & 0xFF) / 255.0F;
-        float b = (n & 0xFF) / 255.0F;
-        GlStateManager.color4f(r, g, b, a);
+        setColor(n);
         Tesselator tessellator = Tesselator.getInstance();
         BufferBuilder wr = tessellator.getBuffer();
-        wr.begin(7, DefaultVertexFormat.POSITION);
+        wr.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION);
         wr.vertex(f, f4, 0.0).nextVertex();
         wr.vertex(f3, f4, 0.0).nextVertex();
         wr.vertex(f3, f2, 0.0).nextVertex();
@@ -2314,7 +2304,7 @@ public class RenderUtils implements IMinecraftInstance {
             mc.getTextureManager().get(TextureAtlas.BLOCKS_LOCATION).pushFilter(false, false);
             GlStateManager.enableRescaleNormal();
             GlStateManager.enableBlend();
-            GlStateManager.blendFunc(770, 771);
+            GlStateManager.blendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
             resetColor();
             drawGuiItemModel(renderItem, stack, model, x, y);
             GlStateManager.disableBlend();
@@ -2530,17 +2520,17 @@ public class RenderUtils implements IMinecraftInstance {
         GlStateManager.disableTexture();
         GlStateManager.enableBlend();
         GlStateManager.disableAlphaTest();
-        GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-        GlStateManager.shadeModel(7425);
+        GlStateManager.blendFuncSeparate(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ZERO);
+        GlStateManager.shadeModel(GL11.GL_SMOOTH);
         Tesselator tessellator = Tesselator.getInstance();
         BufferBuilder wr = tessellator.getBuffer();
-        wr.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        wr.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         wr.vertex(x2, y, 0.0).color(r, g, b, a).nextVertex();
         wr.vertex(x, y, 0.0).color(r, g, b, a).nextVertex();
         wr.vertex(x, y2, 0.0).color(r2, g2, b2, a2).nextVertex();
         wr.vertex(x2, y2, 0.0).color(r2, g2, b2, a2).nextVertex();
         tessellator.end();
-        GlStateManager.shadeModel(7424);
+        GlStateManager.shadeModel(GL11.GL_FLAT);
         GlStateManager.disableBlend();
         GlStateManager.enableAlphaTest();
         GlStateManager.enableTexture();

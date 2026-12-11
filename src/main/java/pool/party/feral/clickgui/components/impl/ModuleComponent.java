@@ -15,6 +15,7 @@ import pool.party.feral.Feral;
 import pool.party.feral.clickgui.ClickGui;
 import pool.party.feral.clickgui.components.Component;
 import pool.party.feral.module.Module;
+import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.impl.client.Gui;
 import pool.party.feral.module.setting.Setting;
 import pool.party.feral.module.setting.impl.BlockListSetting;
@@ -354,6 +355,9 @@ public class ModuleComponent extends Component {
                 - titleRenderer.getStringWidth(title) / 2.0F;
         float textY = this.categoryComponent.getY() + this.yPos + (16f - titleRenderer.getFontHeight()) / 2f;
         titleRenderer.drawString(title, textX, textY, button_rgb, true);
+        if (Dial.isLinked(this.mod)) {
+            drawDialMark(this.categoryComponent.getX() + 3.0F, this.categoryComponent.getY() + this.yPos + 8.0F);
+        }
         if (scissorRequired) {
             Window sr = new Window(Minecraft.getInstance());
             int scale = sr.getScale();
@@ -459,6 +463,9 @@ public class ModuleComponent extends Component {
             }
 
             return true;
+        } else if (this.overModuleName(x, y) && mouse == 2) {
+            Dial.toggleLink(this.mod);
+            return true;
         } else if (this.overModuleName(x, y) && mouse == 1) {
             float currentHeight =
                     this.smoothTimer != null ? this.smoothingY : (this.isOpened ? this.getHeightF() : 16.0F);
@@ -524,6 +531,11 @@ public class ModuleComponent extends Component {
         this.smoothingY = finalHeight;
         this.animationStartY = finalHeight;
         this.animationTargetY = finalHeight;
+    }
+
+    /** Dot in front of everything that's linked to the Dial. */
+    static void drawDialMark(float x, float centerY) {
+        RenderUtils.drawRoundedRectangle(x, centerY - 1.5F, x + 3.0F, centerY + 1.5F, 3.0F, Dial.LINK_COLOR);
     }
 
     public boolean overModuleName(int x, int y) {

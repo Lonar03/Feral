@@ -472,4 +472,11 @@ public final class BuilderPlacer {
                 BuilderPlacer::isFullBlock,
                 stack -> ((BlockItem) stack.getItem()).getBlock().getMiningTime(mc.world, BlockPos.ORIGIN));
     }
+
+    /** The softest full block in the hotbar, keeps the hard blocks for defending */
+    public static int softestSlot() {
+        return Utils.bestHotbarSlot(
+                BuilderPlacer::isFullBlock,
+                stack -> -((BlockItem) stack.getItem()).getBlock().getMiningTime(mc.world, BlockPos.ORIGIN));
+    }
 }

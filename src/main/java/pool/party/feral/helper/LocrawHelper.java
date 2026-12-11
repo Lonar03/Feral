@@ -155,20 +155,21 @@ public class LocrawHelper {
         }
     }
 
-    @ForgeEvents.SubscribeEvent
+    /** Also reads replies a script already hid, those only don't count as the answer to our own /locraw. */
+    @ForgeEvents.SubscribeEvent(receiveCanceled = true)
     public void onChat(ForgeEvents.ClientChatReceivedEvent e) {
         if (e.type == 2 || e.message == null) {
             return;
         }
         String plain = Utils.stripColor(e.message.getString()).trim();
         if (plain.startsWith("{") && plain.contains("\"server\"")) {
-            if (parseLocraw(plain) && locrawPending) {
+            if (parseLocraw(plain) && locrawPending && !e.isCanceled()) {
                 locrawPending = false;
                 e.setCanceled(true);
             }
             return;
         }
-        if (mapPending) {
+        if (mapPending && !e.isCanceled()) {
             HypixelMaps.MapInfo info = HypixelMaps.findInText(plain, null);
             if (info != null) {
                 mapPending = false;

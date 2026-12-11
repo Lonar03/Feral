@@ -31,6 +31,7 @@ import pool.party.feral.clickgui.components.impl.CategoryComponent;
 import pool.party.feral.event.PostProfileLoadEvent;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
+import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.impl.client.Gui;
 import pool.party.feral.module.impl.client.Relationships;
 import pool.party.feral.module.impl.client.Settings;
@@ -323,6 +324,8 @@ public class ProfileManager implements IMinecraftInstance {
             moduleInformation.addProperty("posY", ((TeamHUD) module).posY);
         } else if (module instanceof pool.party.feral.module.impl.client.Keystrokes) {
             ((pool.party.feral.module.impl.client.Keystrokes) module).saveProfileData(moduleInformation);
+        } else if (module instanceof Dial) {
+            ((Dial) module).saveProfileData(moduleInformation);
         } else if (module instanceof PotionHUD) {
             PotionHUD potionHUD = (PotionHUD) module;
             moduleInformation.addProperty("posX", potionHUD.getPosX());
@@ -513,6 +516,7 @@ public class ProfileManager implements IMinecraftInstance {
         }
 
         RavenProfileCompat.moveHudSettings(loadedModuleData);
+        ModuleManager.dial.loadProfileData(loadedModuleData.get(ModuleManager.dial));
 
         if (!loadedRelationshipsState && ModuleManager.relationships != null && Feral.playerRelationsManager != null) {
             ProfileManager.RequestedModuleState relationshipsState =

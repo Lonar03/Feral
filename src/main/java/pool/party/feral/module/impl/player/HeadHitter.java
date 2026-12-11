@@ -41,6 +41,7 @@ public class HeadHitter extends Module {
     private final ButtonSetting swing;
     private final ButtonSetting noJumpDelay;
     private final ButtonSetting gridRotations;
+    private final ButtonSetting softestFirst;
 
     private final BuilderPlacer placer = new BuilderPlacer();
     private boolean checkedEarlyJump;
@@ -60,6 +61,7 @@ public class HeadHitter extends Module {
         this.registerSetting(this.render = new ButtonSetting("Render", true));
         this.registerSetting(this.noJumpDelay = new ButtonSetting("No jump delay", true));
         this.registerSetting(this.gridRotations = new ButtonSetting("Keep movement direction", true));
+        this.registerSetting(this.softestFirst = new ButtonSetting("Softest blocks first", true));
     }
 
     @Override
@@ -111,7 +113,12 @@ public class HeadHitter extends Module {
         this.placer.swing = this.swing.isToggled();
         this.updateBuild();
         Float grid = this.gridRotations.isToggled() ? this.movementYaw() : null;
-        boolean placed = this.placer.tick(this.target, 0, BuilderPlacer::hardestSlot, grid != null ? 8.0F : 4.0F, grid);
+        boolean placed = this.placer.tick(
+                this.target,
+                0,
+                this.softestFirst.isToggled() ? BuilderPlacer::softestSlot : BuilderPlacer::hardestSlot,
+                grid != null ? 8.0F : 4.0F,
+                grid);
     }
 
     @SubscribeEvent(priority = EventPriority.LOW)
