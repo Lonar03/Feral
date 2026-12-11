@@ -2,8 +2,12 @@ package pool.party.feral.module.impl.movement;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.living.player.Input;
 import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.client.gui.screen.Screen;
@@ -21,12 +25,16 @@ import net.minecraft.network.packet.Packet;
 import net.minecraft.network.packet.c2s.play.ClientStatusC2SPacket;
 import net.minecraft.network.packet.c2s.play.CloseInventoryMenuC2SPacket;
 import net.minecraft.network.packet.c2s.play.InventoryMenuClickSlotC2SPacket;
+import org.lwjgl.input.Mouse;
 import pool.party.feral.Feral;
 import pool.party.feral.clickgui.BigCatGui;
 import pool.party.feral.clickgui.ClickGui;
 import pool.party.feral.event.GuiUpdateEvent;
+import pool.party.feral.event.JumpEvent;
 import pool.party.feral.event.PostPlayerInputEvent;
 import pool.party.feral.event.PreInputEvent;
+import pool.party.feral.event.PreMotionEvent;
+import pool.party.feral.event.PrePlayerMovementInputEvent;
 import pool.party.feral.event.PreUpdateEvent;
 import pool.party.feral.event.SendPacketEvent;
 import pool.party.feral.helper.KeyInputTracker;
@@ -35,10 +43,12 @@ import pool.party.feral.mixin.impl.accessor.IAccessorKeyBinding;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.player.AutoToss;
+import pool.party.feral.module.impl.player.InvManager;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.GroupSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents.EventPriority;
+import pool.party.feral.platform.ornithe.ForgeEvents.GuiScreenEvent.MouseInputEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.WorldEvent.Unload;
 import pool.party.feral.utility.PacketUtils;
@@ -60,6 +70,8 @@ public class InvWalk extends Module {
     private static final int DRAG_CLICK = 5;
     private static final int HYPIXEL_CLOSE_DELAY = 3;
     private static final int HOTBAR_SWAP_CLOSE_DELAY = 1;
+    // At N+2, a full player tick has elapsed since a packet sent at N.
+    private static final int MANAGED_PACKET_GAP = 2;
     private static final int CONTAINER_LOCK_TICKS = 8;
     private static final int FORWARD_BACK_KEYS = 0b00011;
     private static final int LEFT_RIGHT_KEYS = 0b01100;
@@ -85,12 +97,19 @@ public class InvWalk extends Module {
 
     private final Deque<TimedPacket> outgoing = new ArrayDeque<>();
     private final List<TimedPacket> cachedOpens = new ArrayList<>();
+    private final Set<Packet<?>> seenMenuPackets =
+            Collections.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
     private LocalClientPlayerEntity player;
     private InventoryMenu clickMenu;
     private ClientStatusC2SPacket openStatus;
     private CloseInventoryMenuC2SPacket playerClose;
     private InventoryMenuScreen requestedCloseScreen;
     private boolean serverInventoryOpen;
+    private boolean managedInventoryOpen;
+    private Screen managedScreen;
+    private long mouseInputUntil;
+    private int managedPacketTick;
+    private int managedResumeTick;
     private int activeMode = LEGIT;
     private int tick;
     private int closeDelayTicks = -1;
@@ -162,19 +181,38 @@ public class InvWalk extends Module {
                         && !this.hypixelBurstActive();
     }
 
+    public boolean isManagingInventory() {
+        return this.isEnabled() && this.managedInventoryOpen;
+    }
+
+    public boolean hasPendingInventoryInput() {
+        return KeyInputTracker.isPhysicallyDown(-100)
+                || KeyInputTracker.isPhysicallyDown(-99)
+                || Minecraft.getTime() < this.mouseInputUntil;
+    }
+
+    private void beginManagedInventory() {
+        this.managedInventoryOpen = this.serverInventoryOpen = true;
+        this.managedPacketTick = this.tick;
+        this.clickMenu = this.player.playerMenu;
+        this.cachedOpens.clear();
+        this.lockInput();
+        this.clearMovementInput();
+    }
+
     public boolean handleCloseKey(InventoryMenuScreen screen, int keyCode) {
         if (!this.isEnabled()
-                || !this.mode.is(HYPIXEL)
                 || !(screen instanceof SurvivalInventoryScreen)
                 || !this.bindPlayer()
                 || screen.menu != this.player.playerMenu
                 || automationOwnsInventory()) return false;
-        if (this.hypixelBurstActive()) {
+        if (this.mode.is(HYPIXEL) && this.hypixelBurstActive()) {
             this.requestedCloseScreen = screen;
             return true;
         }
-        // Vanilla continues to the drop binding after processing the inventory close key.
-        if (keyCode != mc.options.dropKey.getKeyCode()) return false;
+        // Consume a managed close key before vanilla can run another slot action bound to it.
+        if (!this.managedInventoryOpen && (!this.mode.is(HYPIXEL) || keyCode != mc.options.dropKey.getKeyCode()))
+            return false;
         this.player.closeMenu();
         return true;
     }
@@ -189,6 +227,18 @@ public class InvWalk extends Module {
         if (this.bindPlayer()) this.updateScreen(event.screen);
     }
 
+    @SubscribeEvent
+    public void onInventoryMouseInput(MouseInputEvent.Pre event) {
+        if (this.managedInventoryOpen
+                && event.gui == mc.screen
+                && event.gui instanceof SurvivalInventoryScreen
+                && Mouse.getEventButton() == 0
+                && Mouse.getEventButtonState()) {
+            // Vanilla can turn a left press into a double-click for the next 250 ms.
+            this.mouseInputUntil = Minecraft.getTime() + 250L;
+        }
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGHEST)
     public void onPreInput(PreInputEvent event) {
         if (this.bindPlayer()) this.updateScreen(mc.screen);
@@ -201,32 +251,60 @@ public class InvWalk extends Module {
         this.updateMode();
         this.tick++;
 
-        if (this.endOfWindow()) this.clearWindow();
+        this.discardEndedWindow();
+        if (this.managedInventoryOpen) this.managedScreen = mc.screen;
         if (automationOwnsInventory()) this.handOffPlayerMenu();
         this.tickQueue();
+        this.closeManagedInventory();
         this.updateKeys();
         if (this.containerLockTicks > 0) this.containerLockTicks--;
     }
 
     @SubscribeEvent(priority = EventPriority.LAST)
     public void onInput(PostPlayerInputEvent event) {
-        if (!this.inputLocked || !this.currentPlayer() || this.player.input == null) return;
         // A click lock also has to hold against movement added by other input listeners.
+        if (this.inputLocked && this.currentPlayer()) this.clearMovementInput();
+    }
+
+    @SubscribeEvent(priority = EventPriority.LAST)
+    public void onJump(JumpEvent event) {
+        if (event.entity == this.player && this.locksManagedMovement()) event.setCanceled(true);
+    }
+
+    @SubscribeEvent(priority = EventPriority.LAST)
+    public void onTravel(PrePlayerMovementInputEvent event) {
+        if (!this.locksManagedMovement()) return;
+        event.forward = 0.0F;
+        event.strafe = 0.0F;
+    }
+
+    @SubscribeEvent(priority = EventPriority.LAST)
+    public void onPreMotion(PreMotionEvent event) {
+        if (!this.locksManagedMovement()) return;
+        event.setSprinting(false);
+        event.setSneaking(false);
+    }
+
+    private void clearMovementInput() {
         Input input = this.player.input;
+        if (input == null) return;
         input.movementForward = 0;
         input.movementSideways = 0;
         input.jumping = false;
         input.sneaking = false;
     }
 
-    // Let other menu owners cancel first, and let the shared lag handler see any replay.
-    @SubscribeEvent(priority = EventPriority.LOW)
+    // Let other menu owners cancel first. Lag replays the same packet object.
+    @SubscribeEvent(priority = EventPriority.LOW, receiveCanceled = true)
     public void onSendPacket(SendPacketEvent event) {
         Packet<?> packet = event.getPacket();
         if (!(packet instanceof ClientStatusC2SPacket)
                 && !(packet instanceof InventoryMenuClickSlotC2SPacket)
                 && !(packet instanceof CloseInventoryMenuC2SPacket)) return;
-        if (!mc.isOnSameThread() || !this.bindPlayer()) return;
+        if (Feral.lagHandler != null && !this.seenMenuPackets.add(packet)
+                || event.isCanceled()
+                || !mc.isOnSameThread()
+                || !this.bindPlayer()) return;
         this.updateMode();
 
         if (packet instanceof ClientStatusC2SPacket) {
@@ -246,27 +324,35 @@ public class InvWalk extends Module {
                 || this.player.isSpectator()
                 || this.player.menu != this.player.playerMenu
                 || mc.screen != null && !(mc.screen instanceof SurvivalInventoryScreen)) return false;
-        if (this.closeQueued()) {
-            this.flushOutgoing();
-            this.clearWindow();
-        }
+        this.discardEndedWindow();
+        if (this.managedInventoryOpen) return true;
+        if (this.closeQueued() || this.openStatus == null && this.hypixelBurstActive()) this.finishWindow();
         if (automationOwnsInventory()) {
             this.handOffPlayerMenu();
             return false;
         }
         if (this.activeMode == NONE) return false;
         this.savedKeys = this.physicalKeys(ALL_MOVE_KEYS);
-        if (this.activeMode == VANILLA || this.activeMode == HYPIXEL && this.playerClose == null) return false;
+        if (this.activeMode == VANILLA) return false;
+        InvManager manager = ModuleManager.inventory;
+        boolean managerEnabled = manager != null && manager.isEnabled();
+        if (this.activeMode == HYPIXEL && this.playerClose == null && !managerEnabled) return false;
         this.openStatus = packet;
-        if (this.activeMode == HYPIXEL_PLUS) {
-            this.cachedOpens.add(new TimedPacket(packet, this.tick));
+        // Decide once at the start; a deferred manual open cannot start a sorting pass.
+        if (mc.screen == null
+                && managerEnabled
+                && this.player.playerMenu instanceof PlayerMenu
+                && manager.hasInventoryMove((PlayerMenu) this.player.playerMenu)) {
+            this.beginManagedInventory();
+            return false;
         }
+        if (this.activeMode == HYPIXEL_PLUS) this.cachedOpens.add(new TimedPacket(packet, this.tick));
         this.log("Inventory open held");
         return true;
     }
 
     private boolean onMenuClick(InventoryMenuClickSlotC2SPacket packet) {
-        if (this.endOfWindow()) this.clearWindow();
+        this.discardEndedWindow();
         if (!(mc.screen instanceof InventoryMenuScreen)) return false;
         InventoryMenu menu = ((InventoryMenuScreen) mc.screen).menu;
         int id = packet.getMenuId();
@@ -282,6 +368,12 @@ public class InvWalk extends Module {
             this.handOffPlayerMenu();
             return false;
         }
+        if (id == PLAYER_MENU && this.managedInventoryOpen) {
+            this.managedPacketTick = this.tick;
+            if (ModuleManager.inventory != null)
+                ModuleManager.inventory.onManagedInventoryClick((SurvivalInventoryScreen) mc.screen);
+            return false;
+        }
         boolean hypixel = this.activeMode == HYPIXEL;
         if (id == PLAYER_MENU ? this.openStatus == null : !hypixel || this.playerClose == null) return false;
         int action = packet.getAction();
@@ -295,6 +387,9 @@ public class InvWalk extends Module {
             if (!this.cachedOpens.isEmpty()) {
                 this.queueOpens();
                 this.cachedOpens.clear();
+            } else if (!this.serverInventoryOpen && this.outgoing.isEmpty()) {
+                // After a managed close, the GUI still has its original open packet available.
+                this.queue(this.openStatus, 0);
             }
             this.queue(packet, 1);
         } else {
@@ -342,6 +437,11 @@ public class InvWalk extends Module {
             return false;
         }
         this.playerClose = packet;
+        if (this.managedInventoryOpen) {
+            this.holdAfterManagedClose();
+            this.clearWindow();
+            return false;
+        }
         if (this.closeQueued()) return true;
         if (this.hypixelBurstActive()) {
             if (this.openStatus == null) return true;
@@ -376,7 +476,10 @@ public class InvWalk extends Module {
     private void queue(Packet<?> packet, int wait) {
         // The script's waits are relative to the preceding packet, starting next player tick.
         TimedPacket last = this.outgoing.peekLast();
-        this.outgoing.addLast(new TimedPacket(packet, (last == null ? this.tick + 1 : last.tick) + wait));
+        int nextTick = this.tick + 1;
+        // Keep HYPIXEL + packet spacing if clicks arrive during the managed close's movement hold.
+        if (this.activeMode == HYPIXEL_PLUS) nextTick = Math.max(nextTick, this.managedResumeTick);
+        this.outgoing.addLast(new TimedPacket(packet, (last == null ? nextTick : last.tick) + wait));
     }
 
     private boolean closeQueued() {
@@ -389,6 +492,7 @@ public class InvWalk extends Module {
     }
 
     private void tickQueue() {
+        if (this.tick < this.managedResumeTick) return;
         while (!this.outgoing.isEmpty() && this.outgoing.peekFirst().tick <= this.tick) {
             this.send(this.outgoing.removeFirst().packet);
         }
@@ -410,7 +514,34 @@ public class InvWalk extends Module {
     }
 
     private void sendPlayerClose() {
-        this.send(this.playerClose == null ? new CloseInventoryMenuC2SPacket(PLAYER_MENU) : this.playerClose);
+        if (this.playerClose == null) this.playerClose = new CloseInventoryMenuC2SPacket(PLAYER_MENU);
+        this.send(this.playerClose);
+    }
+
+    private void closeManagedInventory() {
+        if (!this.managedInventoryOpen
+                || this.tick - this.managedPacketTick < MANAGED_PACKET_GAP
+                || ModuleManager.inventory != null && ModuleManager.inventory.isSortingInventory()
+                || this.hasPendingInventoryInput()
+                || this.hasItemsDroppedOnClose()
+                || Feral.lagHandler != null && Feral.lagHandler.isBuffering()) return;
+        this.sendPlayerClose();
+        this.holdAfterManagedClose();
+        // Keep the open packet as a template for normal InvWalk clicks in the still-open GUI.
+        this.managedInventoryOpen = false;
+        this.managedScreen = null;
+        this.mouseInputUntil = 0L;
+        this.clickMenu = null;
+    }
+
+    private void holdAfterManagedClose() {
+        this.managedResumeTick = this.tick + MANAGED_PACKET_GAP;
+    }
+
+    public boolean locksManagedMovement() {
+        return this.isEnabled()
+                && this.currentPlayer()
+                && (this.managedInventoryOpen || this.tick < this.managedResumeTick);
     }
 
     private void send(Packet<?> packet) {
@@ -446,7 +577,12 @@ public class InvWalk extends Module {
     private boolean endOfWindow() {
         // A server-side menu replacement invalidates pending clicks even if a close was queued.
         return this.clickMenu != null && this.clickMenu != this.player.menu
+                || this.managedScreen != null && this.managedScreen != mc.screen
                 || this.openStatus != null && !(mc.screen instanceof SurvivalInventoryScreen);
+    }
+
+    private void discardEndedWindow() {
+        if (this.endOfWindow()) this.clearWindow();
     }
 
     private void updateMode() {
@@ -479,6 +615,9 @@ public class InvWalk extends Module {
         this.openStatus = null;
         this.requestedCloseScreen = null;
         this.serverInventoryOpen = false;
+        this.managedInventoryOpen = false;
+        this.managedScreen = null;
+        this.mouseInputUntil = 0L;
         this.closeDelayTicks = -1;
         this.containerLockTicks = 0;
     }
@@ -491,6 +630,7 @@ public class InvWalk extends Module {
         this.lastScreen = null;
         this.savedKeys = 0;
         this.tick = 0;
+        this.managedResumeTick = 0;
     }
 
     private boolean supports(Screen screen) {
@@ -514,8 +654,7 @@ public class InvWalk extends Module {
             case LEGIT_PLUS:
                 return !ownInventory || this.openStatus != null && this.closeDelayTicks < 0;
             case HYPIXEL:
-                return this.playerClose != null
-                        && (!ownInventory || this.openStatus != null)
+                return (ownInventory ? this.openStatus != null : this.playerClose != null)
                         && this.closeDelayTicks < 0
                         && this.containerLockTicks == 0
                         && this.outgoing.isEmpty()
@@ -551,7 +690,10 @@ public class InvWalk extends Module {
     private void updateKeys() {
         this.inputLocked = false;
         Screen screen = mc.screen;
-        if (this.hypixelBurstActive() && screen == null) {
+        if (this.locksManagedMovement()) {
+            this.lockInput();
+            this.clearMovementInput();
+        } else if (this.hypixelBurstActive() && screen == null) {
             this.lockInput();
         } else if (this.activeMode != NONE
                 && this.clickGui.isToggled()
@@ -598,13 +740,17 @@ public class InvWalk extends Module {
     private void updateScreen(Screen screen) {
         if (screen == this.lastScreen) return;
         boolean backInGame = screen == null && mc.focused;
-        this.releaseKeys(backInGame);
+        boolean locked = this.locksManagedMovement();
+        if (!locked) this.releaseKeys(backInGame);
         if (backInGame && this.keepAction.isToggled()) {
-            int held = this.physicalKeys(ALL_MOVE_KEYS);
-            this.setKeys(held, held);
+            if (!locked) {
+                int held = this.physicalKeys(ALL_MOVE_KEYS);
+                this.setKeys(held, held);
+            }
             repressIfHeld(mc.options.attackKey);
             repressIfHeld(mc.options.useKey);
         }
+        if (locked) this.lockInput();
         if (!(screen instanceof SurvivalInventoryScreen)) this.savedKeys = 0;
         this.lastScreen = screen;
     }

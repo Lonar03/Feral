@@ -140,7 +140,7 @@ Lock Move Keys [off]: Reuse keys held when opening the player inventory
 Hold Sprint [on]: Hold the sprint binding when walking in a supported GUI
 Keep Action [on]: Restore held movement and attack/use inputs when returning to gameplay
 Cursor Lock [on]: HYPIXEL pauses movement while holding an item on the inventory or chest cursor
-Debug [off]: Log mode changes and queued inventory actions",
+Debug [off]: Log mode changes and queued inventory actions","When InvManager has work on a fresh open, InvWalk blocks movement without adding click delays. It closes the server inventory two ticks after the last click when safe, then hands control back with the inventory screen still open."
 Movement,Movement Fix,Converts your movement keys to match silent rotations so other modules' rotations don't flag movement checks,OK,Prevents flags (Grim Simulation) from modules that rotate silently,No settings,Always on
 Movement,NoSlow,"Removes or reduces the slowdown while blocking, eating, drinking or drawing a bow",High,Prediction knows how slow you should be while using an item (Grim NoSlow/Simulation). Beta mode's slot-switch trick is patched on Grim/Hypixel too,"Mode [Vanilla]: Vanilla = just move faster. Beta = sends a slot switch + release every tick while using an item (old bypass)
 Slow % [80]: How much you get slowed (80 = vanilla, 0 = no slowdown)
@@ -284,7 +284,7 @@ Player,Ignore Block,"Your crosshair goes through every block except chests, butt
 Player,InvManager,"On opening your survival inventory, equips armor first and then fills hotbar slots in priority order. Does not interact with chests or other containers.",Med,"Uses vanilla window clicks at the same cadence as InvManagerv1, without waiting for server confirmations.","Delay After Open [3 ticks] / Speed [2x] / Smart Speed [on] / Randomize [on]: Control the timing of the inventory pass.
 Equip Armor / Sort Hotbar [on]: Enable each stage. An armor upgrade from main storage drops the replaced piece, as in InvManagerv1.
  Smart Fallbacks [on]: Also consider related items in the same priority row. Slot 1–9: Searchable drag-to-reorder item priorities, highest first.
- Debug [off]: Logs inventory clicks to chat",Made by Tnop.
+  Debug [off]: Logs inventory clicks to chat","Made by Tnop. With InvWalk, a sort starts only on a fresh open that has work. Manual clicks take over for the rest of that opening."
 Player,Keep Inventory,Closing a chest/container with Esc or E keeps it open server-side so you can reopen it later from anywhere (Shift+Esc closes for real),Low-Med,Interacting with a window the server still has open while you walk away; servers that close it themselves end the save,Forget key [none]: closes the saved container for real (server-side too) and forgets it,"Esc keeps the chest open server-side, E reopens it (reopen deferred to tick end for Feral's KeyEvent)."
 Player,NoRotate,Ignores the rotation the server forces on you when it teleports/sets you back (keeps your own view),Low,The server expects your next rotation to match its teleport; Grim tolerates it but it's visible in logs,No settings,
 Player,Right Clicker,"Auto right-clicker for blocks, eating, bow etc. while you hold right click",Med,Click statistics (CPS caps/consistency); high CPS block placing also hits place-rate checks,"Min CPS / Max CPS [12 / 16]: Random click speed range

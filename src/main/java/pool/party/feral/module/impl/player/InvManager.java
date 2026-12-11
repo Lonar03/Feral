@@ -53,6 +53,7 @@ public class InvManager extends Module {
     private final InventoryOpenPass.ClickSink inventoryClick = this::click;
     private SurvivalInventoryScreen activeScreen;
     private boolean freezeInput;
+    private boolean sendingClick;
 
     public InvManager() {
         super("InvManager", Module.category.player);
@@ -107,10 +108,10 @@ public class InvManager extends Module {
         if (this.activeScreen != null && this.activeScreen != screen) this.outsideInventory();
         this.activeScreen = screen;
         InvWalk invWalk = ModuleManager.invWalk;
-        if (invWalk != null && !invWalk.allowsVanillaMenuAutomation()) {
-            return;
-        }
-        this.freezeInput = this.inventoryPass.tick(
+        boolean managed = invWalk != null && invWalk.isManagingInventory();
+        if (invWalk != null && !managed && !invWalk.allowsVanillaMenuAutomation()) return;
+        if (managed && invWalk.hasPendingInventoryInput()) return;
+        boolean freezeInput = this.inventoryPass.tick(
                 (PlayerMenu) screen.menu,
                 mc.player.inventory,
                 this.equipArmor.isToggled(),
@@ -121,6 +122,34 @@ public class InvManager extends Module {
                 this.smartSpeed.isToggled(),
                 this.randomize.isToggled(),
                 this.inventoryClick);
+        this.freezeInput = !managed && freezeInput;
+    }
+
+    public void onManagedInventoryClick(SurvivalInventoryScreen screen) {
+        if (this.sendingClick || !this.isEnabled()) return;
+        this.activeScreen = screen;
+        // A manual click can change the cursor or a planned slot. Give the player the rest of this opening.
+        this.inventoryPass.advance(InventoryOpenPass.Phase.DONE);
+    }
+
+    public boolean hasInventoryMove(PlayerMenu menu) {
+        return this.isEnabled()
+                && this.inventoryPass.findMove(
+                                menu,
+                                mc.player.inventory,
+                                this.equipArmor.isToggled(),
+                                this.sortHotbar.isToggled(),
+                                this.priorities,
+                                this.smartFallbacks.isToggled(),
+                                true)
+                        != null;
+    }
+
+    public boolean isSortingInventory() {
+        return this.isEnabled()
+                && this.activeScreen != null
+                && this.activeScreen == mc.screen
+                && !this.inventoryPass.isDone();
     }
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LAST)
@@ -133,7 +162,12 @@ public class InvManager extends Module {
     }
 
     private void click(int slot, int button, int mode) {
-        mc.interactionManager.clickSlot(mc.player.menu.networkId, slot, button, mode, mc.player);
+        this.sendingClick = true;
+        try {
+            mc.interactionManager.clickSlot(mc.player.menu.networkId, slot, button, mode, mc.player);
+        } finally {
+            this.sendingClick = false;
+        }
         if (this.debug.isToggled()) {
             Chat.print("[InvManager] Click: " + slot + ", " + button + ", " + mode);
         }
@@ -196,11 +230,7 @@ public class InvManager extends Module {
             }
         }
 
-        private final Random seed = new Random();
-        private int randomA = this.seed.nextInt();
-        private int randomB = this.seed.nextInt();
-        private int randomC = this.seed.nextInt();
-        private int randomD = this.seed.nextInt();
+        private int randomA, randomB, randomC, randomD;
         private Phase phase;
         private int scan;
         private long processed;
@@ -210,6 +240,11 @@ public class InvManager extends Module {
         private float previousX, previousY;
 
         InventoryOpenPass() {
+            Random seed = new Random();
+            this.randomA = seed.nextInt();
+            this.randomB = seed.nextInt();
+            this.randomC = seed.nextInt();
+            this.randomD = seed.nextInt();
             if ((this.randomA | this.randomB | this.randomC | this.randomD) == 0) this.randomD = 1;
             this.reset();
         }
@@ -227,8 +262,8 @@ public class InvManager extends Module {
             this.previousY = 4.0F;
         }
 
-        void stop() {
-            this.advance(Phase.DONE);
+        boolean isDone() {
+            return this.phase == Phase.DONE;
         }
 
         boolean tick(
@@ -242,7 +277,8 @@ public class InvManager extends Module {
                 boolean smartSpeed,
                 boolean randomize,
                 ClickSink click) {
-            if (this.phase == Phase.DONE || this.timer > 0.0F && --this.timer > 0.0F) return false;
+            if (this.isDone()) return false;
+            if (this.timer > 0.0F && --this.timer > 0.0F) return false;
             if (this.move != null) {
                 Move planned = this.move;
                 if (this.step == 1) {
@@ -267,48 +303,67 @@ public class InvManager extends Module {
                 }
             }
 
-            if (this.phase == Phase.ARMOR && !equipArmor) this.advance(Phase.HOTBAR);
-            if (this.phase == Phase.HOTBAR) {
-                if (sortHotbar) {
-                    while (this.scan < HOTBAR_SIZE
-                            && priorities[this.scan].getItems().isEmpty()) this.scan++;
-                }
-                if (!sortHotbar || this.scan == HOTBAR_SIZE) {
-                    this.stop();
-                    return true;
-                }
+            this.move = this.findMove(menu, inventory, equipArmor, sortHotbar, priorities, fallbacks, false);
+            if (this.move == null) this.advance(Phase.DONE);
+            else this.delay(this.move.source, speed, smartSpeed, randomize);
+            return true;
+        }
+
+        private Move findMove(
+                PlayerMenu menu,
+                PlayerInventory inventory,
+                boolean equipArmor,
+                boolean sortHotbar,
+                InventoryItemListSetting[] priorities,
+                boolean fallbacks,
+                boolean openingPreview) {
+            // Preview the same first move without advancing the live pass or its delay/random state.
+            Phase nextPhase = openingPreview ? Phase.ARMOR : this.phase;
+            int nextSlot = openingPreview ? 0 : this.scan;
+            long nextProcessed = openingPreview ? 0L : this.processed;
+            if (nextPhase == Phase.ARMOR && !equipArmor) {
+                nextPhase = Phase.HOTBAR;
+                nextSlot = 0;
+                nextProcessed = 0L;
+            }
+            if (nextPhase == Phase.HOTBAR) {
+                if (!sortHotbar) return null;
+                while (nextSlot < HOTBAR_SIZE && priorities[nextSlot].getItems().isEmpty()) nextSlot++;
+                if (nextSlot == HOTBAR_SIZE) return null;
             }
 
             // Share one fresh traversal across all remaining decisions before the next vanilla click.
-            Snapshot snapshot = new Snapshot(inventory, this.phase == Phase.ARMOR ? this.scan : 4);
-            if (this.phase == Phase.ARMOR) {
-                while (this.scan < 4) {
-                    Move planned = snapshot.armor(menu, this.scan);
-                    if (planned != null) {
-                        this.schedule(planned, speed, smartSpeed, randomize);
-                        return true;
-                    }
-                    this.scan++;
+            Snapshot snapshot = new Snapshot(inventory, nextPhase == Phase.ARMOR ? nextSlot : 4);
+            Move planned = null;
+            if (nextPhase == Phase.ARMOR) {
+                for (; nextSlot < 4; nextSlot++) {
+                    planned = snapshot.armor(menu, nextSlot);
+                    if (planned != null) break;
                 }
-                this.advance(Phase.HOTBAR);
+                if (planned == null) {
+                    nextPhase = Phase.HOTBAR;
+                    nextSlot = 0;
+                    nextProcessed = 0L;
+                }
             }
-            if (sortHotbar) {
-                for (; this.scan < HOTBAR_SIZE; this.scan++) {
-                    RowMatches matches = snapshot.firstMatch(priorities[this.scan].getItems(), fallbacks);
+            if (planned == null && sortHotbar) {
+                for (; nextSlot < HOTBAR_SIZE; nextSlot++) {
+                    RowMatches matches = snapshot.firstMatch(priorities[nextSlot].getItems(), fallbacks);
                     if (matches == null) continue;
-                    Move planned = snapshot.hotbar(this.scan, matches, this.processed);
-                    if (planned != null) {
-                        this.schedule(planned, speed, smartSpeed, randomize);
-                        return true;
-                    }
-                    ItemStack original = snapshot.slots[this.scan];
-                    if (original != null && Math.max(0, original.size) * snapshot.score(matches, this.scan) != 0) {
-                        this.processed |= 1L << this.scan;
+                    planned = snapshot.hotbar(nextSlot, matches, nextProcessed);
+                    if (planned != null) break;
+                    ItemStack original = snapshot.slots[nextSlot];
+                    if (original != null && Math.max(0, original.size) * snapshot.score(matches, nextSlot) != 0) {
+                        nextProcessed |= 1L << nextSlot;
                     }
                 }
             }
-            this.stop();
-            return true;
+            if (!openingPreview && planned != null) {
+                this.phase = nextPhase;
+                this.scan = nextSlot;
+                this.processed = nextProcessed;
+            }
+            return planned;
         }
 
         private void advance(Phase next) {
@@ -321,11 +376,6 @@ public class InvManager extends Module {
         private void finishMove() {
             this.move = null;
             this.step = 0;
-        }
-
-        private void schedule(Move planned, float speed, boolean smartSpeed, boolean randomize) {
-            this.move = planned;
-            this.delay(planned.source, speed, smartSpeed, randomize);
         }
 
         private void delay(int slot, float speed, boolean smartSpeed, boolean randomize) {
