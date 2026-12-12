@@ -160,10 +160,6 @@ public class KillAura extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOW)
     public void onClientRotation(ClientRotationEvent e) {
-        if (ModuleManager.bedAura != null) {
-            ModuleManager.bedAura.prepareForKillAura();
-        }
-
         if (!this.basicCondition() || !this.settingCondition()) {
             this.setTarget(null);
         } else if (this.bedAuraHasPriority()) {

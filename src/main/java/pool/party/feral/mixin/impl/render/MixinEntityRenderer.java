@@ -205,12 +205,17 @@ public class MixinEntityRenderer implements ISaturationRenderer {
         ForgeEvents.MinecraftForge.EVENT_BUS.post(new PostMouseSelectionEvent());
     }
 
-    @Inject(method = "pick", at = @At("HEAD"))
+    @Inject(method = "pick", at = @At("HEAD"), cancellable = true)
     private void onGetMouseOverHead(float partialTicks, CallbackInfo ci) {
         RotationHelper rh = RotationHelper.get();
         if (!rh.swappedForMouseOver) {
             Minecraft mc = Minecraft.getInstance();
             Entity view = mc.getCamera();
+            // BedAura replaces both pick results. Skip vanilla's block ray and entity scan for the local camera.
+            if (view == mc.player && ModuleManager.bedAura != null && ModuleManager.bedAura.tryOverrideMouseOver()) {
+                ci.cancel();
+                return;
+            }
             if (view != null && rh.isActive()) {
                 Float yaw = rh.getServerYaw();
                 Float pitch = rh.getServerPitch();
@@ -226,9 +231,10 @@ public class MixinEntityRenderer implements ISaturationRenderer {
             method = "pick",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/util/profiler/Profiler;pop()V", shift = Shift.BEFORE))
     private void onGetMouseOverBeforeEndSection(float partialTicks, CallbackInfo ci) {
-        if (ModuleManager.bedAura != null && ModuleManager.bedAura.shouldOverrideMouseOver()) {
-            ModuleManager.bedAura.modifyMouseOverFromGetMouseOver(partialTicks);
-        } else if (ModuleManager.killAura != null && ModuleManager.killAura.shouldOverrideMouseOver()) {
+        if (ModuleManager.bedAura != null && ModuleManager.bedAura.tryOverrideMouseOver()) {
+            return;
+        }
+        if (ModuleManager.killAura != null && ModuleManager.killAura.shouldOverrideMouseOver()) {
             ModuleManager.killAura.modifyMouseOverFromGetMouseOver(partialTicks);
         } else if (ModuleManager.ghostHand != null && ModuleManager.ghostHand.shouldOverrideMouseOver()) {
             ModuleManager.ghostHand.modifyMouseOverFromGetMouseOver(partialTicks);

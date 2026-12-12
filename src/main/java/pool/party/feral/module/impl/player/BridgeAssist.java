@@ -3,35 +3,6 @@ package pool.party.feral.module.impl.player;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
-import net.minecraft.block.AbstractPressurePlateBlock;
-import net.minecraft.block.AbstractRailBlock;
-import net.minecraft.block.Block;
-import net.minecraft.block.ButtonBlock;
-import net.minecraft.block.CactusBlock;
-import net.minecraft.block.CarpetBlock;
-import net.minecraft.block.CobwebBlock;
-import net.minecraft.block.DiodeBlock;
-import net.minecraft.block.DoorBlock;
-import net.minecraft.block.EndPortalFrameBlock;
-import net.minecraft.block.FallingBlock;
-import net.minecraft.block.FenceBlock;
-import net.minecraft.block.LadderBlock;
-import net.minecraft.block.LeverBlock;
-import net.minecraft.block.PaneBlock;
-import net.minecraft.block.PlantBlock;
-import net.minecraft.block.PumpkinBlock;
-import net.minecraft.block.RedstoneWireBlock;
-import net.minecraft.block.SlabBlock;
-import net.minecraft.block.SlimeBlock;
-import net.minecraft.block.SnowLayerBlock;
-import net.minecraft.block.StairsBlock;
-import net.minecraft.block.TntBlock;
-import net.minecraft.block.TorchBlock;
-import net.minecraft.block.TripwireBlock;
-import net.minecraft.block.TripwireHookBlock;
-import net.minecraft.block.VineBlock;
-import net.minecraft.block.WallBlock;
-import net.minecraft.block.material.Material;
 import net.minecraft.client.entity.living.player.Input;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
@@ -172,7 +143,7 @@ public class BridgeAssist extends Module {
         return held != null
                 && held.size > 0
                 && held.getItem() instanceof BlockItem
-                && (!requireSuitableBlock || isSuitableBridgeBlock(((BlockItem) held.getItem()).getBlock()));
+                && (!requireSuitableBlock || BlockUtils.isSuitableBridgeBlock(((BlockItem) held.getItem()).getBlock()));
     }
 
     private boolean shouldEdgeSneak() {
@@ -285,38 +256,6 @@ public class BridgeAssist extends Module {
             if (pitch >= 90.0F) break;
         }
         return bestPitch;
-    }
-
-    private static boolean isSuitableBridgeBlock(Block block) {
-        return block != null
-                && (!BlockUtils.isInteractable(block)
-                        || block instanceof DoorBlock && block.getMaterial() == Material.IRON)
-                && !(block instanceof FenceBlock
-                        || block instanceof ButtonBlock
-                        || block instanceof LeverBlock
-                        || block instanceof StairsBlock
-                        || block instanceof SlabBlock
-                        || block instanceof EndPortalFrameBlock
-                        || block instanceof VineBlock
-                        || block instanceof PumpkinBlock
-                        || block instanceof CactusBlock
-                        || block instanceof PlantBlock
-                        || block instanceof FallingBlock
-                        || block instanceof CobwebBlock
-                        || block instanceof PaneBlock
-                        || block instanceof CarpetBlock
-                        || block instanceof SnowLayerBlock
-                        || block instanceof WallBlock
-                        || block instanceof LadderBlock
-                        || block instanceof TorchBlock
-                        || block instanceof RedstoneWireBlock
-                        || block instanceof DiodeBlock
-                        || block instanceof AbstractPressurePlateBlock
-                        || block instanceof TripwireBlock
-                        || block instanceof TripwireHookBlock
-                        || block instanceof AbstractRailBlock
-                        || block instanceof SlimeBlock
-                        || block instanceof TntBlock);
     }
 
     private final class DelaySetting extends SliderSetting {

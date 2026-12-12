@@ -4,11 +4,9 @@ import net.minecraft.block.Block;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.client.ClientPlayerInteractionManager;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.network.handler.ClientPlayNetworkHandler;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
-import net.minecraft.network.packet.Packet;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.world.World;
@@ -35,20 +33,6 @@ public class MixinPlayerControllerMP {
 
     @Unique
     private BlockState feral$fastMineTargetState;
-
-    @Redirect(
-            method = {"startMiningBlock", "tickBlockMining", "stopMiningBlock"},
-            at =
-                    @At(
-                            value = "INVOKE",
-                            target =
-                                    "Lnet/minecraft/client/network/handler/ClientPlayNetworkHandler;sendPacket(Lnet/minecraft/network/packet/Packet;)V"))
-    private void feral$bedAuraDiggingRotations(ClientPlayNetworkHandler handler, Packet<?> packet) {
-        BedAura bedAura = ModuleManager.bedAura;
-        if (bedAura == null || !bedAura.sendMiningPacket(packet)) {
-            handler.sendPacket(packet);
-        }
-    }
 
     @Inject(
             method = {"startMiningBlock", "tickBlockMining"},
@@ -85,21 +69,6 @@ public class MixinPlayerControllerMP {
     }
 
     @Redirect(
-            method = "startMiningBlock",
-            at =
-                    @At(
-                            value = "INVOKE",
-                            target =
-                                    "Lnet/minecraft/block/Block;getMiningSpeed(Lnet/minecraft/entity/living/player/PlayerEntity;Lnet/minecraft/world/World;Lnet/minecraft/util/math/BlockPos;)F"))
-    private float feral$bedAuraGroundHardness(Block block, PlayerEntity player, World worldIn, BlockPos pos) {
-        float hardness = block.getMiningSpeed(player, worldIn, pos);
-        BedAura bedAura = ModuleManager.bedAura;
-        return bedAura != null && bedAura.shouldOverrideFastMine()
-                ? hardness * bedAura.getGroundSpoofMultiplier()
-                : hardness;
-    }
-
-    @Redirect(
             method = "tickBlockMining",
             at =
                     @At(
@@ -110,7 +79,7 @@ public class MixinPlayerControllerMP {
         float hardness = block.getMiningSpeed(player, worldIn, pos);
         BedAura bedAura = ModuleManager.bedAura;
         if (bedAura != null && bedAura.shouldOverrideFastMine()) {
-            return hardness * bedAura.getBreakSpeedMultiplier() * bedAura.getGroundSpoofMultiplier();
+            return hardness * bedAura.getBreakSpeedMultiplier();
         }
 
         FastMine fm = ModuleManager.fastMine;

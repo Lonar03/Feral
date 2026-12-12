@@ -83,6 +83,7 @@ import pool.party.feral.module.impl.other.Unscramble;
 import pool.party.feral.module.impl.other.ViewPackets;
 import pool.party.feral.module.impl.player.AntiAFK;
 import pool.party.feral.module.impl.player.AntiFireball;
+import pool.party.feral.module.impl.player.AutoAim;
 import pool.party.feral.module.impl.player.AutoBlockin;
 import pool.party.feral.module.impl.player.AutoJump;
 import pool.party.feral.module.impl.player.AutoLadder;
@@ -177,6 +178,7 @@ public class ModuleManager {
     public static InvWalk invWalk;
     public static SkyWars skyWars;
     public static AntiFireball antiFireball;
+    public static AutoAim autoAim;
     public static BedAura bedAura;
     public static BedDefense bedDefense;
     public static ScaffoldAdjust scaffoldAdjust;
@@ -332,6 +334,7 @@ public class ModuleManager {
         this.addModule(new ViewPackets());
         this.addModule(new AntiAFK());
         this.addModule(antiFireball = new AntiFireball());
+        this.addModule(autoAim = new AutoAim());
         this.addModule(new WaterDrain());
         this.addModule(new AutoJump());
         this.addModule(new AutoLadder());
