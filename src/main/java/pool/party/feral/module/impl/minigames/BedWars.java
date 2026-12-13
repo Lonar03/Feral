@@ -1193,6 +1193,14 @@ public class BedWars extends Module {
                 this.startTimeWarpCountdown(true);
             }
 
+            // Sent when dying with milk active. Within the last second it's a normal expiry: let the HUD show
+            // "Finished".
+            if (event.type != 2
+                    && strippedMessage.trim().startsWith("Your Magic Milk wore off!")
+                    && this.magicMilkExpiresAt - System.currentTimeMillis() > 1000L) {
+                this.magicMilkExpiresAt = 0L;
+            }
+
             if (strippedMessage.startsWith(" ")
                     && strippedMessage.contains("Protect your bed and destroy the enemy beds.")) {
                 this.ownBedDestroyed = false;
@@ -1204,7 +1212,6 @@ public class BedWars extends Module {
                 this.resetTimeWarpTracking();
             } else if (strippedMessage.equals("You will respawn because you still have a bed!")) {
                 this.waitingForRespawn = true;
-                this.magicMilkExpiresAt = 0L;
                 this.respawnMessageTime = System.currentTimeMillis();
             } else if (strippedMessage.equals("You have respawned!")
                     && Utils.getBedwarsStatus() == 2
