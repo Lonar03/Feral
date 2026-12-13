@@ -3,6 +3,8 @@ package pool.party.feral.module.impl.minigames;
 import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -13,6 +15,7 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -22,6 +25,7 @@ import net.minecraft.block.ObsidianBlock;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.game.inventory.ChestScreen;
 import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.network.PlayerInfo;
 import net.minecraft.client.render.Window;
 import net.minecraft.client.render.entity.EntityRenderDispatcher;
 import net.minecraft.client.render.entity.ItemRenderer;
@@ -53,11 +57,13 @@ import net.minecraft.item.PotionItem;
 import net.minecraft.item.SpawnEggItem;
 import net.minecraft.network.packet.c2s.play.PlayerUseC2SPacket;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
+import net.minecraft.scoreboard.team.Team;
 import net.minecraft.text.StringUtils;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.World;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
@@ -72,6 +78,7 @@ import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.world.AntiBot;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.DescriptionSetting;
+import pool.party.feral.module.setting.impl.GroupSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ClientPlatform;
 import pool.party.feral.platform.ornithe.ForgeEvents;
@@ -84,6 +91,8 @@ import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.SharedBlockHighlightCache;
 import pool.party.feral.utility.Utils;
 import pool.party.feral.utility.WorldEntityScan.Kind;
+import pool.party.feral.utility.font.FeralFontRenderer;
+import pool.party.feral.utility.font.FontManager;
 
 public class BedWars extends Module {
     private static final long MAGIC_MILK_DURATION_MS = 30000L;
@@ -121,6 +130,7 @@ public class BedWars extends Module {
     private final ButtonSetting targetUnicorn;
     private final ButtonSetting renderTimeWarp;
     private final ButtonSetting armorReminder;
+    private final BedTracker bedTracker;
     private ButtonSetting bow;
     private ButtonSetting diamondArmor;
     private ButtonSetting dreamDefender;
@@ -180,7 +190,7 @@ public class BedWars extends Module {
     public static volatile DyeColor woolOverlayColor = DyeColor.SILVER;
     private final ButtonSetting heightHud;
     private final ButtonSetting woolOverlay;
-    private final SliderSetting woolColor;
+    private final SliderSetting woolColor, hudFont;
     private String heightMap;
     private int mapHeight = -1;
     private float heightPosX = Float.NaN;
@@ -212,6 +222,7 @@ public class BedWars extends Module {
         this.registerSetting(this.ignoreTeammate = new ButtonSetting("Ignore teammates", false, "Ignore teammate"));
         this.registerSetting(this.shouldPing = new ButtonSetting("Should ping", true));
         this.registerSetting(new DescriptionSetting("HUD"));
+        this.registerSetting(this.hudFont = FontManager.createFontSetting("Font"));
         this.registerSetting(this.closestEnemy = new SliderSetting("Closest enemy", true, 1.0, 1.0, 10.0, 1.0));
         this.registerSetting(this.dragon = new ButtonSetting("Dragon", true));
         this.registerSetting(this.magicMilkTimer = new ButtonSetting("Magic milk timer", true));
@@ -221,6 +232,7 @@ public class BedWars extends Module {
         this.registerSetting(this.woolColor = new SliderSetting("Wool color", 0, WOOL_COLORS));
         this.registerSetting(
                 new ButtonSetting("Edit positions", () -> mc.openScreen(new BedWars.EditPositionsScreen())));
+        this.bedTracker = new BedTracker(this);
         this.closetModule = true;
         this.liteModule = true;
     }
@@ -228,6 +240,11 @@ public class BedWars extends Module {
     @Override
     public void guiUpdate() {
         this.woolColor.setVisible(this.woolOverlay.isToggled(), this);
+        this.bedTracker.updateSettings(this);
+    }
+
+    public BedTracker activeBedTracker() {
+        return this.isEnabled() && this.bedTracker.isActive() ? this.bedTracker : null;
     }
 
     /** Looks the limit up again whenever LocrawHelper's map changes (null in lobbies and other games). */
@@ -304,6 +321,7 @@ public class BedWars extends Module {
         this.spawnedMobs.clear();
         this.lastAlertMap.clear();
         this.resetSpawnTracking();
+        this.bedTracker.reset();
         this.magicMilkExpiresAt = 0L;
         this.resetTimeWarpTracking();
         this.resetDragonHud();
@@ -316,6 +334,9 @@ public class BedWars extends Module {
 
     @Override
     public void guiButtonToggled(ButtonSetting setting) {
+        if (setting == this.bedTracker.enabled && !setting.isToggled()) {
+            this.bedTracker.reset();
+        }
         if (setting == this.dragon && !this.dragon.isToggled()) {
             this.resetDragonHud();
         }
@@ -650,34 +671,18 @@ public class BedWars extends Module {
                     && this.magicMilkTimer.isToggled()
                     && this.magicMilkExpiresAt > 0L
                     && remainingMilkTime > -2000L;
-            boolean showClosestEnemy =
-                    !mc.options.debugEnabled && playingBedWars && this.closestEnemy.getInput() != -1.0;
+            boolean showEnemyPanel = !mc.options.debugEnabled && (playingBedWars || this.bedTracker.isActive());
             boolean showDragon = this.dragonFeaturesEnabled() && this.dragonDistance >= 0.0;
             boolean showHeight =
                     !mc.options.debugEnabled && playingBedWars && this.heightHud.isToggled() && this.mapHeight > 0;
-            if (showClosestEnemy || showMagicMilkTimer || showDragon || showHeight) {
+            if (showEnemyPanel || showMagicMilkTimer || showDragon || showHeight) {
                 Window resolution = new Window(mc);
                 this.syncHudPositions(resolution);
                 if (showDragon) {
                     this.drawDragonHudBox(this.dragonDistance, this.dragonPosX, this.dragonPosY);
                 }
 
-                if (showClosestEnemy) {
-                    Vec3d bedReference = !this.ownBedDestroyed ? this.getOwnBedReference() : null;
-                    List<PlayerEntity> enemies = CombatTargeting.closestEnemies(
-                            (int) this.closestEnemy.getInput(),
-                            player -> this.distanceToReference(player, bedReference));
-                    List<BedWars.EnemyHudEntry> entries = new ArrayList<>();
-
-                    for (PlayerEntity enemy : enemies) {
-                        double distance = this.distanceToReference(enemy, bedReference);
-                        String name = enemy.getDisplayName().getString();
-                        String distanceText = this.formatDistance(distance);
-                        entries.add(new BedWars.EnemyHudEntry(name, distanceText, enemy.getDisplayItemInHand()));
-                    }
-
-                    this.drawEnemyHudBox(entries, this.closestEnemyPosX, this.closestEnemyPosY);
-                }
+                if (showEnemyPanel) this.renderEnemyPanel(playingBedWars);
 
                 if (showMagicMilkTimer) {
                     String text = remainingMilkTime > 0L
@@ -696,24 +701,77 @@ public class BedWars extends Module {
         }
     }
 
+    private void renderEnemyPanel(boolean playingBedWars) {
+        BedTracker tracker = this.activeBedTracker();
+        if (tracker != null && tracker.showHud.isToggled()) {
+            long now = System.currentTimeMillis();
+            if (!tracker.match.destroyed || now < tracker.match.destroyedUntil) {
+                boolean rendered = tracker.bedRendered();
+                this.drawEnemyHudBox(
+                        this.closestEnemyLayout,
+                        Collections.singletonList(tracker.hudEntry(rendered)),
+                        this.closestEnemyPosX,
+                        this.closestEnemyPosY,
+                        tracker.backgroundColor(),
+                        rendered ? tracker.incoming : Collections.emptyList(),
+                        now);
+                return;
+            }
+            if (!tracker.afterBedGone.isToggled()) return;
+        }
+
+        int count = (int) this.closestEnemy.getInput();
+        if (count < 1 || !playingBedWars && tracker == null) return;
+        this.drawEnemyHudBox(this.closestEnemyEntries(tracker, count), this.closestEnemyPosX, this.closestEnemyPosY);
+    }
+
+    private List<EnemyHudEntry> closestEnemyEntries(BedTracker tracker, int count) {
+        Entity viewer = mc.getCamera() == null ? mc.player : mc.getCamera();
+        Vec3d reference =
+                this.ownBedDestroyed || tracker != null && tracker.match.destroyed ? null : this.getOwnBedReference();
+        List<PlayerEntity> enemies;
+        if (tracker == null) {
+            enemies = CombatTargeting.closestEnemies(
+                    count + (viewer == mc.player ? 0 : 1), player -> distanceToReference(player, reference, viewer));
+        } else {
+            enemies = new ArrayList<>(tracker.threats.size());
+            for (BedTracker.Threat threat : tracker.threats) enemies.add(threat.player);
+            enemies.sort(Comparator.comparingDouble(player -> distanceToReference(player, reference, viewer)));
+        }
+        List<EnemyHudEntry> entries = new ArrayList<>(count);
+        for (PlayerEntity enemy : enemies) {
+            if (enemy == viewer) continue;
+            entries.add(new EnemyHudEntry(
+                    enemy.getDisplayName().getFormattedString(),
+                    this.formatDistance(distanceToReference(enemy, reference, viewer)),
+                    enemy.getDisplayItemInHand()));
+            if (entries.size() == count) break;
+        }
+        return entries;
+    }
+
     private String heightText(int y, int limit) {
         return "§7Height: " + (y < limit ? "§a" : "§c") + y + "§7/§6" + limit;
     }
 
+    private FeralFontRenderer getHudFont() {
+        return FontManager.getHudRenderer(FontManager.getSelectedFont(this.hudFont), 1.0F);
+    }
+
     private BedWars.HudBoxBounds drawHudBox(String text, float x, float textY) {
+        FeralFontRenderer font = this.getHudFont();
         float horizontalPadding = 3.0F;
         float verticalPadding = 4.0F;
         float textX = x + horizontalPadding;
-        float textWidth = mc.textRenderer.getWidth(text);
         float left = x - 10.0F;
         float top = textY - verticalPadding;
-        float right = textX + textWidth + horizontalPadding + 1.0F;
-        float bottom = textY + mc.textRenderer.fontHeight + verticalPadding - 1.0F;
+        float right = textX + font.getStringWidth(text) + horizontalPadding + 1.0F;
+        float bottom = textY + font.getFontHeight() + verticalPadding - 1.0F;
         RenderUtils.drawRoundedRectangle(left, top, right, bottom, 7.0F, 2013265920);
         this.enableClosestEnemyAlphaBlending();
 
         try {
-            mc.textRenderer.draw(text, textX, textY, Color.WHITE.getRGB(), true);
+            font.drawString(text, textX, textY, -1, true);
         } finally {
             GlStateManager.disableBlend();
         }
@@ -722,41 +780,16 @@ public class BedWars extends Module {
     }
 
     private BedWars.HudBoxBounds drawDragonHudBox(double distance, float x, float textY) {
-        char color = (char)
-                (distance <= 25.0
-                        ? 99
-                        : (distance <= 50.0 ? 54 : (distance <= 75.0 ? 101 : (distance <= 125.0 ? 97 : 50))));
+        char color = distance <= 25 ? 'c' : distance <= 50 ? '6' : distance <= 75 ? 'e' : distance <= 125 ? 'a' : '2';
         String text = "§7Dragon: §" + color + (int) distance + "m";
-        this.dragonHudLayout.update(mc.textRenderer.getWidth(text), 0.0F, 0.0F);
-        Window resolution = new Window(mc);
-        float left = x - 5.0F;
-        float right = x + this.dragonHudLayout.width + 4.0F;
-        float top = textY - 5.0F;
-        float bottom = textY + mc.textRenderer.fontHeight + 3.5F;
-        if (left <= 0.0F) {
-            left = -3.0F;
-        }
-
-        if (right > resolution.getWidth()) {
-            right = resolution.getWidth() + 3.0F;
-        }
-
-        right -= 0.5F;
-        GL11.glPushAttrib(548865);
-
-        try {
-            this.enableClosestEnemyAlphaBlending();
-            RenderUtils.drawRoundedRectangle(left, top, right, bottom, 8.0F, 2097152000);
-            this.scissorEnemyHud(left, top, right, bottom, resolution);
-            mc.textRenderer.draw(text, x, textY, -1, true);
-        } finally {
-            GL11.glPopAttrib();
-            GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GlStateManager.enableBlend();
-            GlStateManager.disableBlend();
-        }
-
-        return new BedWars.HudBoxBounds(left, top, right, bottom);
+        return this.drawEnemyHudBox(
+                this.dragonHudLayout,
+                Collections.singletonList(new EnemyHudEntry(text)),
+                x,
+                textY,
+                0x7D000000,
+                Collections.emptyList(),
+                0);
     }
 
     private void resetDragonHud() {
@@ -931,14 +964,16 @@ public class BedWars extends Module {
         if (Utils.nullCheck()) {
             this.updateMapHeight();
             this.updateWoolOverlay(true);
-            if (this.pendingSpawnAnchorCapture && Utils.getBedwarsStatus() == 2) {
+            int bedWarsStatus = Utils.getBedwarsStatus();
+            if (this.pendingSpawnAnchorCapture && bedWarsStatus == 2 && !BedTracker.spectating()) {
                 this.spawnAnchor = mc.player.getCommandSourceBlockPos();
-                this.ownBedCenter = this.findOwnBedCenter();
+                this.ownBedCenter = findOwnBedCenter(this.spawnAnchor);
                 this.pendingSpawnAnchorCapture = false;
             }
+            this.bedTracker.update(this, bedWarsStatus);
 
             this.updateArmorReminder();
-            if (Utils.getBedwarsStatus() == 2
+            if (bedWarsStatus == 2
                     && (this.bow.isToggled()
                             || this.diamondArmor.isToggled()
                             || this.dreamDefender.isToggled()
@@ -1016,10 +1051,11 @@ public class BedWars extends Module {
                 this.startTimeWarpCountdown(true);
             }
 
-            if (strippedMessage.startsWith(" ")
-                    && strippedMessage.contains("Protect your bed and destroy the enemy beds.")) {
+            if (event.type != 2 && BedTracker.isRoundStart(strippedMessage, this.bedTracker.ranked.isToggled())) {
+                if (this.bedTracker.enabled.isToggled()) this.bedTracker.startRound();
                 this.ownBedDestroyed = false;
                 this.ownBedCenter = null;
+                this.spawnAnchor = null;
                 this.pendingSpawnAnchorCapture = true;
                 this.waitingForRespawn = false;
                 this.magicMilkExpiresAt = 0L;
@@ -1138,18 +1174,28 @@ public class BedWars extends Module {
                 : (this.spawnAnchor == null ? null : this.spawnAnchorCenter());
     }
 
-    private Vec3d findOwnBedCenter() {
-        if (this.spawnAnchor == null || mc.world == null) {
+    static Vec3d findOwnBedCenter(BlockPos spawn) {
+        if (spawn == null || mc.world == null) {
             return null;
         }
 
-        Vec3d spawnCenter = this.spawnAnchorCenter();
+        Vec3d spawnCenter = new Vec3d(spawn.getX() + 0.5, spawn.getY() + 0.5, spawn.getZ() + 0.5);
         Vec3d closestBedCenter = null;
         double closestDistance = Double.POSITIVE_INFINITY;
 
         List<BlockPos> beds = new ArrayList<>();
         SharedBlockHighlightCache.get()
-                .collectBedBlocks(mc.world, this.spawnAnchor.add(-24, -6, -24), this.spawnAnchor.add(24, 6, 24), beds);
+                .collectBedBlocks(
+                        mc.world,
+                        spawn.add(
+                                -OWN_BED_SEARCH_HORIZONTAL_RADIUS,
+                                -OWN_BED_SEARCH_VERTICAL_RADIUS,
+                                -OWN_BED_SEARCH_HORIZONTAL_RADIUS),
+                        spawn.add(
+                                OWN_BED_SEARCH_HORIZONTAL_RADIUS,
+                                OWN_BED_SEARCH_VERTICAL_RADIUS,
+                                OWN_BED_SEARCH_HORIZONTAL_RADIUS),
+                        beds);
         for (BlockPos position : beds) {
             Vec3d center = new Vec3d(position.getX() + 0.5, position.getY() + 0.5, position.getZ() + 0.5);
             double distance = spawnCenter.squaredDistanceTo(center);
@@ -1162,9 +1208,9 @@ public class BedWars extends Module {
         return closestBedCenter;
     }
 
-    private double distanceToReference(PlayerEntity player, Vec3d bedReference) {
+    private static double distanceToReference(PlayerEntity player, Vec3d bedReference, Entity viewer) {
         return bedReference == null
-                ? mc.player.distanceTo(player)
+                ? viewer.distanceTo(player)
                 : player.distanceTo(bedReference.x, bedReference.y, bedReference.z);
     }
 
@@ -1430,7 +1476,8 @@ public class BedWars extends Module {
     private void syncHudPositions(Window resolution) {
         int scaledWidth = Math.max(1, resolution.getWidth());
         int scaledHeight = Math.max(1, resolution.getHeight());
-        float defaultClosestEnemyY = scaledHeight / 4.0F - mc.textRenderer.fontHeight / 2.0F;
+        float fontHeight = this.getHudFont().getFontHeight();
+        float defaultClosestEnemyY = scaledHeight / 4.0F - fontHeight / 2.0F;
         if (Float.isNaN(this.closestEnemyRelativePosX) || Float.isNaN(this.closestEnemyRelativePosY)) {
             if (Float.isNaN(this.closestEnemyPosX) || Float.isNaN(this.closestEnemyPosY)) {
                 this.closestEnemyPosX = 0.0F;
@@ -1446,7 +1493,7 @@ public class BedWars extends Module {
         if (Float.isNaN(this.dragonRelativePosX) || Float.isNaN(this.dragonRelativePosY)) {
             if (Float.isNaN(this.dragonPosX) || Float.isNaN(this.dragonPosY)) {
                 this.dragonPosX = this.closestEnemyPosX;
-                this.dragonPosY = Math.max(5.0F, this.closestEnemyPosY - mc.textRenderer.fontHeight - 9.0F);
+                this.dragonPosY = Math.max(5.0F, this.closestEnemyPosY - fontHeight - 9.0F);
             }
 
             this.dragonRelativePosX = this.dragonPosX / scaledWidth;
@@ -1458,7 +1505,7 @@ public class BedWars extends Module {
         if (Float.isNaN(this.magicMilkRelativePosX) || Float.isNaN(this.magicMilkRelativePosY)) {
             if (Float.isNaN(this.magicMilkPosX) || Float.isNaN(this.magicMilkPosY)) {
                 this.magicMilkPosX = 0.0F;
-                this.magicMilkPosY = defaultClosestEnemyY + mc.textRenderer.fontHeight + 9.0F;
+                this.magicMilkPosY = defaultClosestEnemyY + fontHeight + 9.0F;
             }
 
             this.magicMilkRelativePosX = this.magicMilkPosX / scaledWidth;
@@ -1470,7 +1517,7 @@ public class BedWars extends Module {
         if (Float.isNaN(this.heightRelativePosX) || Float.isNaN(this.heightRelativePosY)) {
             if (Float.isNaN(this.heightPosX) || Float.isNaN(this.heightPosY)) {
                 this.heightPosX = 0.0F;
-                this.heightPosY = this.magicMilkPosY + mc.textRenderer.fontHeight + 9.0F;
+                this.heightPosY = this.magicMilkPosY + fontHeight + 9.0F;
             }
 
             this.heightRelativePosX = this.heightPosX / scaledWidth;
@@ -1510,13 +1557,13 @@ public class BedWars extends Module {
     }
 
     private void resetHudPositions(Window resolution) {
-        float closestEnemyY = resolution.getHeight() / 4.0F - mc.textRenderer.fontHeight / 2.0F;
-        float magicMilkY = closestEnemyY + mc.textRenderer.fontHeight + 9.0F;
+        float fontHeight = this.getHudFont().getFontHeight();
+        float closestEnemyY = resolution.getHeight() / 4.0F - fontHeight / 2.0F;
+        float magicMilkY = closestEnemyY + fontHeight + 9.0F;
         this.setClosestEnemyAbsolutePosition(0.0F, closestEnemyY, resolution);
-        this.setDragonAbsolutePosition(
-                0.0F, Math.max(5.0F, closestEnemyY - mc.textRenderer.fontHeight - 9.0F), resolution);
+        this.setDragonAbsolutePosition(0.0F, Math.max(5.0F, closestEnemyY - fontHeight - 9.0F), resolution);
         this.setMagicMilkAbsolutePosition(0.0F, magicMilkY, resolution);
-        this.setHeightAbsolutePosition(0.0F, magicMilkY + mc.textRenderer.fontHeight + 9.0F, resolution);
+        this.setHeightAbsolutePosition(0.0F, magicMilkY + fontHeight + 9.0F, resolution);
     }
 
     private void ping() {
@@ -1526,31 +1573,47 @@ public class BedWars extends Module {
     }
 
     private BedWars.HudBoxBounds drawEnemyHudBox(List<BedWars.EnemyHudEntry> entries, float x, float textY) {
+        return this.drawEnemyHudBox(this.closestEnemyLayout, entries, x, textY, 0x7D000000, Collections.emptyList(), 0);
+    }
+
+    private BedWars.HudBoxBounds drawEnemyHudBox(
+            EnemyHudLayout layout,
+            List<EnemyHudEntry> entries,
+            float x,
+            float textY,
+            int background,
+            List<BedTracker.Threat> warnings,
+            long now) {
         if (entries.isEmpty()) {
             return null;
         }
 
-        float gap = mc.textRenderer.getWidth(' ') * 2.0F;
+        FeralFontRenderer font = this.getHudFont();
+        float gap = font.getStringWidth("  ");
+        float rowHeight = Math.max(12, font.getFontHeight() + 3);
         float maxNameWidth = 0.0F;
         float maxDistanceWidth = 0.0F;
         boolean hasItem = false;
 
         for (BedWars.EnemyHudEntry entry : entries) {
-            maxNameWidth = Math.max(maxNameWidth, mc.textRenderer.getWidth(entry.name));
-            maxDistanceWidth = Math.max(maxDistanceWidth, mc.textRenderer.getWidth(entry.distance));
+            maxNameWidth = Math.max(maxNameWidth, font.getStringWidth(entry.name));
+            maxDistanceWidth = Math.max(maxDistanceWidth, font.getStringWidth(entry.distance));
             hasItem |= entry.heldItem != null;
         }
 
-        float width = maxNameWidth + gap + maxDistanceWidth + (hasItem ? gap + 10.0F : 0.0F);
-        this.closestEnemyLayout.update(width, maxNameWidth, maxDistanceWidth);
-        float animatedWidth = this.closestEnemyLayout.width;
-        float nameWidth = this.closestEnemyLayout.nameWidth;
-        float distanceWidth = this.closestEnemyLayout.distanceWidth;
+        float width = maxNameWidth
+                + maxDistanceWidth
+                + (maxDistanceWidth > 0 ? gap : 0)
+                + (hasItem ? gap + 10.0F : 0.0F)
+                + 13 * warnings.size();
+        layout.update(width, maxNameWidth, maxDistanceWidth);
+        float nameWidth = layout.nameWidth;
+        float distanceWidth = layout.distanceWidth;
         Window resolution = new Window(mc);
         float left = x - 5.0F;
-        float right = x + animatedWidth + 4.0F;
+        float right = x + layout.width + 4.0F;
         float top = textY - 5.0F;
-        float bottom = textY + (entries.size() - 1) * 12.0F + mc.textRenderer.fontHeight + 3.5F;
+        float bottom = textY + (entries.size() - 1) * rowHeight + font.getFontHeight() + 3.5F;
         if (left <= 0.0F) {
             left = -3.0F;
         }
@@ -1564,11 +1627,11 @@ public class BedWars extends Module {
 
         try {
             this.enableClosestEnemyAlphaBlending();
-            RenderUtils.drawRoundedRectangle(left, top, right, bottom, 8.0F, 2097152000);
+            RenderUtils.drawRoundedRectangle(left, top, right, bottom, 8.0F, background);
             this.scissorEnemyHud(x, top, x + nameWidth + 1.0F, bottom, resolution);
 
             for (int i = 0; i < entries.size(); i++) {
-                mc.textRenderer.draw(entries.get(i).name, x, textY + i * 12.0F, -1, true);
+                font.drawString(entries.get(i).name, x, textY + i * rowHeight, -1, true);
             }
 
             this.scissorEnemyHud(left, top, right, bottom, resolution);
@@ -1576,12 +1639,22 @@ public class BedWars extends Module {
 
             for (int i = 0; i < entries.size(); i++) {
                 BedWars.EnemyHudEntry entry = entries.get(i);
-                mc.textRenderer.draw(
+                font.drawString(
                         entry.distance,
-                        distanceX + distanceWidth - mc.textRenderer.getWidth(entry.distance),
-                        textY + i * 12.0F,
+                        distanceX + distanceWidth - font.getStringWidth(entry.distance),
+                        textY + i * rowHeight,
                         -1,
                         true);
+            }
+            if (!warnings.isEmpty() && now / 400 % 2 == 0) {
+                float badgeX = x + nameWidth + (distanceWidth > 0 ? gap + distanceWidth : 0) + 3;
+                float badgeY = textY + (font.getFontHeight() - 9) / 2.0F;
+                for (BedTracker.Threat threat : warnings) {
+                    if (badgeX >= right) break;
+                    RenderUtils.drawRoundedRectangle(badgeX, badgeY, badgeX + 9, badgeY + 9, 2, threat.color);
+                    font.drawString("!", badgeX + (9 - font.getStringWidth("!")) / 2.0F, textY, 0xFF161616, false);
+                    badgeX += 13;
+                }
             }
 
             if (hasItem) {
@@ -1594,7 +1667,7 @@ public class BedWars extends Module {
                     for (int i = 0; i < entries.size(); i++) {
                         BedWars.EnemyHudEntry entry = entries.get(i);
                         if (entry.heldItem != null) {
-                            this.renderHeldItem(entry.heldItem, itemX, (textY + i * 12.0F - 0.5F) * 1.6F);
+                            this.renderHeldItem(entry.heldItem, itemX, (textY + i * rowHeight - 0.5F) * 1.6F);
                         }
                     }
                 } finally {
@@ -1749,8 +1822,17 @@ public class BedWars extends Module {
                         new BedWars.EnemyHudEntry(name, distance, this.minecraft.player.getDisplayItemInHand()));
             }
 
-            this.closestEnemyBounds =
-                    BedWars.this.drawEnemyHudBox(previewEntries, this.closestEnemyX, this.closestEnemyY);
+            BedTracker tracker = BedWars.this.bedTracker;
+            this.closestEnemyBounds = tracker.enabled.isToggled() && tracker.showHud.isToggled()
+                    ? BedWars.this.drawEnemyHudBox(
+                            BedWars.this.closestEnemyLayout,
+                            Collections.singletonList(new EnemyHudEntry("§aBed: §cPlayer", "12 blocks", null)),
+                            this.closestEnemyX,
+                            this.closestEnemyY,
+                            tracker.backgroundColor(),
+                            Collections.emptyList(),
+                            0)
+                    : BedWars.this.drawEnemyHudBox(previewEntries, this.closestEnemyX, this.closestEnemyY);
             this.magicMilkBounds = BedWars.this.drawHudBox("§7Magic Milk: §a30.0s", this.magicMilkX, this.magicMilkY);
             this.dragonBounds = BedWars.this.drawDragonHudBox(50.0, this.dragonX, this.dragonY);
             this.heightBounds = BedWars.this.drawHudBox(BedWars.this.heightText(87, 111), this.heightX, this.heightY);
@@ -1930,10 +2012,461 @@ public class BedWars extends Module {
         private final String distance;
         private final ItemStack heldItem;
 
+        private EnemyHudEntry(String name) {
+            this(name, "", null);
+        }
+
         private EnemyHudEntry(String name, String distance, ItemStack heldItem) {
             this.name = name;
             this.distance = distance;
             this.heldItem = heldItem;
+        }
+    }
+
+    public static final class BedTracker {
+        private static final Pattern BED_ROW =
+                Pattern.compile("([A-Za-z]+):\\s*(\\S+)\\s+YOU\\b", Pattern.CASE_INSENSITIVE);
+        private static final Pattern MATCH_KEY = Pattern.compile(
+                "\\b(\\d{1,2}/\\d{1,2}/\\d{2,4})\\s+[a-z0-9_-]*[a-z][a-z0-9_-]*\\b", Pattern.CASE_INSENSITIVE);
+        private static final String[] SOUNDS = {null, "mob.cat.meow", "random.anvil_land", "random.orb"};
+        private static final String[] TEAM_COLORS = {
+            "Black", "Blue", "Green", "Aqua", "Red", "Pink", "Yellow", "Gray",
+            "Gray", "Blue", "Green", "Aqua", "Red", "Pink", "Yellow", "White"
+        };
+        private static final int NO_CHAT = 2;
+
+        private final ButtonSetting enabled, alerts, prefix, ranked, showHud, onlyAlertedDistance, afterBedGone;
+        private final SliderSetting range, sound, frequency, callouts, opacity;
+        private final Map<UUID, PlayerEntity> players = new LinkedHashMap<>();
+        private final Map<UUID, Alert> alertsByPlayer = new HashMap<>();
+        private final Map<String, TeamEntries> teamEntries = new HashMap<>();
+        private final List<Threat> threats = new ArrayList<>();
+        private final List<Threat> incoming = new ArrayList<>();
+        private final List<Threat> threatView = Collections.unmodifiableList(this.threats);
+        private final List<Threat> incomingView = Collections.unmodifiableList(this.incoming);
+        private Match match = new Match();
+        private Match lastMatch;
+        private World world;
+        private long searchAt, startedAt;
+        private int searchMisses, defenders, chatMode = NO_CHAT;
+        private boolean active, rankedLastTick, bedLoaded;
+        private Threat closest;
+
+        private BedTracker(BedWars module) {
+            GroupSetting group = new GroupSetting("BedTracker");
+            module.registerSetting(group);
+            module.registerSetting(this.enabled = new ButtonSetting(group, "Enabled", false));
+            module.registerSetting(this.alerts = new ButtonSetting(group, "Alerts", true));
+            module.registerSetting(this.range = new SliderSetting(group, "Alerts range", " blocks", 48, 8, 128, 1));
+            module.registerSetting(
+                    this.sound = new SliderSetting(
+                            group, "Alerts sound", 0, new String[] {"None", "Meow", "Anvil", "Ping"}));
+            module.registerSetting(this.frequency = new SliderSetting(group, "Alerts frequency", "s", 5, 1, 30, 1));
+            module.registerSetting(this.prefix = new ButtonSetting(group, "Prefix", true));
+            module.registerSetting(this.ranked = new ButtonSetting(group, "Ranked BedWars", false));
+            module.registerSetting(
+                    this.callouts = new SliderSetting(
+                            group, "Alert teammates", 0, new String[] {"Team chat", "Party chat", "None", "Me alone"}));
+            module.registerSetting(this.showHud = new ButtonSetting(group, "Toggle HUD", true));
+            module.registerSetting(
+                    this.onlyAlertedDistance = new ButtonSetting(group, "Distance only when alerted", false));
+            module.registerSetting(this.opacity = new SliderSetting(group, "Background opacity", "%", 47, 0, 100, 1));
+            module.registerSetting(this.afterBedGone = new ButtonSetting(group, "Closest enemy after bed gone", true));
+        }
+
+        private void updateSettings(BedWars module) {
+            boolean localAlerts = this.alerts.isToggled();
+            this.sound.setVisible(localAlerts, module);
+            this.frequency.setVisible(localAlerts, module);
+            this.prefix.setVisible(localAlerts, module);
+            this.onlyAlertedDistance.setVisible(this.showHud.isToggled(), module);
+            this.afterBedGone.setVisible(this.showHud.isToggled(), module);
+            this.opacity.setVisible(this.showHud.isToggled(), module);
+        }
+
+        private void reset() {
+            this.resetRound();
+            this.world = null;
+            this.lastMatch = null;
+        }
+
+        private void resetRound() {
+            this.match = new Match();
+            this.searchAt = this.startedAt = 0;
+            this.searchMisses = 0;
+            this.active = false;
+            this.alertsByPlayer.clear();
+            this.teamEntries.clear();
+            this.clearPlayers();
+        }
+
+        private void clearPlayers() {
+            this.players.clear();
+            this.threats.clear();
+            this.incoming.clear();
+            this.closest = null;
+            this.defenders = 0;
+        }
+
+        private void startRound() {
+            this.reset();
+            this.world = mc.world;
+            this.rankedLastTick = this.ranked.isToggled();
+            this.startedAt = System.currentTimeMillis();
+            this.searchAt = this.startedAt + 3000L;
+        }
+
+        private static boolean isRoundStart(String message, boolean ranked) {
+            String text = message.trim().toLowerCase(Locale.ROOT);
+            return text.startsWith("protect your bed and destroy the enemy bed")
+                    || text.startsWith("destroy the enemy bed and then eliminate them")
+                    || ranked && text.equals("game started!") && Utils.sidebarTitleContainsBedWars();
+        }
+
+        private static boolean spectating() {
+            return !mc.player.isAlive()
+                    || mc.player.isSpectator()
+                    || mc.player.abilities.canFly
+                    || mc.getCamera() != mc.player;
+        }
+
+        private void update(BedWars module, int status) {
+            if (!this.enabled.isToggled()) return;
+            boolean rankedMode = this.ranked.isToggled();
+            if (this.world != mc.world || this.rankedLastTick != rankedMode) {
+                this.resetRound();
+                if (this.rankedLastTick != rankedMode) this.lastMatch = null;
+                this.world = mc.world;
+                this.rankedLastTick = rankedMode;
+            }
+            long now = System.currentTimeMillis();
+            boolean starting = this.startedAt != 0 && now - this.startedAt < 5000;
+            if ((status == 0 || status == 1) && !starting) {
+                if (this.active || this.match.key != null) this.resetRound();
+                return;
+            }
+            List<String> sidebar = Utils.getSidebarLines();
+            boolean bedWars = !sidebar.isEmpty()
+                    && Utils.stripString(sidebar.get(0)).replace(" ", "").equalsIgnoreCase("BEDWARS");
+            Matcher row = bedWars ? ownBedRow(sidebar) : null;
+            Boolean ownBed = row == null ? null : bedStatus(row.group(2).replace("\uFE0F", ""));
+            this.active = status == 2
+                    || starting
+                    || bedWars && (ownBed != null || this.match.bed != null || this.match.destroyed);
+            if (!this.active) {
+                this.clearPlayers();
+                return;
+            }
+
+            if (!rankedMode && bedWars) {
+                String key = matchKey(sidebar);
+                if (key != null && !key.equals(this.match.key)) {
+                    if (this.match.key != null) {
+                        this.resetRound();
+                        // The scoreboard can switch rounds before the start banner.
+                        module.resetSpawnTracking();
+                    }
+                    if (this.lastMatch != null && key.equals(this.lastMatch.key)) this.match = this.lastMatch;
+                    this.match.key = key;
+                    this.lastMatch = this.match;
+                    this.active = true;
+                }
+            }
+            if (!this.match.destroyed && (module.ownBedDestroyed || Boolean.FALSE.equals(ownBed))) {
+                this.match.destroyed = true;
+                this.match.destroyedUntil = now + 3000L;
+                this.alertsByPlayer.clear();
+                this.teamEntries.clear();
+            }
+            this.bedLoaded = !this.match.destroyed && this.updateBed(module, rankedMode, now);
+            this.updatePlayers(this.bedLoaded ? this.match.bed : null, now, rankedMode, row);
+        }
+
+        private boolean updateBed(BedWars module, boolean rankedMode, long now) {
+            Vec3d known = module.ownBedCenter;
+            boolean present = bedPresent(this.match.bed);
+            if (known != null && known != this.match.bed && !present) {
+                boolean knownPresent = bedPresent(known);
+                if (knownPresent || this.match.bed == null) {
+                    this.match.bed = known;
+                    present = knownPresent;
+                }
+            }
+            if (present || spectating() || this.match.bed != null && !rankedMode) return present;
+            if (this.searchAt == 0) this.searchAt = now + 3000L;
+            if (now < this.searchAt || !rankedMode && this.searchMisses >= 2) return false;
+            BlockPos origin = module.spawnAnchor == null ? mc.player.getCommandSourceBlockPos() : module.spawnAnchor;
+            Vec3d found = findOwnBedCenter(origin);
+            if (found != null) this.match.bed = found;
+            else this.searchMisses++;
+            this.searchAt = now + 15000L;
+            return found != null;
+        }
+
+        private static boolean bedPresent(Vec3d bed) {
+            if (bed == null) return false;
+            BlockPos pos = new BlockPos(bed.x, bed.y, bed.z);
+            return mc.world.isChunkLoaded(pos, false) && BlockUtils.getBlock(pos) instanceof BedBlock;
+        }
+
+        private boolean bedInRenderDistance() {
+            Vec3d bed = this.match.bed;
+            Entity camera = mc.getCamera() == null ? mc.player : mc.getCamera();
+            BlockPos origin = camera.getCommandSourceBlockPos();
+            int range = mc.options.viewDistance;
+            return Math.abs(((int) Math.floor(bed.x) >> 4) - (origin.getX() >> 4)) <= range
+                    && Math.abs(((int) Math.floor(bed.z) >> 4) - (origin.getZ() >> 4)) <= range;
+        }
+
+        private boolean bedRendered() {
+            return this.bedLoaded && this.bedInRenderDistance() && bedPresent(this.match.bed);
+        }
+
+        private static Matcher ownBedRow(List<String> sidebar) {
+            for (String line : sidebar) {
+                Matcher row = BED_ROW.matcher(StringUtils.stripFormatting(line));
+                if (row.find()) return row;
+            }
+            return null;
+        }
+
+        private static Boolean bedStatus(String marker) {
+            if (marker.isEmpty()) return null;
+            if ("✓✔√".contains(marker)) return true;
+            if ("✗✘✖×xX".contains(marker) || marker.chars().allMatch(Character::isDigit)) return false;
+            return null;
+        }
+
+        private static String matchKey(List<String> sidebar) {
+            for (String line : sidebar) {
+                Matcher key = MATCH_KEY.matcher(StringUtils.stripFormatting(line));
+                if (key.find()) return key.group().toLowerCase(Locale.ROOT);
+            }
+            return null;
+        }
+
+        private void updatePlayers(Vec3d bed, long now, boolean rankedMode, Matcher ownRow) {
+            this.clearPlayers();
+            if (mc.getNetworkHandler() == null) return;
+            int mode = (int) this.callouts.getInput();
+            if (mode != this.chatMode) {
+                this.chatMode = mode;
+                this.teamEntries.clear();
+                for (Alert alert : this.alertsByPlayer.values()) alert.calloutsStarted = false;
+            }
+            String self = Utils.getServerName();
+            PlayerInfo ownInfo = Utils.info(mc.player);
+            String profileName =
+                    ownInfo == null ? mc.player.getName() : ownInfo.getProfile().getName();
+            Team ownTeam = mc.world.getScoreboard().getTeamOfMember(self);
+            if (ownTeam == null && ownInfo != null) ownTeam = ownInfo.getTeam();
+            if (ownTeam == null) ownTeam = (Team) mc.player.getScoreboardTeam();
+            boolean spectator = spectating();
+            String color = teamColor(ownTeam);
+            if (!spectator && !color.isEmpty()) this.match.teamColor = color;
+            String ownColor = this.match.teamColor;
+            String ownColorName = ownRow == null ? "" : ownRow.group(1);
+            boolean hasTeammates = ownTeam != null
+                    && ownTeam.getMembers().stream()
+                            .anyMatch(name -> !name.equalsIgnoreCase(self)
+                                    && !name.equalsIgnoreCase(profileName)
+                                    && !name.equalsIgnoreCase(mc.player.getName()));
+            for (PlayerEntity player : mc.world.players) {
+                if (player == mc.player
+                        || player.removed
+                        || !player.isAlive()
+                        || player.isSpectator()
+                        || AntiBot.isBot(player)
+                        || player.getName().equalsIgnoreCase(self)
+                        || player.getUuid().equals(mc.player.getUuid())) continue;
+                PlayerEntity previous = this.players.get(player.getUuid());
+                if (previous == null
+                        || player.ticks < previous.ticks
+                        || player.ticks == previous.ticks && player.getNetworkId() > previous.getNetworkId()) {
+                    this.players.put(player.getUuid(), player);
+                }
+            }
+            double radius = this.alertRange();
+            if (!spectator && bed != null && distanceToReference(mc.player, bed, mc.player) <= 30) this.defenders++;
+            for (PlayerEntity player : this.players.values()) {
+                PlayerInfo info = Utils.info(player);
+                if (info == null) info = mc.getNetworkHandler().getOnlinePlayer(player.getName());
+                if (info == null
+                        || info == ownInfo
+                        || info.getProfile().getName().equalsIgnoreCase(self)) continue;
+                Team team = info.getTeam();
+                if (team == null) team = (Team) player.getScoreboardTeam();
+                String teamCode = teamColor(team);
+                boolean teammate = !teamCode.isEmpty()
+                                && (teamCode.equalsIgnoreCase(ownColor)
+                                        || ownColor.isEmpty()
+                                                && !ownColorName.isEmpty()
+                                                && ownColorName.equalsIgnoreCase(teamName(teamCode, "")))
+                        || !spectator && (team != null && team == ownTeam || Utils.isTeammate(player));
+                if (rankedMode && Utils.isEnemy(player)) teammate = false;
+                else if (Utils.isFriended(player)) teammate = true;
+                if (!rankedMode && !teammate && team == null) continue;
+                double distance = bed == null ? Double.POSITIVE_INFINITY : distanceToReference(player, bed, mc.player);
+                if (teammate) {
+                    hasTeammates = true;
+                    if (distance <= 30) this.defenders++;
+                    continue;
+                }
+                Threat threat = new Threat(player, distance, distance < radius, teamCode);
+                this.threats.add(threat);
+                if (threat.incoming) this.incoming.add(threat);
+                if (bed != null && (this.closest == null || distance < this.closest.distance)) this.closest = threat;
+            }
+            if (bed != null && !spectator && (rankedMode || !ownColor.isEmpty() || !ownColorName.isEmpty())) {
+                this.updateAlerts(now, radius, hasTeammates);
+            }
+        }
+
+        private static String teamColor(Team team) {
+            return team == null ? "" : Utils.getFirstColorCode(team.getPrefix());
+        }
+
+        private static String teamName(String code, String fallback) {
+            int color = code.isEmpty() ? -1 : Character.digit(code.charAt(1), 16);
+            return color < 0 ? fallback : TEAM_COLORS[color];
+        }
+
+        private void updateAlerts(long now, double radius, boolean hasTeammates) {
+            boolean playSound = false;
+            long interval = (long) (this.frequency.getInput() * 1000);
+            for (Threat threat : this.threats) {
+                Alert alert = this.alertsByPlayer.computeIfAbsent(threat.player.getUuid(), id -> new Alert());
+                if (!threat.incoming) alert.lastDistance = 0;
+                if (this.alerts.isToggled() && threat.incoming && now - alert.lastAlert >= interval) {
+                    int distance = (int) threat.distance + 1;
+                    int delta = distance - alert.lastDistance;
+                    String change =
+                            alert.lastDistance == 0 || delta == 0 ? "" : " &7(" + (delta > 0 ? "+" : "") + delta + "m)";
+                    String tag = this.prefix.isToggled() ? "&c[BedTracker] &7> " : "";
+                    Utils.sendRawMessage(tag + threat.teamCode + threat.player.getName() + " &fis " + distance
+                            + " blocks from your bed!" + change);
+                    alert.lastDistance = distance;
+                    alert.lastAlert = now;
+                    playSound = true;
+                }
+                if (this.chatMode != NO_CHAT && (hasTeammates || this.chatMode == 3)) {
+                    this.updateCallouts(threat, alert, radius, now);
+                }
+            }
+            String alertSound = SOUNDS[(int) this.sound.getInput()];
+            if (playSound && alertSound != null) mc.player.playSound(alertSound, 1.0F, 1.0F);
+        }
+
+        private void updateCallouts(Threat threat, Alert alert, double radius, long now) {
+            double inner = radius / 2;
+            if (!alert.calloutsStarted) {
+                alert.calloutsStarted = true;
+                alert.outerArmed = threat.distance > radius;
+                alert.innerArmed = threat.distance > inner;
+                return;
+            }
+            String team = threat.teamName();
+            if (alert.outerArmed && threat.incoming) {
+                TeamEntries entries = this.teamEntries.computeIfAbsent(team, name -> new TeamEntries());
+                entries.count = now - entries.lastEntry > 10000L ? 1 : entries.count + 1;
+                entries.lastEntry = now;
+                this.callout(team + (entries.count == 1 ? " incoming" : " incoming (" + entries.count + ")"));
+            }
+            alert.outerArmed = threat.distance >= radius + 10 || alert.outerArmed && !threat.incoming;
+            if (alert.innerArmed && threat.distance < inner) {
+                this.callout(
+                        this.defenders == 0
+                                ? team + " within " + (int) inner + " blocks, no defenders at base!"
+                                : team + " getting close to our bed!");
+            }
+            alert.innerArmed = threat.distance >= inner + 10 || alert.innerArmed && threat.distance >= inner;
+        }
+
+        private void callout(String message) {
+            if (this.chatMode == 3) Utils.sendRawMessage("&c[BedTracker] &7> " + message);
+            else mc.player.sendChat((this.chatMode == 0 ? "/ac " : "/pc ") + message);
+        }
+
+        private boolean isActive() {
+            return this.enabled.isToggled() && this.active && this.world == mc.world;
+        }
+
+        private int backgroundColor() {
+            return Utils.mergeAlpha(0, Math.round((float) (255 * this.opacity.getInput() / 100)));
+        }
+
+        private EnemyHudEntry hudEntry(boolean rendered) {
+            if (this.match.destroyed) return new EnemyHudEntry("§cBed destroyed, good luck");
+            if (this.match.bed == null)
+                return new EnemyHudEntry(
+                        this.searchMisses >= 2 && !this.ranked.isToggled() ? "Bed: not found" : "Bed: searching…");
+            if (!rendered) return new EnemyHudEntry("Bed: out of render");
+            if (this.closest == null) return new EnemyHudEntry("§aBed: §rSafe");
+            String label = (this.defenders == 0 ? "§c" : this.baseAtRisk() ? "§e" : "§a") + "Bed: ";
+            String distance = !this.onlyAlertedDistance.isToggled() || this.closest.incoming
+                    ? ((int) this.closest.distance + 1) + " blocks"
+                    : "";
+            return new EnemyHudEntry(label + this.closest.teamCode + this.closest.player.getName(), distance, null);
+        }
+
+        public List<Threat> threats() {
+            return this.threatView;
+        }
+
+        public List<Threat> incoming() {
+            return this.incomingView;
+        }
+
+        public Threat closest() {
+            return this.closest;
+        }
+
+        public double alertRange() {
+            return this.range.getInput();
+        }
+
+        public boolean baseAtRisk() {
+            return this.incoming.size() > this.defenders;
+        }
+
+        public static final class Threat {
+            public final PlayerEntity player;
+            public final double distance;
+            public final boolean incoming;
+            public final int color;
+            private final String teamCode;
+
+            private Threat(PlayerEntity player, double distance, boolean incoming, String teamCode) {
+                this.player = player;
+                this.distance = distance;
+                this.incoming = incoming;
+                this.color = teamCode.isEmpty()
+                        ? Utils.getColorFromEntity(player)
+                        : 0xFF000000 | mc.textRenderer.getColor(Character.toLowerCase(teamCode.charAt(1)));
+                this.teamCode = teamCode.isEmpty() ? "§r" : teamCode;
+            }
+
+            private String teamName() {
+                return BedTracker.teamName(this.teamCode, this.player.getName());
+            }
+        }
+
+        private static final class Match {
+            String key, teamColor = "";
+            Vec3d bed;
+            boolean destroyed;
+            long destroyedUntil;
+        }
+
+        private static final class Alert {
+            long lastAlert;
+            int lastDistance;
+            boolean calloutsStarted, outerArmed, innerArmed;
+        }
+
+        private static final class TeamEntries {
+            long lastEntry;
+            int count;
         }
     }
 
