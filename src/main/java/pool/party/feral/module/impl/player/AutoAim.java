@@ -1738,7 +1738,8 @@ public final class AutoAim extends Module {
                         HitResult block = traceBlock(world, from, to);
                         return block == null ? null : block.facePos;
                     },
-                    preview);
+                    preview,
+                    forecast.loft && !preview ? candidate : null);
         }
 
         static Trace traceFlight(
@@ -1751,13 +1752,33 @@ public final class AutoAim extends Module {
                 DoubleFunction<TargetPrediction> forecast,
                 BiFunction<Vec3d, Vec3d, Vec3d> blockTrace,
                 boolean preview) {
+            return traceFlight(
+                    start, velocity, projectile, flightLimit, latency, bounds, forecast, blockTrace, preview, null);
+        }
+
+        private static Trace traceFlight(
+                Vec3d start,
+                Vec3d velocity,
+                Projectile projectile,
+                int flightLimit,
+                double latency,
+                Box bounds,
+                DoubleFunction<TargetPrediction> forecast,
+                BiFunction<Vec3d, Vec3d, Vec3d> blockTrace,
+                boolean preview,
+                Candidate loftArc) {
             double vx = velocity.x, vy = velocity.y, vz = velocity.z;
             List<Vec3d> path = preview ? new ArrayList<>() : Collections.emptyList();
             if (preview) path.add(start);
             TargetPrediction before = forecast.apply(latency);
             for (int tick = 1; tick <= flightLimit; tick++) {
                 Vec3d end = start.add(vx, vy, vz);
-                Vec3d obstruction = blockTrace.apply(start, end);
+                // Timing and hitbox margin change between precision checks, but the arc doesn't.
+                Vec3d obstruction = null;
+                if (loftArc == null || tick > loftArc.clearTicks) {
+                    obstruction = blockTrace.apply(start, end);
+                    if (loftArc != null && obstruction == null) loftArc.clearTicks = tick;
+                }
                 TargetPrediction after = forecast.apply(latency + tick);
                 if (before == null || after == null) break;
                 Box moving = bounds.moved(before.getX(), before.getY(), before.getZ());
@@ -1857,6 +1878,7 @@ public final class AutoAim extends Module {
             final float yaw, pitch;
             final int travelTicks;
             final double exactTicks, distanceDelta, distanceError;
+            int clearTicks;
             boolean blocked;
             Trace impact;
             TargetPrediction prediction;

@@ -216,7 +216,37 @@ public final class PlayerLeadTracker {
         int id = target.getNetworkId();
         LeadPrediction.MotionPredictor.CollisionCheck collision =
                 (x, y, z) -> world == this.mc.world && isClear(world, target, x, y, z);
-        return this.predictor.forecast(id, collision, bow && this.terrainAware, loft);
+        return this.predictor.forecast(
+                id, loft ? new LoftCollisions(collision) : collision, bow && this.terrainAware, loft);
+    }
+
+    // Refining an arc repeatedly rewinds the prediction and walks the same positions.
+    // Keep exact answers for this forecast only; a hash collision simply replaces a slot.
+    private static final class LoftCollisions implements LeadPrediction.MotionPredictor.CollisionCheck {
+        private static final int SIZE = 256;
+        private final LeadPrediction.MotionPredictor.CollisionCheck query;
+        private final double[] positions = new double[SIZE * 3];
+        private final byte[] results = new byte[SIZE];
+
+        LoftCollisions(LeadPrediction.MotionPredictor.CollisionCheck query) {
+            this.query = query;
+        }
+
+        @Override
+        public boolean isPositionClear(double x, double y, double z) {
+            int hash = (Double.hashCode(x) * 31 + Double.hashCode(y)) * 31 + Double.hashCode(z);
+            int slot = (hash ^ (hash >>> 16)) & (SIZE - 1);
+            int i = slot * 3;
+            if (results[slot] != 0 && positions[i] == x && positions[i + 1] == y && positions[i + 2] == z) {
+                return results[slot] > 0;
+            }
+            boolean clear = query.isPositionClear(x, y, z);
+            positions[i] = x;
+            positions[i + 1] = y;
+            positions[i + 2] = z;
+            results[slot] = (byte) (clear ? 1 : -1);
+            return clear;
+        }
     }
 
     /**
