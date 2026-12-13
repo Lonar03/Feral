@@ -575,19 +575,6 @@ public class Autoblock extends Module {
         }
     }
 
-    public void prepareForBedMining() {
-        if (this.isEnabled() && Utils.nullCheck()) {
-            boolean releaseVanillaUse = !this.postBlocking && mc.player.hasItemInUse();
-            this.releaseLag();
-            if (releaseVanillaUse) {
-                mc.interactionManager.stopUsingHand(mc.player);
-            }
-
-            this.stopBlocking(true);
-            this.manualBlock = false;
-        }
-    }
-
     public boolean isActive() {
         return this.isEnabled() && (this.isBlocking || this.isLagging);
     }

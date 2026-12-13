@@ -25,7 +25,10 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.HitResult;
 import org.lwjgl.opengl.GL11;
 import pool.party.feral.event.ReceivePacketEvent;
+import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.module.Module;
+import pool.party.feral.module.ModuleManager;
+import pool.party.feral.module.impl.player.AutoAim;
 import pool.party.feral.module.impl.world.AntiBot;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.ColorSetting;
@@ -409,6 +412,9 @@ public class Trajectories extends Module {
             PlayerEntity player = mc.player;
             float partialTicks = e.partialTicks;
             ItemStack heldStack = this.getHeldProjectile(player);
+            AutoAim autoAim = ModuleManager.autoAim;
+            if (heldStack != null && heldStack.getItem() == Items.BOW && autoAim != null && autoAim.hasBowPath())
+                return;
             if (!this.onlyWhenHolding.isToggled() || heldStack != null) {
                 if (heldStack != null) {
                     Item item = heldStack.getItem();
@@ -422,8 +428,12 @@ public class Trajectories extends Module {
                         if (item != Items.BOW
                                 || !this.disableUnchargedBow.isToggled()
                                 || player.hasItemInUse() && !(velocity < 0.1)) {
-                            float yaw = (float) Math.toRadians(player.yaw);
-                            float pitch = (float) Math.toRadians(player.pitch);
+                            RotationHelper rotations = RotationHelper.get();
+                            boolean silent = autoAim != null && autoAim.hasSilentAim() && rotations.isActive();
+                            Float silentYaw = silent ? rotations.getServerYaw() : null;
+                            Float silentPitch = silent ? rotations.getServerPitch() : null;
+                            float yaw = (float) Math.toRadians(silentYaw == null ? player.yaw : silentYaw);
+                            float pitch = (float) Math.toRadians(silentPitch == null ? player.pitch : silentPitch);
                             double posX = RenderUtils.lerpX(player, partialTicks) - MathHelper.cos(yaw) * 0.16F;
                             double posY = RenderUtils.lerpY(player, partialTicks) + player.getEyeHeight() - 0.1;
                             double posZ = RenderUtils.lerpZ(player, partialTicks) - MathHelper.sin(yaw) * 0.16F;

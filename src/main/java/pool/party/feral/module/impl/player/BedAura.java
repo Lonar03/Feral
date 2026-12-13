@@ -1,10 +1,12 @@
-// Ported from Lizzie's BedAura (a more legit take on Raven bS's BedAura), modified for Feral.
-// Only necessary rotations and Ground spoof are kept from Raven bS 17's own BedAura.
+// Ported from Hard's version of Lizzie's BedAura.
 package pool.party.feral.module.impl.player;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.BedBlock.Part;
@@ -15,11 +17,6 @@ import net.minecraft.client.options.KeyBinding;
 import net.minecraft.client.render.GameRenderer;
 import net.minecraft.entity.living.player.PlayerInventory;
 import net.minecraft.item.ItemStack;
-import net.minecraft.network.packet.Packet;
-import net.minecraft.network.packet.c2s.play.PlayerHandActionC2SPacket;
-import net.minecraft.network.packet.c2s.play.PlayerHandActionC2SPacket.Action;
-import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
-import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket.Angles;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
@@ -28,9 +25,7 @@ import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.HitResult;
 import org.lwjgl.input.Mouse;
 import pool.party.feral.event.ClientRotationEvent;
-import pool.party.feral.event.GameTickEvent;
 import pool.party.feral.event.PreAttackEvent;
-import pool.party.feral.event.PreMotionEvent;
 import pool.party.feral.event.PrePlayerInteractEvent;
 import pool.party.feral.event.PreSlotScrollEvent;
 import pool.party.feral.event.SlotUpdateEvent;
@@ -40,7 +35,6 @@ import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.mixin.impl.accessor.IAccessorPlayerControllerMP;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
-import pool.party.feral.module.impl.combat.Autoblock;
 import pool.party.feral.module.impl.combat.KillAura;
 import pool.party.feral.module.impl.render.BlockOverlay;
 import pool.party.feral.module.setting.Setting;
@@ -64,8 +58,6 @@ public class BedAura extends Module {
     private final SliderSetting breakDelay;
     private final SliderSetting breakSpeed;
     private final ButtonSetting breakNearBlock;
-    private final ButtonSetting onlyNecessaryRotations;
-    private final ButtonSetting groundSpoof;
     private final ButtonSetting prioritizeManualBreak;
     private final ButtonSetting exceptionItemsToggle;
     private final ButtonSetting breakExposedBedWithExceptionItem;
@@ -90,25 +82,15 @@ public class BedAura extends Module {
         0.53125, 0.59375, 0.65625, 0.71875, 0.78125, 0.84375, 0.90625, 0.96875
     };
     private static final int MAX_ROUTE_CELLS = 64;
-    // A fresh route has to beat the committed one by this much before BedAura abandons a started tunnel.
-    private static final double COMMIT_SWITCH_MARGIN_TICKS = 3.0;
-    private static final int MAX_TUNNEL_DEPTH = 4;
-    private static final double MOVING_DIAGONAL_PENALTY_TICKS = 2.0;
-    private final List<BlockPos> committedRoute = new ArrayList<>();
     private final List<BlockPos[]> bedPairsCache = new ArrayList<>();
     private final List<BlockPos> bedBlockCandidates = new ArrayList<>();
     private final Set<BlockPos> seenBedFeet = new HashSet<>();
     private final Set<BlockPos> routeDefenseBlocks = new HashSet<>();
-    private final List<RouteStep> routeObstructions = new ArrayList<>();
+    private final List<RouteCell> routeObstructions = new ArrayList<>();
     private int rotationState;
     private BlockPos targetPos;
     private BlockPos lockedAimBlock;
     private Vec3d targetHitVec;
-    private Direction targetSide;
-    // Only necessary rotations: mining runs through packets (handleAutomaticMining) with the aim in those packets only.
-    private boolean packetMiningActive;
-    private boolean sendingMiningPackets;
-    private float[] miningPacketRotations;
     private boolean miningActive;
     private boolean exceptionPauseActive;
     private boolean manualBreakSequenceActive;
@@ -128,8 +110,6 @@ public class BedAura extends Module {
         this.registerSetting(this.range = new SliderSetting("Range", " block", 4.5, 2.0, 6.0, 0.1));
         this.registerSetting(this.smoothing = new SliderSetting("Smoothing", "%", 30.0, 0.0, 100.0, 1.0));
         this.registerSetting(this.breakNearBlock = new ButtonSetting("Break near block", true));
-        this.registerSetting(this.onlyNecessaryRotations = new ButtonSetting("Only necessary rotations", false));
-        this.registerSetting(this.groundSpoof = new ButtonSetting("Ground spoof", false));
         this.registerSetting(this.prioritizeManualBreak = new ButtonSetting("Prioritize manual break", false));
         this.registerSetting(this.exceptionItemsToggle = new ButtonSetting("Pause on exception items", false));
         this.registerSetting(
@@ -166,12 +146,9 @@ public class BedAura extends Module {
     public void onDisable() {
         this.finishManualBreakTool();
         this.resetMining();
-        this.miningPacketRotations = null;
         this.bedPairsCache.clear();
         this.bedBlockCandidates.clear();
         this.seenBedFeet.clear();
-        this.routeObstructions.clear();
-        this.committedRoute.clear();
         this.resetRotationSmoothing();
         this.exceptionPauseActive = false;
         this.routeDefenseBlocks.clear();
@@ -187,19 +164,14 @@ public class BedAura extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGH)
     public void onMouse(ForgeEvents.MouseEvent e) {
-        if (!this.usesNecessaryRotations() && this.shouldSuppressManualMouse() && (e.button == 0 || e.button == 1)) {
+        if (this.shouldSuppressManualMouse() && (e.button == 0 || e.button == 1)) {
             e.setCanceled(true);
         }
     }
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGH)
     public void onPreAttack(PreAttackEvent e) {
-        if (this.usesNecessaryRotations() && this.isActivelyMining()) {
-            // Entities can still be hit while the bed is mined through packets.
-            if (e.objectMouseOver == null || e.objectMouseOver.type != HitResult.Type.ENTITY) {
-                e.setCanceled(true);
-            }
-        } else if (this.shouldSuppressManualMouse()) {
+        if (this.shouldSuppressManualMouse()) {
             e.setCanceled(true);
         }
     }
@@ -297,8 +269,7 @@ public class BedAura extends Module {
             }
             return;
         }
-        if (this.usesNecessaryRotations()
-                || !(this.miningActive && this.isEnabled() && Utils.nullCheck() && mc.screen == null)) {
+        if (!(this.miningActive && this.isEnabled() && Utils.nullCheck() && mc.screen == null)) {
             this.restoreInput();
             return;
         }
@@ -349,91 +320,7 @@ public class BedAura extends Module {
     }
 
     public boolean shouldSuspendAutoblock() {
-        return this.isActivelyMining()
-                && (!this.usesNecessaryRotations() || this.sendingMiningPackets || this.miningPacketRotations != null);
-    }
-
-    public void prepareForKillAura() {
-        if (this.isEnabled()
-                && this.prioritizeKillAura.isToggled()
-                && this.hasSwapped
-                && this.previousSlot != -1
-                && Utils.nullCheck()) {
-            this.setSlot(this.previousSlot);
-        }
-    }
-
-    public boolean handleAutomaticMining() {
-        if (this.usesNecessaryRotations()
-                && this.isActivelyMining()
-                && this.targetPos != null
-                && this.targetSide != null) {
-            this.packetMiningActive = true;
-            this.sendingMiningPackets = true;
-
-            try {
-                if (mc.interactionManager.tickBlockMining(this.targetPos, this.targetSide)) {
-                    mc.particleManager.addBlockMiningParticles(this.targetPos, this.targetSide);
-                    mc.player.swingArm();
-                }
-            } finally {
-                this.sendingMiningPackets = false;
-            }
-
-            return true;
-        } else {
-            return false;
-        }
-    }
-
-    public boolean sendMiningPacket(Packet<?> packet) {
-        if (Utils.nullCheck() && packet instanceof PlayerHandActionC2SPacket) {
-            PlayerHandActionC2SPacket digging = (PlayerHandActionC2SPacket) packet;
-            Action action = digging.getAction();
-            if (action != Action.START_DESTROY_BLOCK
-                    && action != Action.STOP_DESTROY_BLOCK
-                    && action != Action.ABORT_DESTROY_BLOCK) {
-                return false;
-            }
-
-            BlockPos pos = digging.getPos();
-            boolean spoofGround = this.groundSpoof.isToggled()
-                    && (this.sendingMiningPackets || this.isActivelyMining() && pos.equals(this.targetPos));
-            if (this.sendingMiningPackets) {
-                boolean onGround = spoofGround || mc.player.onGround;
-                Vec3d hit = pos.equals(this.targetPos) && this.targetHitVec != null
-                        ? this.targetHitVec
-                        : new Vec3d(pos).add(0.5, 0.5, 0.5);
-                float yaw = RotationUtils.serverRotations[0];
-                float pitch = RotationUtils.serverRotations[1];
-                float[] rotations = RotationUtils.getRotationsToPoint(hit.x, hit.y, hit.z, yaw, pitch, 0.0F);
-                this.miningPacketRotations = rotations;
-                Autoblock autoblock = (Autoblock) ModuleManager.getModule(Autoblock.class);
-                if (autoblock != null) {
-                    autoblock.prepareForBedMining();
-                }
-
-                mc.player.networkHandler.sendPacket(new Angles(rotations[0], rotations[1], onGround));
-
-                try {
-                    mc.player.networkHandler.sendPacket(packet);
-                } finally {
-                    mc.player.networkHandler.sendPacket(new Angles(yaw, pitch, onGround));
-                }
-
-                return true;
-            } else {
-                if (!spoofGround) {
-                    return false;
-                }
-
-                mc.player.networkHandler.sendPacket(new PlayerMoveC2SPacket(true));
-                mc.player.networkHandler.sendPacket(packet);
-                return true;
-            }
-        } else {
-            return false;
-        }
+        return this.isActivelyMining();
     }
 
     public boolean shouldOverrideFastMine() {
@@ -443,29 +330,6 @@ public class BedAura extends Module {
     public float getBreakSpeedMultiplier() {
         float multiplier = (float) this.breakSpeed.getInput();
         return multiplier > 1.0F ? multiplier : 1.0F;
-    }
-
-    public float getGroundSpoofMultiplier() {
-        return this.groundSpoof.isToggled() && Utils.nullCheck() && !mc.player.onGround ? 5.0F : 1.0F;
-    }
-
-    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
-    public void onPreMotion(PreMotionEvent e) {
-        if (this.isEnabled()
-                && Utils.nullCheck()
-                && this.usesNecessaryRotations()
-                && this.miningPacketRotations != null) {
-            e.setRotations(this.miningPacketRotations[0], this.miningPacketRotations[1]);
-        }
-
-        if (this.groundSpoof.isToggled() && this.isActivelyMining()) {
-            e.setOnGround(true);
-        }
-    }
-
-    @ForgeEvents.SubscribeEvent
-    public void onGameTick(GameTickEvent e) {
-        this.miningPacketRotations = null;
     }
 
     public int getBreakDelayTicks() {
@@ -486,7 +350,6 @@ public class BedAura extends Module {
 
     public boolean shouldOverrideMouseOver() {
         return this.isEnabled()
-                && !this.usesNecessaryRotations()
                 && this.miningActive
                 && Utils.nullCheck()
                 && this.canMineBlocks()
@@ -497,11 +360,11 @@ public class BedAura extends Module {
                 && !this.exceptionPauseActive;
     }
 
-    public void modifyMouseOverFromGetMouseOver(float partialTicks) {
-        if (!this.shouldOverrideMouseOver() || mc.interactionManager == null) {
-            return;
+    public boolean tryOverrideMouseOver() {
+        if (!this.shouldOverrideMouseOver()) {
+            return false;
         }
-        double reach = mc.interactionManager.getReach();
+        double reach = mc.interactionManager.hasExtendedReach() ? 6.0 : mc.interactionManager.getReach();
         Float serverYaw = RotationHelper.get().getServerYaw();
         Float serverPitch = RotationHelper.get().getServerPitch();
         float yaw = serverYaw == null ? RotationUtils.serverRotations[0] : serverYaw;
@@ -514,6 +377,7 @@ public class BedAura extends Module {
         if (renderer instanceof IAccessorEntityRenderer) {
             ((IAccessorEntityRenderer) renderer).setPointedEntity(null);
         }
+        return true;
     }
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
@@ -585,14 +449,8 @@ public class BedAura extends Module {
         this.exceptionPauseActive = false;
         this.targetPos = best.pos;
         this.targetHitVec = best.hitVec;
-        this.targetSide = best.side;
         this.miningActive = true;
         this.equipBestHotbarTool(BlockUtils.getBlock(this.targetPos));
-        if (this.usesNecessaryRotations()) {
-            // The aim only goes into the mining packets (sendMiningPacket).
-            this.applySmoothReturn(e);
-            return;
-        }
         float baseYaw = RotationUtils.serverRotations[0];
         float basePitch = RotationUtils.serverRotations[1];
         float[] targetRotations = RotationUtils.getRotationsToPoint(
@@ -680,17 +538,6 @@ public class BedAura extends Module {
     }
 
     private void resetMining() {
-        if (this.packetMiningActive) {
-            this.sendingMiningPackets = true;
-            try {
-                if (Utils.nullCheck() && mc.interactionManager != null) {
-                    mc.interactionManager.stopMiningBlock();
-                }
-            } finally {
-                this.sendingMiningPackets = false;
-                this.packetMiningActive = false;
-            }
-        }
         this.miningActive = false;
         if (this.swapToTools.isToggled()
                 && this.switchBackWhenDone.isToggled()
@@ -703,7 +550,6 @@ public class BedAura extends Module {
         this.targetPos = null;
         this.lockedAimBlock = null;
         this.targetHitVec = null;
-        this.targetSide = null;
         this.hasSwapped = false;
         this.previousSlot = -1;
     }
@@ -730,21 +576,28 @@ public class BedAura extends Module {
         this.seenBedFeet.clear();
         int ri = (int) Math.ceil(searchRange);
         BlockPos origin = new BlockPos(mc.player);
+        Vec3d eye = mc.player.getEyePosition(1.0F);
+        Vec3d look = mc.player.getRotationVector(1.0F);
+        double searchRangeSq = searchRange * searchRange + 1.0E-4;
         float fovDeg = (float) this.fov.getInput();
         SharedBlockHighlightCache.get().collectBedBlocks(mc.world, origin, ri, this.bedBlockCandidates);
         for (BlockPos candidate : this.bedBlockCandidates) {
             BlockPos[] pair = this.footHeadPair(candidate);
-            if (pair == null
-                    || this.seenBedFeet.contains(pair[0])
-                    || !this.bedInSearchRange(pair, searchRange)
-                    || !this.inFov(this.bedCenter(pair), fovDeg)) {
+            if (pair == null || !this.seenBedFeet.add(pair[0])) {
                 continue;
             }
-            this.seenBedFeet.add(pair[0]);
-            this.bedPairsCache.add(pair);
+            Box box = BlockUtils.unionBlockBounds(pair[0], pair[1]);
+            Vec3d center =
+                    new Vec3d((box.minX + box.maxX) * 0.5, (box.minY + box.maxY) * 0.5, (box.minZ + box.maxZ) * 0.5);
+            if ((eye.squaredDistanceTo(RotationUtils.closestPointOnAabb(box, eye)) <= searchRangeSq
+                            || eye.squaredDistanceTo(center) <= searchRangeSq)
+                    && this.inFov(eye, look, center, fovDeg)) {
+                this.bedPairsCache.add(pair);
+            }
         }
         if (ModuleManager.bedwars != null) {
             ModuleManager.bedwars.removeOwnBedPair(this.bedPairsCache);
+            this.bedPairsCache.removeIf(ModuleManager.bedwars::isOwnBed);
         }
     }
 
@@ -776,25 +629,10 @@ public class BedAura extends Module {
         }
     }
 
-    private Vec3d bedCenter(BlockPos[] pair) {
-        Box a = BlockUtils.unionBlockBounds(pair[0], pair[1]);
-        return new Vec3d((a.minX + a.maxX) * 0.5, (a.minY + a.maxY) * 0.5, (a.minZ + a.maxZ) * 0.5);
-    }
-
-    private boolean bedInSearchRange(BlockPos[] pair, double searchRadius) {
-        Vec3d eye = mc.player.getEyePosition(1.0F);
-        double r2 = searchRadius * searchRadius + 1.0E-4;
-        Box u = BlockUtils.unionBlockBounds(pair[0], pair[1]);
-        Vec3d onBox = RotationUtils.closestPointOnAabb(u, eye);
-        return eye.squaredDistanceTo(onBox) <= r2 || eye.squaredDistanceTo(this.bedCenter(pair)) <= r2;
-    }
-
-    private boolean inFov(Vec3d worldPoint, float fovDeg) {
+    private boolean inFov(Vec3d eyes, Vec3d look, Vec3d worldPoint, float fovDeg) {
         if (fovDeg >= 360.0F) {
             return true;
         }
-        Vec3d eyes = mc.player.getEyePosition(1.0F);
-        Vec3d look = mc.player.getRotationVector(1.0F);
         Vec3d to = worldPoint.subtract(eyes);
         double len = to.length();
         if (len < 1.0E-6) {
@@ -802,7 +640,7 @@ public class BedAura extends Module {
         }
         to = new Vec3d(to.x / len, to.y / len, to.z / len);
         double dot = look.dot(to);
-        double ang = Math.toDegrees(Math.acos(MathHelper.clamp(dot, -1.0, 1.0)));
+        double ang = Math.acos(MathHelper.clamp(dot, -1.0, 1.0)) * 57.29577951308232;
         return ang <= fovDeg * 0.5;
     }
 
@@ -821,19 +659,18 @@ public class BedAura extends Module {
         return Math.max(0.0, (x * side.getOffsetX() + y * side.getOffsetY() + z * side.getOffsetZ()) / length);
     }
 
-    /**
-     * Samples every non-bottom face of both bed halves and walks a ray from the eye to each sample.
-     * The bed itself is only targeted when the ray reaches it unobstructed; otherwise the first
-     * blocking block on a real line of sight becomes the target. No breaking through walls.
-     */
+    /** Scores straight rays to both bed halves and targets the first block on the best route. */
     private Choice chooseBestTarget(double reachSq, boolean exposedBedsOnly) {
         this.routeDefenseBlocks.clear();
         IAccessorPlayerControllerMP pc = (IAccessorPlayerControllerMP) mc.interactionManager;
-        float curProg = pc.getCurBlockDamageMP();
-        BlockPos breaking = pc.getCurrentBlock();
         Vec3d eye = mc.player.getEyePosition(1.0F);
-        this.routeObstructions.clear();
-        RouteChoice best = null;
+        RouteSolve solve = new RouteSolve(
+                eye,
+                pc.getCurrentBlock(),
+                pc.getCurBlockDamageMP(),
+                Math.max(0, pc.getBlockHitDelay()),
+                this.getBreakDelayTicks(),
+                Math.max(1.0, this.breakSpeed.getInput()));
         for (BlockPos[] pair : this.bedPairsCache) {
             for (BlockPos half : pair) {
                 Box box = BlockUtils.getBlockSelectionBox(half);
@@ -846,141 +683,18 @@ public class BedAura extends Module {
                     }
                     for (double u : BED_FACE_SAMPLES) {
                         for (double v : BED_FACE_SAMPLES) {
-                            Vec3d surface = this.facePoint(box, face, u, v);
-                            Vec3d endpoint = surface.add(
-                                    -face.getOffsetX() * 0.001, -face.getOffsetY() * 0.001, -face.getOffsetZ() * 0.001);
-                            RouteChoice candidate =
-                                    this.traceBreakRoute(pair, eye, endpoint, reachSq, breaking, curProg);
-                            if (candidate != null
-                                    && exposedBedsOnly
-                                    && (candidate.obstructionCount != 0
-                                            || !(candidate.action.pos.equals(pair[0])
-                                                    || candidate.action.pos.equals(pair[1])))) {
-                                continue;
-                            }
-                            if (candidate != null && (best == null || candidate.betterThan(best))) {
-                                best = candidate;
-                            }
+                            Vec3d endpoint = this.sampleEndpoint(box, face, u, v);
+                            this.traceBreakRoute(pair, eye, endpoint, reachSq, exposedBedsOnly, solve);
                         }
                     }
                 }
             }
         }
-        if (!exposedBedsOnly && this.breakNearBlock.isToggled()) {
-            for (BlockPos[] pair : this.bedPairsCache) {
-                for (BlockPos half : pair) {
-                    for (Direction face : Direction.values()) {
-                        if (face == Direction.DOWN) {
-                            continue;
-                        }
-                        RouteChoice tunnel = this.axisTunnelRoute(pair, half, face, eye, reachSq, breaking, curProg);
-                        if (tunnel != null && (best == null || tunnel.betterThan(best))) {
-                            best = tunnel;
-                        }
-                    }
-                }
-            }
-        }
-        if (!exposedBedsOnly) {
-            Choice committed = this.continueCommittedRoute(eye, reachSq, best, breaking, curProg);
-            if (committed != null) {
-                return committed;
-            }
-        }
-        this.committedRoute.clear();
-        if (best == null) {
-            return null;
-        }
-        this.committedRoute.addAll(best.cells);
-        return best.action;
+        this.routeObstructions.clear();
+        return solve.best.action;
     }
 
-    /**
-     * A tunnel dug straight out from one face of a bed half. Straight-line routes from the eye are often diagonal
-     * and only line up from the spot they were planned at, so walking a block sideways hides the rest of them. An
-     * axis tunnel stays visible from a wide cone in front of it, so it survives strafing and walking, and it is
-     * usually the fewest blocks too. Only the outermost block has to be visible right now.
-     */
-    private RouteChoice axisTunnelRoute(
-            BlockPos[] pair,
-            BlockPos half,
-            Direction face,
-            Vec3d eye,
-            double reachSq,
-            BlockPos breaking,
-            float progress) {
-        BlockPos cell = half.offset(face);
-        if (cell.equals(pair[0]) || cell.equals(pair[1])) {
-            return null;
-        }
-        List<BlockPos> outward = new ArrayList<>(MAX_TUNNEL_DEPTH);
-        while (this.isRayHittable(cell)) {
-            Block block = BlockUtils.getBlock(cell);
-            if (outward.size() >= MAX_TUNNEL_DEPTH
-                    || block instanceof BedBlock
-                    || block.getMiningTime(mc.world, cell) < 0.0F) {
-                return null;
-            }
-            outward.add(cell);
-            cell = cell.offset(face);
-        }
-        if (outward.isEmpty()) {
-            // That face is already open; the straight-line search handles exposed beds.
-            return null;
-        }
-        Box bedBox = BlockUtils.getBlockSelectionBox(half);
-        if (bedBox == null) {
-            return null;
-        }
-        Vec3d bedFace = this.facePoint(bedBox, face, 0.5, 0.5);
-        // Closest point of that face (a flat box), so a bed whose face center is just out of reach still counts.
-        Vec3d bedFaceClosest = RotationUtils.closestPointOnAabb(this.faceBox(bedBox, face), eye);
-        if (eye.squaredDistanceTo(bedFaceClosest) > reachSq + 0.001) {
-            return null;
-        }
-        BlockPos entry = outward.get(outward.size() - 1);
-        Choice entryHit = this.visibleHit(entry, eye, reachSq);
-        if (entryHit == null) {
-            return null;
-        }
-        List<BlockPos> cells = new ArrayList<>(outward.size() + 1);
-        for (int i = outward.size() - 1; i >= 0; i--) {
-            cells.add(outward.get(i));
-        }
-        cells.add(half);
-        double time = this.routeTime(cells, breaking, progress);
-        if (Double.isInfinite(time) || Double.isNaN(time)) {
-            return null;
-        }
-        this.routeDefenseBlocks.addAll(cells);
-        return new RouteChoice(
-                entryHit,
-                cells,
-                time,
-                outward.size(),
-                eye.squaredDistanceTo(entryHit.hitVec),
-                eye.squaredDistanceTo(bedFace),
-                this.faceAlignment(eye, bedFace, face));
-    }
-
-    private Box faceBox(Box box, Direction face) {
-        switch (face) {
-            case UP:
-                return new Box(box.minX, box.maxY, box.minZ, box.maxX, box.maxY, box.maxZ);
-            case NORTH:
-                return new Box(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.minZ);
-            case SOUTH:
-                return new Box(box.minX, box.minY, box.maxZ, box.maxX, box.maxY, box.maxZ);
-            case WEST:
-                return new Box(box.minX, box.minY, box.minZ, box.minX, box.maxY, box.maxZ);
-            case EAST:
-                return new Box(box.maxX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ);
-            default:
-                return new Box(box.minX, box.minY, box.minZ, box.maxX, box.minY, box.maxZ);
-        }
-    }
-
-    private Vec3d facePoint(Box box, Direction face, double u, double v) {
+    private Vec3d sampleEndpoint(Box box, Direction face, double u, double v) {
         double x = this.interpolate(box.minX, box.maxX, u);
         double y = this.interpolate(box.minY, box.maxY, v);
         double z = (box.minZ + box.maxZ) * 0.5;
@@ -993,11 +707,11 @@ public class BedAura extends Module {
             x = face == Direction.WEST ? box.minX : box.maxX;
             z = this.interpolate(box.minZ, box.maxZ, u);
         }
-        return new Vec3d(x, y, z);
+        return new Vec3d(x - face.getOffsetX() * 0.001, y - face.getOffsetY() * 0.001, z - face.getOffsetZ() * 0.001);
     }
 
-    private RouteChoice traceBreakRoute(
-            BlockPos[] pair, Vec3d eye, Vec3d endpoint, double reachSq, BlockPos breaking, float progress) {
+    private void traceBreakRoute(
+            BlockPos[] pair, Vec3d eye, Vec3d endpoint, double reachSq, boolean exposedBedsOnly, RouteSolve solve) {
         int x = MathHelper.floor(eye.x);
         int y = MathHelper.floor(eye.y);
         int z = MathHelper.floor(eye.z);
@@ -1016,68 +730,67 @@ public class BedAura extends Module {
         double tMaxX = stepX > 0 ? (x + 1.0 - eye.x) / dx : stepX < 0 ? (x - eye.x) / dx : Double.POSITIVE_INFINITY;
         double tMaxY = stepY > 0 ? (y + 1.0 - eye.y) / dy : stepY < 0 ? (y - eye.y) / dy : Double.POSITIVE_INFINITY;
         double tMaxZ = stepZ > 0 ? (z + 1.0 - eye.z) / dz : stepZ < 0 ? (z - eye.z) / dz : Double.POSITIVE_INFINITY;
-        List<RouteStep> obstructions = this.routeObstructions;
+        List<RouteCell> obstructions = this.routeObstructions;
         obstructions.clear();
+        Vec3d firstHit = null;
+        double firstHitDistanceSq = 0.0;
         for (int guard = 0; guard < MAX_ROUTE_CELLS; guard++) {
-            BlockPos pos = new BlockPos(x, y, z);
-            Block block = BlockUtils.getBlock(pos);
-            // Same test the vanilla crosshair ray uses: water, lava, fire etc. can't be hit, so the aim passes through
-            // them. Targeting one of those used to leave BedAura aiming at it forever without ever attacking.
-            if (this.isRayHittable(pos)) {
+            RouteCell cell = solve.cell(x, y, z);
+            BlockPos pos = cell.pos;
+            Block block = cell.block;
+            if (cell.traceBlock) {
                 HitResult hit = block.rayTrace(mc.world, pos, eye, endpoint);
                 if (hit != null && hit.facePos != null && hit.face != null) {
                     boolean bedHalf = pos.equals(pair[0]) || pos.equals(pair[1]);
                     if (bedHalf) {
                         if (!(block instanceof BedBlock)) {
-                            return null;
+                            return;
                         }
-                        Choice action = obstructions.isEmpty()
-                                ? new Choice(pos, hit.facePos, hit.face)
-                                : new Choice(
-                                        obstructions.get(0).pos, obstructions.get(0).hit, obstructions.get(0).side);
-                        double actionDistanceSq = eye.squaredDistanceTo(action.hitVec);
+                        double bedDistanceSq = eye.squaredDistanceTo(hit.facePos);
+                        double actionDistanceSq = firstHit == null ? bedDistanceSq : firstHitDistanceSq;
                         if (actionDistanceSq > reachSq + 0.001) {
-                            return null;
+                            return;
                         }
-                        List<BlockPos> cells = new ArrayList<>(obstructions.size() + 1);
-                        for (RouteStep step : obstructions) {
-                            cells.add(step.pos);
+                        double time = this.routeTime(cell, solve);
+                        if (!Double.isFinite(time)) {
+                            return;
                         }
-                        cells.add(pos);
-                        double time = this.routeTime(cells, breaking, progress);
-                        if (Double.isInfinite(time) || Double.isNaN(time)) {
-                            return null;
+                        for (int i = 0; i < obstructions.size(); i++) {
+                            this.recordDefenseBlock(obstructions.get(i));
                         }
-                        this.routeDefenseBlocks.addAll(cells);
-                        RouteChoice route = new RouteChoice(
-                                action,
-                                cells,
-                                time,
-                                obstructions.size(),
-                                actionDistanceSq,
-                                eye.squaredDistanceTo(hit.facePos),
-                                this.faceAlignment(eye, hit.facePos, hit.face));
-                        // A straight line through 2+ blocks only lines up from (about) this spot; while moving, an
-                        // equally fast axis tunnel is the safer pick.
-                        if (obstructions.size() > 1 && this.isPlayerMoving()) {
-                            route.rankTicks += MOVING_DIAGONAL_PENALTY_TICKS * (obstructions.size() - 1);
+                        this.recordDefenseBlock(cell);
+                        if (!exposedBedsOnly || obstructions.isEmpty()) {
+                            RouteChoice best = solve.best;
+                            int comparison =
+                                    best.compareScore(time, obstructions.size(), actionDistanceSq, bedDistanceSq);
+                            if (comparison <= 0) {
+                                double alignment = this.faceAlignment(eye, hit.facePos, hit.face);
+                                if (comparison < 0 || alignment > best.alignment) {
+                                    best.update(
+                                            firstHit == null ? pos : obstructions.get(0).pos,
+                                            firstHit == null ? hit.facePos : firstHit,
+                                            time,
+                                            obstructions.size(),
+                                            actionDistanceSq,
+                                            bedDistanceSq,
+                                            alignment);
+                                }
+                            }
                         }
-                        return route;
+                        return;
                     }
-                    if (block instanceof BedBlock
-                            || block.getMiningTime(mc.world, pos) < 0.0F
-                            || !this.breakNearBlock.isToggled()) {
-                        return null;
+                    if (block instanceof BedBlock || !this.breakNearBlock.isToggled() || cell.isUnbreakable()) {
+                        return;
                     }
-                    boolean seen = false;
-                    for (RouteStep step : obstructions) {
-                        if (step.pos.equals(pos)) {
-                            seen = true;
-                            break;
+                    if (firstHit == null) {
+                        firstHit = hit.facePos;
+                        firstHitDistanceSq = eye.squaredDistanceTo(firstHit);
+                        if (firstHitDistanceSq > reachSq + 0.001) {
+                            return;
                         }
                     }
-                    if (!seen) {
-                        obstructions.add(new RouteStep(pos, hit.facePos, hit.face));
+                    if (!obstructions.contains(cell)) {
+                        obstructions.add(cell);
                     }
                 }
             }
@@ -1095,144 +808,52 @@ public class BedAura extends Module {
                 tMaxZ += tDeltaZ;
             }
         }
-        return null;
     }
 
-    /** Estimated ticks to mine every cell of a route in order; the last cell is the bed half. */
-    private double routeTime(List<BlockPos> cells, BlockPos breaking, float progress) {
-        double ticks = 0.0;
-        IAccessorPlayerControllerMP pc = (IAccessorPlayerControllerMP) mc.interactionManager;
-        boolean keepProgress = breaking != null && breaking.equals(cells.get(0)) && progress > 0.0F;
-        if (!keepProgress) {
-            ticks += Math.max(0, pc.getBlockHitDelay());
+    private void recordDefenseBlock(RouteCell cell) {
+        if (!cell.defenseBlock) {
+            cell.defenseBlock = true;
+            this.routeDefenseBlocks.add(cell.pos);
         }
-        for (int i = 0; i < cells.size(); i++) {
-            double time = this.stepTime(cells.get(i), keepProgress ? breaking : null, progress);
-            if (Double.isInfinite(time)) {
+    }
+
+    /** Estimated ticks to clear the obstructions in order, then mine the bed. */
+    private double routeTime(RouteCell bed, RouteSolve solve) {
+        List<RouteCell> obstructions = this.routeObstructions;
+        RouteCell first = obstructions.isEmpty() ? bed : obstructions.get(0);
+        boolean keepProgress = first.pos.equals(solve.breaking) && solve.progress > 0.0F;
+        double ticks = keepProgress ? 0.0 : solve.hitDelay;
+        for (int i = 0; i < obstructions.size(); i++) {
+            double time = this.stepTime(obstructions.get(i), keepProgress, solve);
+            if (!Double.isFinite(time)) {
                 return Double.POSITIVE_INFINITY;
             }
             ticks += time;
-            if (i < cells.size() - 1) {
-                // The delay happens between mined blockers and the next block.
-                ticks += this.getBreakDelayTicks();
-            }
+            ticks += solve.breakDelay;
             keepProgress = false;
         }
-        return ticks;
+        double bedTime = this.stepTime(bed, keepProgress, solve);
+        return Double.isFinite(bedTime) ? ticks + bedTime : Double.POSITIVE_INFINITY;
     }
 
-    private boolean isPlayerMoving() {
-        double mx = mc.player.x - mc.player.prevX;
-        double mz = mc.player.z - mc.player.prevZ;
-        return mx * mx + mz * mz > 0.05 * 0.05;
-    }
-
-    private boolean isRayHittable(BlockPos pos) {
-        BlockState state = mc.world.getBlockState(pos);
-        return state.getBlock().canRayTrace(state, false);
-    }
-
-    /**
-     * Keeps mining the route picked earlier while its next block is still visible and in reach. Routes are
-     * straight lines from the eye to the bed, so as soon as the player moves the line through a freshly mined
-     * hole stops lining up and a fresh search starts a new tunnel somewhere else (or drops a half-mined block).
-     * Finishing the started tunnel is almost always faster.
-     */
-    private Choice continueCommittedRoute(
-            Vec3d eye, double reachSq, RouteChoice fresh, BlockPos breaking, float progress) {
-        List<BlockPos> route = this.committedRoute;
-        while (!route.isEmpty() && !this.isRayHittable(route.get(0))) {
-            route.remove(0);
+    private double stepTime(RouteCell cell, boolean keepProgress, RouteSolve solve) {
+        if (cell.digRate < 0.0F) {
+            cell.digRate = solve.digRates.computeIfAbsent(cell.block, this::getRouteDigRate);
         }
-        // Only the bed is left (the fresh search handles that), the bed is gone, or the bed is directly hittable.
-        if (route.size() < 2
-                || !(BlockUtils.getBlock(route.get(route.size() - 1)) instanceof BedBlock)
-                || (fresh != null && fresh.obstructionCount == 0)) {
-            route.clear();
-            return null;
-        }
-        BlockPos next = route.get(0);
-        if (fresh != null && fresh.action.pos.equals(next)) {
-            return null;
-        }
-        double remaining = this.routeTime(route, breaking, progress);
-        if (fresh != null && fresh.estimatedTicks + COMMIT_SWITCH_MARGIN_TICKS < remaining) {
-            route.clear();
-            return null;
-        }
-        Choice hit = this.visibleHit(next, eye, reachSq);
-        if (hit == null) {
-            route.clear();
-            return null;
-        }
-        this.routeDefenseBlocks.addAll(route);
-        return hit;
-    }
-
-    /** A point on the block the crosshair ray would actually land on, preferring the current aim point. */
-    private Choice visibleHit(BlockPos pos, Vec3d eye, double reachSq) {
-        if (pos.equals(this.targetPos)
-                && this.targetHitVec != null
-                && this.targetSide != null
-                && this.rayLandsOn(pos, eye, this.targetHitVec, reachSq)) {
-            return new Choice(pos, this.targetHitVec, this.targetSide);
-        }
-        Box box = BlockUtils.getBlockSelectionBox(pos);
-        if (box == null) {
-            return null;
-        }
-        Vec3d center = new Vec3d((box.minX + box.maxX) * 0.5, (box.minY + box.maxY) * 0.5, (box.minZ + box.maxZ) * 0.5);
-        Vec3d best = null;
-        Direction bestFace = null;
-        double bestScore = Double.MAX_VALUE;
-        for (Direction face : Direction.values()) {
-            Vec3d faceCenter = this.facePoint(box, face, 0.5, 0.5);
-            if (this.faceAlignment(eye, faceCenter, face) <= 0.0) {
-                continue;
-            }
-            for (int i = 1; i < BED_FACE_SAMPLES.length; i += 2) {
-                for (int j = 1; j < BED_FACE_SAMPLES.length; j += 2) {
-                    Vec3d point = this.facePoint(box, face, BED_FACE_SAMPLES[i], BED_FACE_SAMPLES[j]);
-                    double score = point.squaredDistanceTo(center);
-                    if (score < bestScore && this.rayLandsOn(pos, eye, point, reachSq)) {
-                        bestScore = score;
-                        best = point;
-                        bestFace = face;
-                    }
-                }
-            }
-        }
-        return best == null ? null : new Choice(pos, best, bestFace);
-    }
-
-    private boolean rayLandsOn(BlockPos pos, Vec3d eye, Vec3d point, double reachSq) {
-        if (eye.squaredDistanceTo(point) > reachSq + 0.001) {
-            return false;
-        }
-        // Extend slightly past the surface so the ray actually enters the block.
-        double dx = point.x - eye.x;
-        double dy = point.y - eye.y;
-        double dz = point.z - eye.z;
-        double len = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (len < 1.0E-6) {
-            return false;
-        }
-        Vec3d end = point.add(dx / len * 0.01, dy / len * 0.01, dz / len * 0.01);
-        HitResult hit = mc.world.rayTrace(eye, end, false, false, false);
-        return hit != null && hit.type == HitResult.Type.BLOCK && pos.equals(hit.getPos());
-    }
-
-    private double stepTime(BlockPos pos, BlockPos breaking, float progress) {
-        Block block = BlockUtils.getBlock(pos);
-        float digRate = this.swapToTools.isToggled()
-                ? BlockUtils.maxDigRateAcrossSlots(block, PlayerInventory.getHotbarSize())
-                : BlockUtils.getBlockHardness(
-                        block, mc.player.inventory.getItem(mc.player.inventory.selectedSlot), false, false);
-        if (digRate <= 0.0F) {
+        if (cell.digRate <= 0.0F) {
             return Double.POSITIVE_INFINITY;
         }
-        double remaining = pos.equals(breaking) ? Math.max(0.0, 1.0 - Math.min(1.0, progress)) : 1.0;
-        return remaining / (digRate * Math.max(1.0, this.breakSpeed.getInput()));
+        double remaining = keepProgress ? Math.max(0.0, 1.0 - Math.min(1.0, solve.progress)) : 1.0;
+        return remaining / (cell.digRate * solve.breakSpeed);
+    }
+
+    private float getRouteDigRate(Block block) {
+        PlayerInventory inventory = mc.player.inventory;
+        if (!this.swapToTools.isToggled()) {
+            return Math.max(
+                    0.0F, BlockUtils.getBlockHardness(block, inventory.getItem(inventory.selectedSlot), false, false));
+        }
+        return BlockUtils.maxDigRateAcrossSlots(block, PlayerInventory.getHotbarSize());
     }
 
     private void equipBestHotbarTool(Block block) {
@@ -1329,10 +950,6 @@ public class BedAura extends Module {
                 && !mc.player.isSpectator();
     }
 
-    private boolean usesNecessaryRotations() {
-        return this.onlyNecessaryRotations.isToggled();
-    }
-
     private boolean isHoldingExceptionItem() {
         return this.exceptionItemsToggle.isToggled()
                 && Utils.nullCheck()
@@ -1385,40 +1002,103 @@ public class BedAura extends Module {
         return false;
     }
 
-    private static final class RouteStep {
-        final BlockPos pos;
-        final Vec3d hit;
-        final Direction side;
+    // Terrain and tool observations are only valid for this rotation's route search.
+    private static final class RouteSolve {
+        private static final int GRID_SIZE = 16;
+        // Most rays repeatedly visit the same few cells near the player. Index those directly.
+        final RouteCell[] nearbyCells = new RouteCell[GRID_SIZE * GRID_SIZE * GRID_SIZE];
+        final Map<BlockPos, RouteCell> overflowCells = new HashMap<>();
+        final int minX;
+        final int minY;
+        final int minZ;
+        final BlockPos.Mutable cursor = new BlockPos.Mutable();
+        final Map<Block, Float> digRates = new IdentityHashMap<>();
+        final RouteChoice best = new RouteChoice();
+        final BlockPos breaking;
+        final float progress;
+        final int hitDelay;
+        final int breakDelay;
+        final double breakSpeed;
 
-        RouteStep(BlockPos pos, Vec3d hit, Direction side) {
+        RouteSolve(Vec3d eye, BlockPos breaking, float progress, int hitDelay, int breakDelay, double breakSpeed) {
+            this.minX = MathHelper.floor(eye.x) - GRID_SIZE / 2;
+            this.minY = MathHelper.floor(eye.y) - GRID_SIZE / 2;
+            this.minZ = MathHelper.floor(eye.z) - GRID_SIZE / 2;
+            this.breaking = breaking;
+            this.progress = progress;
+            this.hitDelay = hitDelay;
+            this.breakDelay = breakDelay;
+            this.breakSpeed = breakSpeed;
+        }
+
+        RouteCell cell(int x, int y, int z) {
+            int gridX = x - this.minX;
+            int gridY = y - this.minY;
+            int gridZ = z - this.minZ;
+            if ((gridX | gridY | gridZ) >= 0 && (gridX | gridY | gridZ) < GRID_SIZE) {
+                int index = (gridX * GRID_SIZE + gridY) * GRID_SIZE + gridZ;
+                RouteCell cell = this.nearbyCells[index];
+                if (cell == null) {
+                    cell = new RouteCell(new BlockPos(x, y, z));
+                    this.nearbyCells[index] = cell;
+                }
+                return cell;
+            }
+            // A ray may leave the grid; still trace its full path.
+            RouteCell cell = this.overflowCells.get(this.cursor.set(x, y, z));
+            if (cell == null) {
+                cell = new RouteCell(new BlockPos(x, y, z));
+                this.overflowCells.put(cell.pos, cell);
+            }
+            return cell;
+        }
+    }
+
+    private static final class RouteCell {
+        final BlockPos pos;
+        final Block block;
+        final boolean traceBlock;
+        boolean defenseBlock;
+        float digRate = -1.0F;
+        private boolean hardnessChecked;
+        private boolean unbreakable;
+
+        RouteCell(BlockPos pos) {
             this.pos = pos;
-            this.hit = hit;
-            this.side = side;
+            this.block = BlockUtils.getBlock(pos);
+            // Match Hard's planning ray: ignore air, water and fire; test each other block's shape.
+            this.traceBlock = block != Blocks.AIR
+                    && block != Blocks.WATER
+                    && block != Blocks.FLOWING_WATER
+                    && block != Blocks.FIRE;
+        }
+
+        boolean isUnbreakable() {
+            if (!this.hardnessChecked) {
+                this.unbreakable = this.block.getMiningTime(mc.world, this.pos) < 0.0F;
+                this.hardnessChecked = true;
+            }
+            return this.unbreakable;
         }
     }
 
     private static final class RouteChoice {
-        final Choice action;
-        final List<BlockPos> cells;
-        final double estimatedTicks;
-        // estimatedTicks plus a penalty for routes that fall apart when the player moves (used for ranking only).
-        double rankTicks;
-        final double actionDistanceSq;
-        final double bedDistanceSq;
-        final double alignment;
-        final int obstructionCount;
+        Choice action;
+        double estimatedTicks = Double.POSITIVE_INFINITY;
+        double actionDistanceSq;
+        double bedDistanceSq;
+        double alignment;
+        int obstructionCount;
 
-        RouteChoice(
-                Choice action,
-                List<BlockPos> cells,
+        void update(
+                BlockPos pos,
+                Vec3d hit,
                 double estimatedTicks,
                 int obstructionCount,
                 double actionDistanceSq,
                 double bedDistanceSq,
                 double alignment) {
-            this.action = action;
-            this.cells = cells;
-            this.rankTicks = estimatedTicks;
+            this.action = new Choice(pos, hit);
             this.estimatedTicks = estimatedTicks;
             this.obstructionCount = obstructionCount;
             this.actionDistanceSq = actionDistanceSq;
@@ -1426,36 +1106,30 @@ public class BedAura extends Module {
             this.alignment = alignment;
         }
 
-        boolean betterThan(RouteChoice other) {
-            int result = Double.compare(this.rankTicks, other.rankTicks);
+        int compareScore(double estimatedTicks, int obstructionCount, double actionDistanceSq, double bedDistanceSq) {
+            int result = Double.compare(estimatedTicks, this.estimatedTicks);
             if (result != 0) {
-                return result < 0;
+                return result;
             }
-            result = Integer.compare(this.obstructionCount, other.obstructionCount);
+            result = Integer.compare(obstructionCount, this.obstructionCount);
             if (result != 0) {
-                return result < 0;
+                return result;
             }
-            result = Double.compare(this.actionDistanceSq, other.actionDistanceSq);
+            result = Double.compare(actionDistanceSq, this.actionDistanceSq);
             if (result != 0) {
-                return result < 0;
+                return result;
             }
-            result = Double.compare(this.bedDistanceSq, other.bedDistanceSq);
-            if (result != 0) {
-                return result < 0;
-            }
-            return this.alignment > other.alignment;
+            return Double.compare(bedDistanceSq, this.bedDistanceSq);
         }
     }
 
     private static final class Choice {
         final BlockPos pos;
         final Vec3d hitVec;
-        final Direction side;
 
-        Choice(BlockPos pos, Vec3d hitVec, Direction side) {
+        Choice(BlockPos pos, Vec3d hitVec) {
             this.pos = pos;
             this.hitVec = hitVec;
-            this.side = side;
         }
     }
 }

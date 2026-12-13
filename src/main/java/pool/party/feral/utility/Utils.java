@@ -1321,47 +1321,27 @@ public class Utils implements IMinecraftInstance {
     }
 
     public static int getBedwarsStatus() {
-        if (!nullCheck()) {
-            return -1;
-        }
+        return nullCheck() && sidebarTitleContainsBedWars() ? bedwarsStatusRows(getSidebarLines()) : -1;
+    }
 
-        Scoreboard scoreboard = mc.world.getScoreboard();
-        if (scoreboard == null) {
-            return -1;
-        }
+    public static int getBedwarsStatus(List<String> sidebar) {
+        return !sidebar.isEmpty() && stripString(sidebar.get(0)).contains("BED WARS") ? bedwarsStatusRows(sidebar) : -1;
+    }
 
-        ScoreboardObjective objective = scoreboard.getDisplayObjective(1);
-        if (objective != null) {
-            String title = objective.getDisplayName();
-            if (!stripString(title).contains("BED WARS")) {
-                return -1;
+    private static int bedwarsStatusRows(List<String> lines) {
+        if (lines.size() < 2) return -1;
+        for (String raw : lines) {
+            String line = stripString(raw);
+            String[] parts = line.split("  ");
+            if (parts.length > 1) {
+                if (parts[1].startsWith("L")) return 0;
+            } else if (line.equals("Waiting...") || line.startsWith("Starting in")) {
+                return 1;
+            } else if (line.startsWith("R Red:") || line.startsWith("B Blue:")) {
+                return 2;
             }
-            List<String> lines = readSidebarLines(scoreboard, reverseSidebarScores(scoreboard, objective), title);
-            if (lines.size() == 1) {
-                return -1;
-            }
-            for (String line : lines) {
-                line = stripString(line);
-                String[] parts = line.split("  ");
-                if (parts.length <= 1) {
-                    if (!line.equals("Waiting...") && !line.startsWith("Starting in")) {
-                        if (!line.startsWith("R Red:") && !line.startsWith("B Blue:")) {
-                            continue;
-                        }
-
-                        return 2;
-                    }
-
-                    return 1;
-                } else if (parts[1].startsWith("L")) {
-                    return 0;
-                }
-            }
-
-            return -1;
-        } else {
-            return -1;
         }
+        return -1;
     }
 
     public static String stripString(String s) {

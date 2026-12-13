@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.player.PlayerEntity;
@@ -97,23 +98,24 @@ public final class CombatTargeting implements IMinecraftInstance {
         }
     }
 
-    /**
-     * Up to {@code players} living, non-spectator enemies (no bots, teammates or friends), nearest first by
-     * {@code distance}. A UUID seen twice (Hypixel's duplicate entities) keeps the newest entity.
-     */
-    public static List<PlayerEntity> closestEnemies(int players, ToDoubleFunction<PlayerEntity> distance) {
-        Map<UUID, PlayerEntity> enemiesById = new LinkedHashMap<>();
+    /** Filter before choosing the newest entity for each UUID so a duplicate can't hide a valid player. */
+    public static void collectLivingPlayers(Map<UUID, PlayerEntity> players, Predicate<PlayerEntity> include) {
+        players.clear();
         for (PlayerEntity player : mc.world.players) {
-            if (isTrackablePlayer(player, true) && player.isAlive() && !player.isSpectator()) {
-                PlayerEntity existing = enemiesById.get(player.getUuid());
-                if (existing == null
-                        || player.ticks < existing.ticks
-                        || player.ticks == existing.ticks && player.getNetworkId() > existing.getNetworkId()) {
-                    enemiesById.put(player.getUuid(), player);
-                }
+            if (player == null || !player.isAlive() || player.isSpectator() || !include.test(player)) continue;
+            PlayerEntity existing = players.get(player.getUuid());
+            if (existing == null
+                    || player.ticks < existing.ticks
+                    || player.ticks == existing.ticks && player.getNetworkId() > existing.getNetworkId()) {
+                players.put(player.getUuid(), player);
             }
         }
+    }
 
+    /** Up to {@code players} living, non-spectator enemies, nearest first by {@code distance}. */
+    public static List<PlayerEntity> closestEnemies(int players, ToDoubleFunction<PlayerEntity> distance) {
+        Map<UUID, PlayerEntity> enemiesById = new LinkedHashMap<>();
+        collectLivingPlayers(enemiesById, CombatTargeting::isTrackablePlayer);
         List<PlayerEntity> enemies = new ArrayList<>(enemiesById.values());
         enemies.sort(Comparator.comparingDouble(distance));
         return new ArrayList<>(enemies.subList(0, Math.min(Math.max(players, 0), enemies.size())));
