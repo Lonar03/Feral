@@ -7,7 +7,7 @@ import java.util.Iterator;
 import java.util.Map;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.player.PlayerEntity;
-import net.minecraft.entity.projectile.ProjectileEntity;
+import net.minecraft.entity.projectile.FireballEntity;
 import net.minecraft.network.packet.Packet;
 import net.minecraft.network.packet.c2s.play.ArmSwingC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerHandActionC2SPacket;
@@ -72,10 +72,10 @@ public final class AntiFireball extends Module {
     private final ButtonSetting editZone = new ButtonSetting("Customize incoming zone", this::openZone);
     private final ZoneSettings incomingZone;
 
-    private final Map<ProjectileEntity, Boolean> flights = new IdentityHashMap<>();
+    private final Map<FireballEntity, Boolean> flights = new IdentityHashMap<>();
     private World indexedWorld;
     private PlayerEntity indexedPlayer, sender;
-    private ProjectileEntity target, lastHit;
+    private FireballEntity target, lastHit;
     private boolean deflected, senderTarget, searchedSender;
     private Vec3d hitLook, reportedPosition;
     private volatile boolean actionThisTick;
@@ -136,9 +136,9 @@ public final class AntiFireball extends Module {
     }
 
     private void index(Entity entity) {
-        if (entity instanceof ProjectileEntity && entity.getShape() != null) {
+        if (entity instanceof FireballEntity && entity.getShape() != null) {
             this.flights.computeIfAbsent(
-                    (ProjectileEntity) entity, p -> RotationUtils.distanceSqFromEyeToClosestOnAABB(p) > 9);
+                    (FireballEntity) entity, p -> RotationUtils.distanceSqFromEyeToClosestOnAABB(p) > 9);
         }
     }
 
@@ -176,13 +176,13 @@ public final class AntiFireball extends Module {
         if (!this.deflected
                 && this.lastHit != null
                 && RotationUtils.distanceSqFromEyeToClosestOnAABB(this.lastHit) <= best) return;
-        ProjectileEntity selected = null;
+        FireballEntity selected = null;
         boolean sending = false;
-        Iterator<Map.Entry<ProjectileEntity, Boolean>> it =
+        Iterator<Map.Entry<FireballEntity, Boolean>> it =
                 this.flights.entrySet().iterator();
         while (it.hasNext()) {
-            Map.Entry<ProjectileEntity, Boolean> flight = it.next();
-            ProjectileEntity projectile = flight.getKey();
+            Map.Entry<FireballEntity, Boolean> flight = it.next();
+            FireballEntity projectile = flight.getKey();
             if (!this.isIndexed(projectile)) {
                 it.remove();
                 continue;
@@ -244,7 +244,7 @@ public final class AntiFireball extends Module {
             return;
         }
         float[] camera = {mc.player.yaw, mc.player.pitch}, sent = RotationUtils.serverRotations;
-        ProjectileEntity projectile = this.target;
+        FireballEntity projectile = this.target;
         boolean live = this.isLive(projectile) && !(this.deflected && projectile == this.lastHit);
         Box bounds = live ? pickBox(projectile) : null;
         Vec3d eye = mc.player.getEyePosition(1);
@@ -285,7 +285,7 @@ public final class AntiFireball extends Module {
         return Math.max(Math.abs(MathHelper.wrapDegrees(first[0] - second[0])), Math.abs(first[1] - second[1]));
     }
 
-    private float[] aimAt(ProjectileEntity projectile, Box bounds, Vec3d eye) {
+    private float[] aimAt(FireballEntity projectile, Box bounds, Vec3d eye) {
         Vec3d point = RenderUtils.boxCenter(bounds);
         Vec3d heading =
                 !this.senderTarget ? null : projectile == this.lastHit ? this.hitLook : this.senderHeading(projectile);
@@ -314,7 +314,7 @@ public final class AntiFireball extends Module {
                 : RotationUtils.getRotationsToPoint(point.x, point.y, point.z, mc.player.yaw, mc.player.pitch, 0);
     }
 
-    private Vec3d senderHeading(ProjectileEntity projectile) {
+    private Vec3d senderHeading(FireballEntity projectile) {
         Vec3d motion = flightMotion(projectile);
         if (motion.length() < 0.025) return null;
         Vec3d back = new Vec3d(-motion.x, -motion.y, -motion.z).normalize();
@@ -390,7 +390,7 @@ public final class AntiFireball extends Module {
                 || mc.getNetworkHandler() == null
                 || this.deflected && this.target == this.lastHit
                 || !this.isLive(this.target)) return;
-        ProjectileEntity projectile = this.target;
+        FireballEntity projectile = this.target;
         // Pick at the current movement angles, not at an older frame's crosshair.
         HitResult hit = pick(projectile, pickBox(projectile), mc.player.getEyePosition(1), sent, this.hitReach());
         if (hit == null) return;
@@ -439,7 +439,7 @@ public final class AntiFireball extends Module {
     public void onRenderWorld(RenderWorldLastEvent event) {
         int mode = (int) this.showTarget.getInput();
         if (mode == NO_HIGHLIGHT || !canAct() || !this.isLive(this.target)) return;
-        ProjectileEntity projectile = this.target;
+        FireballEntity projectile = this.target;
         int color = mode == HUD_COLOR
                 ? HUD.getHudColor(0)
                 : mc.player
@@ -470,11 +470,11 @@ public final class AntiFireball extends Module {
                 || ModuleManager.killAura != null && ModuleManager.killAura.isEnabled() && KillAura.target != null;
     }
 
-    private boolean isLive(ProjectileEntity projectile) {
+    private boolean isLive(FireballEntity projectile) {
         return this.isIndexed(projectile) && projectile.inChunk && projectile.canBePunched();
     }
 
-    private boolean isIndexed(ProjectileEntity projectile) {
+    private boolean isIndexed(FireballEntity projectile) {
         return projectile != null
                 && this.indexedWorld != null
                 && mc.world == this.indexedWorld
@@ -484,11 +484,11 @@ public final class AntiFireball extends Module {
                 && this.indexedWorld.getEntity(projectile.getNetworkId()) == projectile;
     }
 
-    private static boolean isApproaching(ProjectileEntity projectile, Vec3d eye) {
+    private static boolean isApproaching(FireballEntity projectile, Vec3d eye) {
         return eye.subtract(position(projectile, 0.5)).normalize().dot(flightMotion(projectile)) > 0.05;
     }
 
-    private static Vec3d flightMotion(ProjectileEntity projectile) {
+    private static Vec3d flightMotion(FireballEntity projectile) {
         Vec3d motion = displacement(projectile);
         return motion.length() < 0.025 ? velocity(projectile) : motion;
     }
@@ -509,7 +509,7 @@ public final class AntiFireball extends Module {
         return new Vec3d(entity.lastKnownX / 32.0, entity.lastKnownY / 32.0, entity.lastKnownZ / 32.0);
     }
 
-    private static boolean crossesZone(ProjectileEntity projectile, Box zone) {
+    private static boolean crossesZone(FireballEntity projectile, Box zone) {
         Vec3d point = position(projectile, 0), speed = velocity(projectile), observed = displacement(projectile);
         double ax = speed.x / DRAG - observed.x, ay = speed.y / DRAG - observed.y, az = speed.z / DRAG - observed.z;
         double acceleration = Math.sqrt(ax * ax + ay * ay + az * az);
@@ -531,13 +531,13 @@ public final class AntiFireball extends Module {
         return Math.min(this.range.getInput(), mc.interactionManager.hasExtendedReach() ? AIM_REACH : 3);
     }
 
-    private static HitResult pick(ProjectileEntity projectile, Box box, Vec3d eye, float[] facing, double reach) {
+    private static HitResult pick(FireballEntity projectile, Box box, Vec3d eye, float[] facing, double reach) {
         if (!intersects(box, eye, facing[0], facing[1], reach)) return null;
         HitResult hit = RotationUtils.rayTrace(mc.interactionManager.getReach(), 1, facing, null);
         return hit != null && hit.entity == projectile ? hit : null;
     }
 
-    private static Box pickBox(ProjectileEntity projectile) {
+    private static Box pickBox(FireballEntity projectile) {
         float border = projectile.getPickRadius();
         return projectile.getShape().grown(border, border, border);
     }

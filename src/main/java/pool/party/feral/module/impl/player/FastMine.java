@@ -3,6 +3,7 @@ package pool.party.feral.module.impl.player;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.client.Minecraft;
+import net.minecraft.item.ItemStack;
 import net.minecraft.item.ShearsItem;
 import net.minecraft.resource.Identifier;
 import net.minecraft.world.HitResult.Type;
@@ -69,6 +70,10 @@ public class FastMine extends Module {
     }
 
     public float getBreakSpeedMultiplier(BlockState state) {
+        return this.getBreakSpeedMultiplier(state, mc.player == null ? null : mc.player.getDisplayItemInHand());
+    }
+
+    public float getBreakSpeedMultiplier(BlockState state, ItemStack tool) {
         if (!this.isEnabled() || this.isBlacklisted(state)) {
             return 1.0F;
         }
@@ -77,10 +82,7 @@ public class FastMine extends Module {
             return 1.0F;
         }
 
-        if (this.ignoreShears.isToggled()
-                && mc.player != null
-                && mc.player.getDisplayItemInHand() != null
-                && mc.player.getDisplayItemInHand().getItem() instanceof ShearsItem) {
+        if (this.ignoreShears.isToggled() && tool != null && tool.getItem() instanceof ShearsItem) {
             return 1.0F;
         }
 
@@ -128,6 +130,17 @@ public class FastMine extends Module {
 
         int ticks = (int) (this.delay.getInput() / 50.0);
         return ticks >= 5 ? -1 : ticks;
+    }
+
+    /** Pause after breaking this block in ticks (vanilla 5), without touching the mining state. */
+    public int getBreakDelayTicks(BlockState state) {
+        if (!this.isEnabled()
+                || this.isBlacklisted(state)
+                || this.creativeDisable.isToggled() && mc.player != null && mc.player.abilities.creativeMode) {
+            return 5;
+        }
+
+        return Math.min(5, (int) (this.delay.getInput() / 50.0));
     }
 
     @Override

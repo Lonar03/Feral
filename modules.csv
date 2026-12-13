@@ -406,6 +406,7 @@ Render full block [off]: Full-block box instead of the bed's real shape
 Render exposed [off, 1-8 blocks] + Exposed color: Marks exposed spots around the bed up to this many blocks out
 Outline exposed [on] + Exposed outline color / Disable fully exposed [off]: Outlines beds that can be reached (skip beds with nothing on them)
 Show defense layers [off]: Floating label above each bed with the defense blocks; Show break tools [off] = the tool to break each layer instead, Show defense counts [on] = block counts
+Show break time [off]: Seconds to get through the defense and break the bed by the fastest route, plus the time per block type. Uses your best hotbar tool, Haste etc. and the speed/delay settings of BedAura (or Fast Mine when BedAura is off)
 Defense height [0.6] / Defense scale [1.0] / Auto Scale [off]: Label position and size (auto scales with distance)
 Draw beam [off]: Beacon-style beam on beds",
 Render,Block Overlay,Custom fill and outline for the block you're looking at,OK,Client-side,"Mode [Side]: Hidden (no highlight) / Vanilla / Side (only the looked-at face) / Full (whole block)

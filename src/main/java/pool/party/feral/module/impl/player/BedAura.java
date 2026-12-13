@@ -445,6 +445,10 @@ public class BedAura extends Module {
         return multiplier > 1.0F ? multiplier : 1.0F;
     }
 
+    public boolean swapsToTools() {
+        return this.swapToTools.isToggled();
+    }
+
     public float getGroundSpoofMultiplier() {
         return this.groundSpoof.isToggled() && Utils.nullCheck() && !mc.player.onGround ? 5.0F : 1.0F;
     }

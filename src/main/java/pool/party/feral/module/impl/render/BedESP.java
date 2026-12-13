@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
@@ -42,6 +43,7 @@ import pool.party.feral.module.setting.impl.ColorSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockUtils;
+import pool.party.feral.utility.BreakTimeEstimator;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.SharedBlockHighlightCache;
 import pool.party.feral.utility.Theme;
@@ -76,11 +78,13 @@ public class BedESP extends Module {
     private ButtonSetting showDefenseLayers;
     private ButtonSetting showDefenseTools;
     private ButtonSetting showDefenseCounts;
+    private ButtonSetting showBreakTime;
     private SliderSetting defenseHeight;
     private SliderSetting defenseScale;
     private ButtonSetting defenseAutoScale;
     private ButtonSetting drawBeam;
     private boolean lastDefenseToolMode;
+    private int breakTimeTicks;
     private boolean pausedForLobby;
     private final List<BlockPos[]> lastRenderedBedPairs = new ArrayList<>();
     private static final int DEFENSE_ICON_SIZE = 16;
@@ -90,6 +94,10 @@ public class BedESP extends Module {
     private static final int DEFENSE_BACKGROUND_COLOR = 1929379840;
     private static final int DEFENSE_BACKGROUND_OUTLINE_COLOR = -1778384896;
     private static final int DEFENSE_MAX_LAYERS = 5;
+    private static final int BREAK_TIME_UPDATE_TICKS = 5;
+    /** In label pixels, wide enough for about 7 icons. */
+    private static final double DEFENSE_LABEL_CULL_RADIUS = 70.0;
+
     private static final float DEFENSE_AIR_RATIO_THRESHOLD = 0.2F;
     private static final float DEFENSE_BLOCK_RATIO_THRESHOLD = 0.2F;
     private static final EnumMap<Direction, BedESP.LayerOffsets[]> DEFENSE_OFFSETS = buildLayerOffsetsByFacing();
@@ -146,6 +154,7 @@ public class BedESP extends Module {
         this.registerSetting(this.showDefenseLayers = new ButtonSetting("Show defense layers", false));
         this.registerSetting(this.showDefenseTools = new ButtonSetting("Show break tools", false));
         this.registerSetting(this.showDefenseCounts = new ButtonSetting("Show defense counts", true));
+        this.registerSetting(this.showBreakTime = new ButtonSetting("Show break time", false));
         this.registerSetting(this.defenseHeight = new SliderSetting("Defense height", 0.6, 0.1, 3.0, 0.1));
         this.registerSetting(this.defenseScale = new SliderSetting("Defense scale", 1.0, 0.1, 2.0, 0.05));
         this.registerSetting(this.defenseAutoScale = new ButtonSetting("Auto Scale", false));
@@ -170,6 +179,7 @@ public class BedESP extends Module {
         boolean defenseVisible = this.showDefenseLayers.isToggled();
         this.showDefenseTools.setVisible(defenseVisible, this);
         this.showDefenseCounts.setVisible(defenseVisible && !this.showDefenseTools.isToggled(), this);
+        this.showBreakTime.setVisible(defenseVisible, this);
         this.defenseHeight.setVisible(defenseVisible, this);
         this.defenseScale.setVisible(defenseVisible, this);
         this.defenseAutoScale.setVisible(defenseVisible, this);
@@ -278,9 +288,46 @@ public class BedESP extends Module {
                     }
 
                     this.dirtyDefenseBeds.retainAll(activeFeet);
+                    this.updateBreakTimes(candidatePairs);
                 }
             }
         }
+    }
+
+    /** Refreshes the times a few times per second, since tools, effects and module settings change too. */
+    private void updateBreakTimes(List<BlockPos[]> pairs) {
+        if (!this.showBreakTime.isToggled()) {
+            return;
+        }
+
+        boolean refreshAll = ++this.breakTimeTicks % BREAK_TIME_UPDATE_TICKS == 0;
+        BreakTimeEstimator estimator = null;
+
+        for (BlockPos[] pair : pairs) {
+            BedESP.DefenseOverlaySnapshot snapshot = this.defenseSnapshots.get(pair[0].toLong());
+            if (snapshot != null && (refreshAll || snapshot.breakTime == null)) {
+                if (estimator == null) {
+                    estimator = new BreakTimeEstimator();
+                }
+
+                snapshot.breakTime = formatTicks(estimator.getBedTicks(pair[0], pair[1]));
+                for (BedESP.DefenseOverlayEntry entry : snapshot.entries) {
+                    if (entry.state != null) {
+                        entry.breakTime = formatTicks(estimator.getBlockTicks(entry.state));
+                    }
+                }
+            }
+        }
+    }
+
+    private static String formatTicks(double ticks) {
+        if (Double.isInfinite(ticks)) {
+            return "\u221e";
+        }
+
+        double seconds = ticks / 20.0;
+        String format = seconds < 10.0 ? "%.2fs" : seconds < 100.0 ? "%.1fs" : "%.0fs";
+        return String.format(Locale.ROOT, format, seconds);
     }
 
     @Override
@@ -316,7 +363,7 @@ public class BedESP extends Module {
                     } else {
                         this.bedBreakAnimations.remove(footKey);
                         Box bb = bedWorldBounds(pair[0], pair[1], blockHeight);
-                        if (this.isBedOrBeamVisible(pair, bb) && addedFeet.add(foot)) {
+                        if (this.isAnyPartVisible(pair, bb) && addedFeet.add(foot)) {
                             pairsToRender.add(copyBedPair(pair));
                         }
                     }
@@ -337,7 +384,7 @@ public class BedESP extends Module {
                                 double dz = foot.getZ() + 0.5 - pz;
                                 if (!(dx * dx + dy * dy + dz * dz > rangeSq)) {
                                     Box bb = bedWorldBounds(foot, head, blockHeight);
-                                    if (this.isBedOrBeamVisible(prev, bb)) {
+                                    if (this.isAnyPartVisible(prev, bb)) {
                                         pairsToRender.add(copyBedPair(prev));
                                         addedFeet.add(foot);
                                     }
@@ -369,7 +416,7 @@ public class BedESP extends Module {
                             double dz = foot.getZ() + 0.5 - pz;
                             if (!(dx * dx + dy * dy + dz * dz > rangeSq)) {
                                 Box bb = bedWorldBounds(pair[0], pair[1], blockHeight);
-                                if (this.isBedOrBeamVisible(pair, bb) && addedFeet.add(foot)) {
+                                if (this.isAnyPartVisible(pair, bb) && addedFeet.add(foot)) {
                                     pairsToRender.add(copyBedPair(pair));
                                     animatedAlphas.put(entry.getKey(), alpha);
                                 }
@@ -548,11 +595,23 @@ public class BedESP extends Module {
         return new Box(x - 0.1, y, z - 0.1, x + 0.1, y + 75.0, z + 0.1);
     }
 
-    private boolean isBedOrBeamVisible(BlockPos[] blocks, Box bedBounds) {
+    private boolean isAnyPartVisible(BlockPos[] blocks, Box bedBounds) {
         return RenderUtils.isInViewFrustum(bedBounds)
+                || this.showDefenseLayers.isToggled() && RenderUtils.isInViewFrustum(this.defenseLabelBounds(bedBounds))
                 || this.drawBeam.isToggled()
                         && !this.isOwnBed(blocks)
                         && RenderUtils.isInViewFrustum(this.beamWorldBounds(blocks));
+    }
+
+    /** Generous box around the floating label, so it stays visible when the bed itself is off screen. */
+    private Box defenseLabelBounds(Box bedBounds) {
+        EntityRenderDispatcher camera = mc.getEntityRenderDispatcher();
+        double x = (bedBounds.minX + bedBounds.maxX) * 0.5;
+        double y = bedBounds.maxY + this.defenseHeight.getInput();
+        double z = (bedBounds.minZ + bedBounds.maxZ) * 0.5;
+        double r = DEFENSE_LABEL_CULL_RADIUS
+                * this.getDefenseRenderScale(x - camera.cameraX, y - camera.cameraY, z - camera.cameraZ);
+        return new Box(x - r, y - r, z - r, x + r, y + r, z + r);
     }
 
     private void renderBedBeam(BlockPos[] blocks, Float animatedAlpha) {
@@ -707,7 +766,12 @@ public class BedESP extends Module {
 
     private void renderDefenseOverlay(
             BlockPos[] blocks, float blockHeight, BedESP.DefenseOverlaySnapshot snapshot, Float animatedAlpha) {
-        if (snapshot != null && snapshot.matches(blocks[1]) && !snapshot.entries.isEmpty()) {
+        if (snapshot != null && snapshot.matches(blocks[1])) {
+            String totalTime = this.showBreakTime.isToggled() ? snapshot.breakTime : null;
+            if (snapshot.entries.isEmpty() && totalTime == null) {
+                return;
+            }
+
             EntityRenderDispatcher renderManager = mc.getEntityRenderDispatcher();
             TextRenderer fontRenderer = mc.textRenderer;
             if (renderManager != null && fontRenderer != null) {
@@ -715,11 +779,7 @@ public class BedESP extends Module {
                 double x = (bedBounds.minX + bedBounds.maxX) * 0.5 - renderManager.cameraX;
                 double y = bedBounds.maxY + this.defenseHeight.getInput() - renderManager.cameraY;
                 double z = (bedBounds.minZ + bedBounds.maxZ) * 0.5 - renderManager.cameraZ;
-                float renderScale = this.computeDefenseBaseScaleValue();
-                if (this.defenseAutoScale.isToggled()) {
-                    float distance = (float) Math.sqrt(x * x + y * y + z * z);
-                    renderScale = this.computeDefenseScaleValue(distance);
-                }
+                float renderScale = this.getDefenseRenderScale(x, y, z);
 
                 if (animatedAlpha != null) {
                     double t = animatedAlpha / 0.95F;
@@ -730,13 +790,17 @@ public class BedESP extends Module {
                 }
 
                 List<BedESP.DefenseOverlayEntry> stacks = snapshot.entries;
-                int contentWidth = stacks.size() * 18 - 2;
-                int left = -contentWidth / 2;
+                boolean showEntryTimes = totalTime != null && !this.showDefenseTools.isToggled() && !stacks.isEmpty();
+                int iconsWidth = Math.max(0, stacks.size() * 18 - 2);
+                int contentWidth =
+                        totalTime == null ? iconsWidth : Math.max(iconsWidth, fontRenderer.getWidth(totalTime));
+                int left = -iconsWidth / 2;
                 int iconY = -8;
-                int backgroundLeft = left - 3;
-                int backgroundTop = iconY - 3;
-                int backgroundRight = left + contentWidth + 3;
-                int backgroundBottom = iconY + 16 + 3;
+                int totalTimeY = stacks.isEmpty() ? -4 : iconY - 10;
+                int backgroundLeft = -contentWidth / 2 - 3;
+                int backgroundTop = (totalTime == null ? iconY : totalTimeY) - 3;
+                int backgroundRight = -contentWidth / 2 + contentWidth + 3;
+                int backgroundBottom = (stacks.isEmpty() ? totalTimeY + 8 : iconY + (showEntryTimes ? 22 : 16)) + 3;
                 GlStateManager.pushMatrix();
 
                 try {
@@ -752,6 +816,12 @@ public class BedESP extends Module {
                     this.renderDefenseBackground(backgroundLeft, backgroundTop, backgroundRight, backgroundBottom);
                     RenderUtils.prepareWorldTextState();
 
+                    if (totalTime != null) {
+                        fontRenderer.drawWithShadow(
+                                totalTime, -fontRenderer.getWidth(totalTime) / 2.0F, totalTimeY, 16777215);
+                        RenderUtils.prepareWorldTextState();
+                    }
+
                     for (int i = 0; i < stacks.size(); i++) {
                         BedESP.DefenseOverlayEntry stackData = stacks.get(i);
                         int iconX = left + i * 18;
@@ -763,6 +833,19 @@ public class BedESP extends Module {
                             String countText = String.valueOf(stackData.getCount());
                             fontRenderer.drawWithShadow(
                                     countText, iconX + 17 - fontRenderer.getWidth(countText), iconY + 9, 16777215);
+                            RenderUtils.prepareWorldTextState();
+                        }
+
+                        if (showEntryTimes && stackData.breakTime != null) {
+                            GlStateManager.pushMatrix();
+                            GlStateManager.translatef(iconX + 8, iconY + 18, 0.0F);
+                            GlStateManager.scalef(0.5F, 0.5F, 1.0F);
+                            fontRenderer.drawWithShadow(
+                                    stackData.breakTime,
+                                    -fontRenderer.getWidth(stackData.breakTime) / 2.0F,
+                                    0.0F,
+                                    16777215);
+                            GlStateManager.popMatrix();
                             RenderUtils.prepareWorldTextState();
                         }
                     }
@@ -888,7 +971,8 @@ public class BedESP extends Module {
             entries = new ArrayList<>(toolTypes.size());
 
             for (BedESP.ToolOverlayType toolType : toolTypes) {
-                entries.add(new BedESP.DefenseOverlayEntry(toolType.createRenderStack(), null, 1, toolType.sortName));
+                entries.add(
+                        new BedESP.DefenseOverlayEntry(toolType.createRenderStack(), null, 1, toolType.sortName, null));
             }
 
             entries.sort((left, right) -> left.sortName.compareToIgnoreCase(right.sortName));
@@ -900,7 +984,8 @@ public class BedESP extends Module {
                         countedBlock.getKey().createRenderStack(),
                         countedBlock.getKey().blockSprite,
                         countedBlock.getValue(),
-                        countedBlock.getKey().sortName));
+                        countedBlock.getKey().sortName,
+                        countedBlock.getKey().state));
             }
 
             entries.sort((left, right) -> {
@@ -1125,6 +1210,12 @@ public class BedESP extends Module {
         return this.renderFullBlock.isToggled() ? 1.0F : 0.5625F;
     }
 
+    private float getDefenseRenderScale(double x, double y, double z) {
+        return this.defenseAutoScale.isToggled()
+                ? this.computeDefenseScaleValue((float) Math.sqrt(x * x + y * y + z * z))
+                : this.computeDefenseBaseScaleValue();
+    }
+
     private float computeDefenseBaseScaleValue() {
         return (float) this.defenseScale.getInput() * 0.02F;
     }
@@ -1344,8 +1435,14 @@ public class BedESP extends Module {
         private final TextureAtlasSprite blockSprite;
         private final int count;
         private final String sortName;
+        /** Null for tool icons, which can stand for several block types. */
+        private final BlockState state;
 
-        private DefenseOverlayEntry(ItemStack renderStack, TextureAtlasSprite blockSprite, int count, String sortName) {
+        private String breakTime;
+
+        private DefenseOverlayEntry(
+                ItemStack renderStack, TextureAtlasSprite blockSprite, int count, String sortName, BlockState state) {
+            this.state = state;
             this.renderStack = renderStack;
             this.blockSprite = blockSprite;
             this.count = count;
@@ -1368,6 +1465,7 @@ public class BedESP extends Module {
     private static final class DefenseOverlaySnapshot {
         private final long headKey;
         private final List<BedESP.DefenseOverlayEntry> entries;
+        private String breakTime;
 
         private DefenseOverlaySnapshot(BlockPos head, List<BedESP.DefenseOverlayEntry> entries) {
             this.headKey = head.toLong();
