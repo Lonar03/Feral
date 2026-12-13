@@ -566,6 +566,8 @@ Auto GL > GL enabled [off] / GL random message [off] / GL message [glhf] / Send 
 Minigames,Bed Wars,"Bed Wars helpers: enemy purchase alerts (seen in their hands), magic milk timer, build-height HUD, armor reminder on respawn",OK,Client-side (map comes from the /locraw Feral already sends on join; wool recolor is client-side rendering only),"Remove game id [off]: Hides the game/server id line on the scoreboard (for recording)
 Target unicorn [off]: Lets KillAura target the Dream unicorn mount in-game
 Magic milk timer [on]: Timer for your magic milk
+Own diamond gen [on]: HUD with the diamonds on the generator(s) closest to your base (both in 3s/4s when there are two, as L and R). Out of sight it keeps the last count with the diamonds that should have spawned since; back in range it shows what was taken (red) and spawned (green)
+Diamond steal warning [on]: Big text on screen (""TEAM RED STOLE 4 DIAMONDS"", 5 s, plus a ping with Should ping) when an enemy picks up diamonds from your own generator(s) while you are close enough to see it
 Height HUD [on]: Your Y vs the map's build limit (green below, red at/above), .setmaxbuild [y] saves your own limit for the current map; Height wool overlay [on] + Wool color [Light gray / Black / Orange] recolors wool at the top layer and above; Edit positions
 Reminders > Armor reminder [on]: Chat reminder ""buy armor?"" after respawning if you don't have iron or diamond armor
 Game alerts > Alert interval [5 s]: Min time between alerts for the same player
