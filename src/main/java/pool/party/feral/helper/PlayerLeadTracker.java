@@ -38,6 +38,7 @@ public final class PlayerLeadTracker {
     private final Set<Integer> retired = new HashSet<>();
     private World lastWorld;
     private double smoothedPingMs;
+    private int fallbackPingTicks;
 
     public PlayerLeadTracker() {
         this(false);
@@ -85,14 +86,19 @@ public final class PlayerLeadTracker {
         this.seen.clear();
         this.retired.clear();
         this.smoothedPingMs = 0.0;
+        this.fallbackPingTicks = 0;
     }
 
     public void tick() {
         this.tick(false, null);
     }
 
-    /** Returns whether the current target retained its sample history and still belongs to this world. */
     public boolean tick(boolean trackBow, PlayerEntity target) {
+        return this.tick(trackBow, target, 0);
+    }
+
+    /** Returns whether the current target retained its sample history and still belongs to this world. */
+    public boolean tick(boolean trackBow, PlayerEntity target, double fallbackPingMs) {
         if (this.lastWorld != this.mc.world) {
             this.lastWorld = this.mc.world;
             this.reset();
@@ -170,17 +176,50 @@ public final class PlayerLeadTracker {
             this.predictor.removeEntity(targetId);
         }
 
-        PlayerInfo info = this.mc.getNetworkHandler() == null
-                ? null
-                : this.mc.getNetworkHandler().getOnlinePlayer(this.mc.player.getUuid());
-        if (info != null && info.getPing() >= 0) {
-            double ping = Math.min(1000.0, info.getPing());
-            this.smoothedPingMs = this.smoothedPingMs == 0.0 ? ping : this.smoothedPingMs * 0.85 + ping * 0.15;
-        }
+        this.updatePing(fallbackPingMs);
         return target != null && !invalidated && this.tracked.get(targetId) == target;
     }
 
-    /** Round-trip ping in ticks (smoothed tab-list ping). */
+    private void updatePing(double fallbackPingMs) {
+        PlayerInfo info = this.mc.getNetworkHandler() == null
+                ? null
+                : this.mc.getNetworkHandler().getOnlinePlayer(this.mc.player.getUuid());
+        int ping = info == null ? -1 : info.getPing();
+        if (fallbackPingMs > 0 && !this.mc.isSingleplayer() && this.maskedPing(ping)) {
+            this.smoothedPingMs = fallbackPingMs;
+            this.fallbackPingTicks++;
+            return;
+        }
+        // Never blend the configured fallback into real measurements.
+        if (this.fallbackPingTicks > 0) {
+            this.smoothedPingMs = 0;
+            this.fallbackPingTicks = 0;
+        }
+        if (ping >= 0) {
+            double sample = Math.min(1000, ping);
+            this.smoothedPingMs = this.smoothedPingMs == 0.0 ? sample : this.smoothedPingMs * 0.85 + sample * 0.15;
+        }
+    }
+
+    private boolean maskedPing(int ping) {
+        if (ping <= 1) return true;
+        // Some servers give everyone the same positive placeholder. Ignore uninitialized
+        // entries and require more than a pair of players who happen to share a ping.
+        int matching = 0;
+        for (PlayerInfo entry : this.mc.getNetworkHandler().getOnlinePlayers()) {
+            int other = entry.getPing();
+            if (other <= 1) continue;
+            if (other != ping) return false;
+            matching++;
+        }
+        return matching >= 4;
+    }
+
+    public int getFallbackPingTicks() {
+        return this.fallbackPingTicks;
+    }
+
+    /** Round-trip ping in ticks, including any active fallback. */
     public double getPingTicks() {
         return this.smoothedPingMs / 50.0;
     }

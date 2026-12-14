@@ -10,6 +10,7 @@ import java.util.function.DoubleFunction;
 import java.util.function.DoublePredicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
+import net.minecraft.client.options.KeyBinding;
 import net.minecraft.client.render.entity.EntityRenderDispatcher;
 import net.minecraft.entity.FishingBobberEntity;
 import net.minecraft.entity.living.effect.StatusEffect;
@@ -27,16 +28,20 @@ import net.minecraft.world.HitResult;
 import net.minecraft.world.World;
 import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
+import pool.party.feral.event.ClickMouseEvent;
 import pool.party.feral.event.ClientRotationEvent;
 import pool.party.feral.event.DispatchPacketEvent;
 import pool.party.feral.event.GameTickEvent;
 import pool.party.feral.event.PostMotionEvent;
+import pool.party.feral.event.PrePlayerInteractEvent;
 import pool.party.feral.event.PreUpdateEvent;
 import pool.party.feral.event.ReceivePacketEvent;
 import pool.party.feral.event.RightClickMouseEvent;
 import pool.party.feral.helper.LeadPrediction.TargetPrediction;
+import pool.party.feral.helper.PingHelper;
 import pool.party.feral.helper.PlayerLeadTracker;
 import pool.party.feral.helper.RotationHelper;
+import pool.party.feral.mixin.impl.accessor.IAccessorKeyBinding;
 import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.setting.Setting;
@@ -59,6 +64,7 @@ import pool.party.feral.utility.Utils;
 public final class AutoAim extends Module {
     private static final int FULL_DRAW = 20;
     private static final int CLOSE_DRAW = 8;
+    private static final long MACHINE_GUN_INTERVAL_NANOS = 500_000_000L;
     private static final float YAW_STEP = 40, PITCH_STEP = 15;
     private static final double OPPONENT_LOOK_COS = Math.cos(Math.toRadians(80));
 
@@ -67,6 +73,8 @@ public final class AutoAim extends Module {
     private final ButtonSetting rod = new ButtonSetting(weapons, "Rod", true, "Fishing Rods");
     private final SliderSetting fov = new SliderSetting("FOV", " degrees", 8, 1, 360, 1);
     private final SliderSetting range = new SliderSetting("Range", " blocks", 80, 8, 160, 1);
+    private final ButtonSetting autoPing = new ButtonSetting("Auto Ping", true);
+    private final SliderSetting fallbackPing = new SliderSetting("Fallback Ping", " ms", 100, 0, 1000, 1);
     private final GroupSetting targets = new GroupSetting("Targets");
     private final ButtonSetting players = new ButtonSetting(targets, "Players", true);
     private final ButtonSetting teammates = new ButtonSetting(targets, "Teammates", false);
@@ -100,6 +108,7 @@ public final class AutoAim extends Module {
     private int hitStreak, missStreak;
     private boolean close, smoothing, aiming;
     private float smoothedYaw, smoothedPitch;
+    private long nextMachineGunNanos;
 
     private RodState rodState = RodState.READY;
     private boolean castActive, swappedToRod;
@@ -127,6 +136,8 @@ public final class AutoAim extends Module {
             rod,
             fov,
             range,
+            autoPing,
+            fallbackPing,
             targets,
             players,
             teammates,
@@ -192,9 +203,20 @@ public final class AutoAim extends Module {
         this.aiming = false;
         this.bowPreview = Collections.emptyList();
         this.triedFallbackPreview = false;
-        if (!this.canOperate() || !this.usingBow()) this.loftStart = null;
-        if (!this.leads.tick(this.bow.isToggled(), this.target) && this.target != null) {
+        if (!this.canOperate() || !this.usingBow() || isMachineGunBow(this.player.getItemInHand()))
+            this.loftStart = null;
+        double fallback = this.fallbackPing.getInput();
+        if (this.autoPing.isToggled() && fallback > 0) fallback = PingHelper.recentPingOr(fallback);
+        if (!this.leads.tick(this.bow.isToggled(), this.target, fallback) && this.target != null) {
             this.changeTarget(null);
+        }
+        // Give the tab list two seconds to populate. Only request a measurement
+        // when a supported item is in hand or automatic rod casting is available.
+        if (this.autoPing.isToggled() && this.leads.getFallbackPingTicks() >= 40 && this.canOperate()) {
+            if (this.bow.isToggled() && isBow(this.player.getItemInHand())
+                    || this.rod.isToggled() && (this.holdingRod() || this.rodMode.is(1) && findRodSlot() >= 0)) {
+                PingHelper.refreshIfNeeded();
+            }
         }
         if (this.cooldownTicks > 0 && --this.cooldownTicks == 0) this.rodState = RodState.READY;
         this.tickRod();
@@ -262,31 +284,38 @@ public final class AutoAim extends Module {
         }
     }
 
+    private boolean inCloseRange(boolean instant) {
+        // The normal bow's Close Range toggle controls partial draws. Instant shots always use close tracking.
+        return (instant || this.closeRange.isToggled())
+                && this.player.distanceTo(this.target) <= this.closeRangeDistance.getInput() + (this.close ? 0.75 : 0);
+    }
+
     private void aimBow(ClientRotationEvent event) {
+        boolean instant = isMachineGunBow(this.player.getItemInHand());
         boolean wasClose = this.close;
-        this.close = this.closeRange.isToggled()
-                && this.player.distanceTo(this.target) <= this.closeRangeDistance.getInput() + (wasClose ? 0.75 : 0);
+        this.close = this.inCloseRange(instant);
         if (wasClose != this.close) {
             this.hitStreak = 0;
             this.pending = null;
         }
-        int draw = this.drawTicks();
-        int releaseDraw = this.drawingBow() ? Math.min(FULL_DRAW, draw + 1) : 0;
-        if (!this.solveBow(draw, releaseDraw)) {
+        int draw = instant ? FULL_DRAW : this.drawTicks();
+        int releaseDraw = instant || this.drawingBow() ? Math.min(FULL_DRAW, draw + 1) : 0;
+        // This rotation reaches the server after input, in time for next tick's attack.
+        if (!this.solveBow(draw, releaseDraw, this.bowLatency() + (instant ? 1 : 0))) {
             this.hitStreak = 0;
             this.pending = null;
             this.claimSmoothed(event);
             return;
         }
 
-        this.planLoftStart(true);
+        if (!instant) this.planLoftStart(true);
         this.updateOutcome(true);
         AimResult shot = this.solution;
-        if (viable(shot) && this.reachable(shot)) {
+        if (viable(shot) && this.reachable(shot.prediction)) {
             boolean loft = shot.isLofted();
             int requiredDraw = loft ? shot.drawTicks : this.close ? CLOSE_DRAW : FULL_DRAW;
             boolean ready = !event.hasExactRotations() && hit(shot) && (loft ? releaseDraw : draw) >= requiredDraw;
-            if (ready) {
+            if (!instant && ready) {
                 this.pending = Action.RELEASE_BOW;
                 if (loft) this.armedSequence = this.motion.sequence();
             }
@@ -299,15 +328,15 @@ public final class AutoAim extends Module {
                 this.smoothing = true;
                 this.claimSmoothed(event);
             } else {
-                this.turnBow(event, shot.yaw, shot.pitch, this.close, ready);
+                // Track at full speed during cooldown so the first confident tick can fire.
+                this.turnBow(event, shot.yaw, shot.pitch, this.close, instant || ready);
             }
         } else if (!blocked(shot)) {
             this.claimSmoothed(event);
         }
     }
 
-    private boolean solveBow(int draw, int releaseDraw) {
-        double latency = this.bowLatency();
+    private boolean solveBow(int draw, int releaseDraw, double latency) {
         boolean recentVelocity = !this.close && this.leads.hasRecentVelocity(this.target);
         if (recentVelocity && !this.solver.isHitboxHidden(this.world, this.player, this.target)) {
             this.solution = null;
@@ -358,6 +387,7 @@ public final class AutoAim extends Module {
     private void tryReleaseBow() {
         AimResult shot = this.solution;
         if (!this.usingBow()
+                || isMachineGunBow(this.player.getItemInHand())
                 || !this.drawingBow()
                 || this.target == null
                 || !hit(shot)
@@ -428,15 +458,73 @@ public final class AutoAim extends Module {
     }
 
     @SubscribeEvent(priority = EventPriority.FIRST)
-    public void onLoftRedraw(RightClickMouseEvent event) {
+    public void onBowUse(RightClickMouseEvent event) {
+        // Both the queued press and held-use repeat can reach doUse in one tick.
+        if (event.isVanillaInput()
+                && this.bow.isToggled()
+                && mc.player != null
+                && isMachineGunBow(mc.player.getItemInHand())) {
+            event.setCanceled(true);
+            return;
+        }
         if (this.loftShot == null) return;
         if (this.sameLoftBow()) event.setCanceled(true);
         else this.clearLoftShot();
     }
 
     @SubscribeEvent(priority = EventPriority.LAST)
+    public void onPrePlayerInteract(PrePlayerInteractEvent event) {
+        if (!this.canOperate() || !this.bow.isToggled() || !isMachineGunBow(this.player.getItemInHand())) return;
+        KeyBinding use = mc.options.useKey, attack = mc.options.attackKey;
+        boolean pressed = ((IAccessorKeyBinding) use).getPressTime() > 0;
+        if ((!pressed && !use.isPressed())
+                || this.player.hasItemInUse()
+                || this.nextMachineGunNanos != 0 && System.nanoTime() - this.nextMachineGunNanos < 0
+                || ((IAccessorMinecraft) mc).getLeftClickCounter() > 0
+                || attack.getKeyCode() == 0
+                || attack.isPressed()
+                || ((IAccessorKeyBinding) attack).getPressTime() > 0
+                || !this.aiming && RotationHelper.get().isActive()) return;
+
+        // A press can arrive after rotation selection. Only the last sent pose matters
+        // for this click; next tick's intercept may already be out of reach.
+        if (pressed) this.changeTarget(this.selectTarget(false));
+        if (this.target == null || !this.validBowTarget(this.target) || this.leads.hasPendingTeleport(this.target))
+            return;
+        this.leads.flush();
+        TargetPrediction impact = this.solver.machineGunImpact(
+                this.world,
+                this.player,
+                this.target,
+                this.motion.snapshot(),
+                this.flightTicks(),
+                this.bowLatency(),
+                this.confidence(),
+                this.inCloseRange(true));
+        if (!this.reachable(impact)) return;
+
+        // Vanilla drains attack clicks next, before use and this tick's movement.
+        KeyBinding.click(attack.getKeyCode());
+    }
+
+    @SubscribeEvent
+    public void onBowClick(ClickMouseEvent event) {
+        // Count manual shots too. One clock keeps the half-second limit even when client ticks stall or catch up.
+        if (this.bow.isToggled()
+                && this.currentContext()
+                && isMachineGunBow(this.player.getItemInHand())
+                && ((IAccessorMinecraft) mc).getLeftClickCounter() <= 0) {
+            this.nextMachineGunNanos = System.nanoTime() + MACHINE_GUN_INTERVAL_NANOS;
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.LAST)
     public void onBowStart(RightClickMouseEvent event) {
-        if (!event.isVanillaInput() || !this.canOperate() || !this.usingBow() || this.drawingBow()) return;
+        if (!event.isVanillaInput()
+                || !this.canOperate()
+                || !this.usingBow()
+                || isMachineGunBow(this.player.getItemInHand())
+                || this.drawingBow()) return;
         HitResult hit = mc.crosshairTarget;
         if (hit != null
                 && hit.type != HitResult.Type.MISS
@@ -451,7 +539,7 @@ public final class AutoAim extends Module {
             if (this.target != null && !this.leads.hasPendingTeleport(this.target)) {
                 boolean previousClose = this.close;
                 this.close = false;
-                boolean solved = this.solveBow(0, 0);
+                boolean solved = this.solveBow(0, 0, this.bowLatency());
                 this.close = previousClose;
                 if (solved) this.planLoftStart(false);
             }
@@ -752,8 +840,7 @@ public final class AutoAim extends Module {
         return length < 1.0E-6 || -Math.sin(yaw) * (dx / length) + Math.cos(yaw) * (dz / length) >= OPPONENT_LOOK_COS;
     }
 
-    private boolean reachable(AimResult result) {
-        TargetPrediction lead = result.prediction;
+    private boolean reachable(TargetPrediction lead) {
         if (lead == null || lead.getConfidence() < 0.18) return false;
         if (lead.hasTerrainPath() || this.target != null && this.leads.hasObservedAirborne(this.target)) return true;
         double height = this.target == null ? 0 : lead.getY() - this.target.lastKnownY / 32.0;
@@ -859,6 +946,12 @@ public final class AutoAim extends Module {
         return stack != null && stack.getItem() instanceof BowItem;
     }
 
+    private static boolean isMachineGunBow(ItemStack stack) {
+        if (!isBow(stack) || !stack.hasCustomHoverName()) return false;
+        String name = Utils.stripString(stack.getHoverName()).trim();
+        return "Machine Gun Bow".equalsIgnoreCase(name);
+    }
+
     private boolean holdingRod() {
         return isRod(this.player.getItemInHand());
     }
@@ -912,6 +1005,7 @@ public final class AutoAim extends Module {
         this.rodState = RodState.READY;
         this.swordSlot = -1;
         this.cooldownTicks = this.missStreak = 0;
+        this.nextMachineGunNanos = 0;
         this.loftStart = null;
         this.loftPlanTick = -1;
         this.clearLoftShot();
@@ -921,19 +1015,13 @@ public final class AutoAim extends Module {
 
     private void updateBowPreview() {
         this.bowPreview = Collections.emptyList();
-        if (!this.visualise.isToggled()
-                || !this.canOperate()
-                || !this.usingBow()
-                || !this.drawingBow()
-                || this.target == null
-                || this.solution == null
-                || this.solution.prediction == null) return;
+        if (!this.canPreviewBow()) return;
         MovementPose pose = this.motion.snapshot();
         this.bowPreview = this.solver.previewBowPath(
                 this.world,
                 this.player,
                 this.target,
-                this.drawTicks(),
+                isMachineGunBow(this.player.getItemInHand()) ? FULL_DRAW : this.drawTicks(),
                 this.flightTicks(),
                 this.bowLatency(),
                 pose.yaw,
@@ -947,12 +1035,14 @@ public final class AutoAim extends Module {
     }
 
     public boolean hasBowPath() {
-        return this.isEnabled()
-                && this.bowPreview.size() > 1
-                && this.visualise.isToggled()
+        return this.isEnabled() && this.bowPreview.size() > 1 && this.canPreviewBow();
+    }
+
+    private boolean canPreviewBow() {
+        return this.visualise.isToggled()
                 && this.canOperate()
                 && this.usingBow()
-                && this.drawingBow()
+                && (this.drawingBow() || isMachineGunBow(this.player.getItemInHand()))
                 && this.target != null
                 && !this.target.removed
                 && this.solution != null
@@ -1397,6 +1487,33 @@ public final class AutoAim extends Module {
                     world, shooter, target, shot, arrowSpeed(drawTicks), latency, forecast, pose.position, confidence);
         }
 
+        TargetPrediction machineGunImpact(
+                World world,
+                PlayerEntity shooter,
+                PlayerEntity target,
+                MovementPose pose,
+                int maxFlightTicks,
+                double latency,
+                double confidence,
+                boolean close) {
+            if (!validLaunch(world, shooter, target, pose.position, pose.yaw, pose.pitch)) return null;
+            boolean loft = this.isHitboxHidden(world, shooter, target);
+            Candidate shot = new Candidate(pose.yaw, pose.pitch, maxFlightTicks, 0);
+            Forecast forecast = new Forecast(this.leads, target, Projectile.BOW, maxFlightTicks, loft);
+            DoubleFunction<Trace> impacts =
+                    bowImpacts(world, shooter, target, shot, arrowSpeed(FULL_DRAW), forecast, pose.position);
+            Trace expected = impacts.apply(latency);
+            if (!expected.canRelease(confidence)) return null;
+            // A close direct hit is enough. At distance require support from one
+            // adjacent timing sample; shots over cover still need both.
+            if (close && !loft) return expected.prediction;
+            double slack = timingSlack(latency);
+            boolean early = impacts.apply(Math.max(0, latency - slack)).canRelease(confidence);
+            if (loft && !early) return null;
+            if (!loft && early) return expected.prediction;
+            return impacts.apply(latency + slack).canRelease(confidence) ? expected.prediction : null;
+        }
+
         private static boolean preciseBow(
                 World world,
                 PlayerEntity shooter,
@@ -1407,17 +1524,30 @@ public final class AutoAim extends Module {
                 Forecast forecast,
                 Vec3d position,
                 double confidence) {
+            DoubleFunction<Trace> impacts = bowImpacts(world, shooter, target, shot, speed, forecast, position);
+            return stableRelease(latency, time -> impacts.apply(time).canRelease(confidence));
+        }
+
+        private static DoubleFunction<Trace> bowImpacts(
+                World world,
+                PlayerEntity shooter,
+                PlayerEntity target,
+                Candidate shot,
+                double speed,
+                Forecast forecast,
+                Vec3d position) {
             // Leave room inside the hitbox for the bow's spread, especially on longer flights.
             double reserve = Math.min(0.22, shooter.distanceTo(target) * 0.0045);
-            return stableRelease(
-                    latency,
-                    time -> trace(world, shooter, target, shot, speed, time, forecast, position, false, reserve)
-                            .canRelease(confidence));
+            return time -> trace(world, shooter, target, shot, speed, time, forecast, position, false, reserve);
+        }
+
+        private static double timingSlack(double latency) {
+            // Server tick rounding and packet delay can shift the target's phase at impact.
+            return Math.min(1.5, 0.6 + 0.15 * latency);
         }
 
         static boolean stableRelease(double latency, DoublePredicate hitsAt) {
-            // Server tick rounding and packet delay can shift the target's phase at impact.
-            double slack = Math.min(1.5, 0.6 + 0.15 * latency);
+            double slack = timingSlack(latency);
             return hitsAt.test(latency) && hitsAt.test(Math.max(0, latency - slack)) && hitsAt.test(latency + slack);
         }
 

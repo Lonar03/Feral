@@ -13,5 +13,8 @@ public interface IAccessorKeyBinding {
 
     /** Pending clicks (MCP: pressTime). */
     @Accessor("clickCount")
+    int getPressTime();
+
+    @Accessor("clickCount")
     void setPressTime(int pressTime);
 }
