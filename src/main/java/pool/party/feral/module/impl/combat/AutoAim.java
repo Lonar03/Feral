@@ -1,4 +1,4 @@
-package pool.party.feral.module.impl.player;
+package pool.party.feral.module.impl.combat;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -129,7 +129,7 @@ public final class AutoAim extends Module {
     private Vec3d previewPosition, previewAim;
 
     public AutoAim() {
-        super("Auto Aim", category.player);
+        super("Auto Aim", category.combat);
         for (Setting setting : new Setting[] {
             weapons,
             bow,

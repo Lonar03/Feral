@@ -14,6 +14,7 @@ import pool.party.feral.module.impl.client.Relationships;
 import pool.party.feral.module.impl.client.Settings;
 import pool.party.feral.module.impl.combat.AimAssist;
 import pool.party.feral.module.impl.combat.AntiKnockback;
+import pool.party.feral.module.impl.combat.AutoAim;
 import pool.party.feral.module.impl.combat.AutoBlockAdjust;
 import pool.party.feral.module.impl.combat.AutoClicker;
 import pool.party.feral.module.impl.combat.Autoblock;
@@ -84,7 +85,6 @@ import pool.party.feral.module.impl.other.Unscramble;
 import pool.party.feral.module.impl.other.ViewPackets;
 import pool.party.feral.module.impl.player.AntiAFK;
 import pool.party.feral.module.impl.player.AntiFireball;
-import pool.party.feral.module.impl.player.AutoAim;
 import pool.party.feral.module.impl.player.AutoBlockin;
 import pool.party.feral.module.impl.player.AutoJump;
 import pool.party.feral.module.impl.player.AutoLadder;
@@ -268,6 +268,7 @@ public class ModuleManager {
         }
 
         this.addModule(aimAssist = new AimAssist());
+        this.addModule(autoAim = new AutoAim());
         this.addModule(antiKnockback = new AntiKnockback());
         this.addModule(autoClicker = new AutoClicker());
         this.addModule(new Autoblock());
@@ -337,7 +338,6 @@ public class ModuleManager {
         this.addModule(new ViewPackets());
         this.addModule(new AntiAFK());
         this.addModule(antiFireball = new AntiFireball());
-        this.addModule(autoAim = new AutoAim());
         this.addModule(new WaterDrain());
         this.addModule(new AutoJump());
         this.addModule(new AutoLadder());
