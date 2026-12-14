@@ -13,6 +13,7 @@ import net.minecraft.network.packet.s2c.play.InventoryMenuConfirmS2CPacket;
 import net.minecraft.network.packet.s2c.play.InventoryMenuContentS2CPacket;
 import net.minecraft.network.packet.s2c.play.InventoryMenuSlotContentS2CPacket;
 import net.minecraft.network.packet.s2c.play.PlayerMoveS2CPacket;
+import net.minecraft.network.packet.s2c.play.TeamS2CPacket;
 import net.minecraft.network.packet.s2c.play.WorldChunkS2CPacket;
 import net.minecraft.network.packet.s2c.play.WorldChunksS2CPacket;
 import net.minecraft.world.explosion.Explosion;
@@ -41,6 +42,11 @@ public class MixinNetHandlerPlayClient {
 
     @Shadow
     private ClientWorld world;
+
+    @Inject(method = "handleTeam", at = @At("RETURN"))
+    private void feral$teamApplied(TeamS2CPacket packet, CallbackInfo ci) {
+        if (ModuleManager.bedwars != null) ModuleManager.bedwars.onTeamUpdate(packet);
+    }
 
     @Inject(method = "handleWorldChunk", at = @At("RETURN"))
     private void feral$worldChunkApplied(WorldChunkS2CPacket packet, CallbackInfo ci) {

@@ -2162,17 +2162,13 @@ public class Utils implements IMinecraftInstance {
     }
 
     public static boolean isLobby() {
-        if (isHypixel()) {
-            List<String> sidebarLines = getSidebarLines();
-            if (!sidebarLines.isEmpty()) {
-                String[] parts = stripColor(sidebarLines.get(1)).split("  ");
-                if (parts.length > 1 && parts[1].charAt(0) == 'L') {
-                    return true;
-                }
-            }
-        }
+        return isHypixel() && hasLobbyId(getSidebarLines());
+    }
 
-        return false;
+    public static boolean hasLobbyId(List<String> sidebarLines) {
+        if (sidebarLines.size() < 2) return false;
+        String[] parts = stripColor(sidebarLines.get(1)).split("  ");
+        return parts.length > 1 && parts[1].startsWith("L");
     }
 
     public static boolean isReplay() {
