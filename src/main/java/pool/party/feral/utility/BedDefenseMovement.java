@@ -243,7 +243,13 @@ public final class BedDefenseMovement {
     public static void withKeys(int keys, Runnable tick) {
         GameOptions options = Minecraft.getInstance().options;
         KeyBinding[] bindings = {
-            options.forwardKey, options.backKey, options.leftKey, options.rightKey, options.jumpKey, options.sprintKey
+            options.forwardKey,
+            options.backKey,
+            options.leftKey,
+            options.rightKey,
+            options.jumpKey,
+            options.sprintKey,
+            options.sneakKey
         };
         int changed = 0;
         try {

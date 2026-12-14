@@ -261,6 +261,7 @@ public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
     public void mobTick() {
         BedDefense defense = ModuleManager.bedDefense;
         int keys = defense == null ? 0 : defense.movementKeys();
+        if (keys == 0 && ModuleManager.waterHelper != null) keys = ModuleManager.waterHelper.movementKeys();
         if (keys == 0) this.feral$mobTick();
         else BedDefenseMovement.withKeys(keys, this::feral$mobTick);
     }

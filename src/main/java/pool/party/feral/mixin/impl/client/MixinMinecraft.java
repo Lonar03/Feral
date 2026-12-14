@@ -165,6 +165,8 @@ public class MixinMinecraft {
     private void feral$gateBlockAttack(boolean attack, CallbackInfo ci) {
         if (ModuleManager.bedAura != null && ModuleManager.bedAura.handleAutomaticMining()) {
             ci.cancel();
+        } else if (ModuleManager.waterHelper != null && ModuleManager.waterHelper.handleMining()) {
+            ci.cancel();
         } else if (attack && ModuleManager.bedDefense != null) {
             ModuleManager.bedDefense.refreshManualPick();
         }

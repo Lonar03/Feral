@@ -113,6 +113,7 @@ import pool.party.feral.module.impl.player.ScaffoldAdjust;
 import pool.party.feral.module.impl.player.Tower;
 import pool.party.feral.module.impl.player.WaterBucket;
 import pool.party.feral.module.impl.player.WaterDrain;
+import pool.party.feral.module.impl.player.WaterHelper;
 import pool.party.feral.module.impl.render.AntiDebuff;
 import pool.party.feral.module.impl.render.AntiInvis;
 import pool.party.feral.module.impl.render.Arrows;
@@ -180,6 +181,7 @@ public class ModuleManager {
     public static AntiFireball antiFireball;
     public static BedAura bedAura;
     public static BedDefense bedDefense;
+    public static WaterHelper waterHelper;
     public static ScaffoldAdjust scaffoldAdjust;
     public static FastMine fastMine;
     public static Unscramble unscramble;
@@ -336,6 +338,7 @@ public class ModuleManager {
         this.addModule(new AntiAFK());
         this.addModule(antiFireball = new AntiFireball());
         this.addModule(new WaterDrain());
+        this.addModule(waterHelper = new WaterHelper());
         this.addModule(new AutoJump());
         this.addModule(new AutoLadder());
         this.addModule(autoSwap = new AutoSwap());
