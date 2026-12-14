@@ -1,117 +1,96 @@
 package pool.party.feral.module.impl.player;
 
-import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.ArrayDeque;
+import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.Block;
-import net.minecraft.block.FenceBlock;
-import net.minecraft.block.LadderBlock;
-import net.minecraft.block.WallBlock;
-import net.minecraft.client.options.KeyBinding;
+import net.minecraft.block.Blocks;
+import net.minecraft.client.entity.living.player.Input;
+import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.client.render.Window;
-import net.minecraft.entity.living.LivingEntity;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.HitResult;
-import org.lwjgl.input.Mouse;
-import org.lwjgl.opengl.GL11;
 import pool.party.feral.event.ClientRotationEvent;
-import pool.party.feral.event.PreUpdateEvent;
+import pool.party.feral.event.GameTickEvent;
+import pool.party.feral.event.PostPlayerInputEvent;
+import pool.party.feral.event.PrePlayerInteractEvent;
+import pool.party.feral.helper.KeyInputTracker;
 import pool.party.feral.helper.RotationHelper;
+import pool.party.feral.mixin.impl.accessor.IAccessorKeyBinding;
 import pool.party.feral.module.Module;
-import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.ItemListSetting;
 import pool.party.feral.module.setting.impl.KeySetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockUtils;
+import pool.party.feral.utility.BuilderPlacer;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.RotationUtils;
-import pool.party.feral.utility.Timer;
 import pool.party.feral.utility.Utils;
 
 public class AutoBlockin extends Module {
-    private static final Direction[] HORIZONTALS =
-            new Direction[] {Direction.EAST, Direction.SOUTH, Direction.WEST, Direction.NORTH};
-    private static final AutoBlockin.SupportOffset[] SUPPORTS = new AutoBlockin.SupportOffset[] {
-        new AutoBlockin.SupportOffset(0, 1, 0, Direction.DOWN),
-        new AutoBlockin.SupportOffset(0, -1, 0, Direction.UP),
-        new AutoBlockin.SupportOffset(0, 0, -1, Direction.SOUTH),
-        new AutoBlockin.SupportOffset(0, 0, 1, Direction.NORTH),
-        new AutoBlockin.SupportOffset(1, 0, 0, Direction.WEST),
-        new AutoBlockin.SupportOffset(-1, 0, 0, Direction.EAST)
-    };
-    private static final double REACH = 4.5;
-    private static final double GRID_INSET = 0.05;
-    private static final double GRID_STEP = 0.2;
-    private static final int GRID_N = (int) Math.round(5.0);
-    private final SliderSetting speed;
-    private final SliderSetting randomization;
-    private final SliderSetting rotationTol;
-    private final SliderSetting showProgress;
-    private final ButtonSetting disableInCreative;
-    private final ButtonSetting skipNearBed;
-    private final KeySetting activationKey;
-    private final ButtonSetting ignoreBlocksToggle;
-    private final ItemListSetting ignoredBlocks;
-    private boolean placing;
-    private boolean slotWasSwapped;
-    private int prevSlot = -1;
-    private int plannedSlot = -1;
-    private boolean placeQueued;
-    private BlockPos targetHitPos;
-    private Direction targetSide;
-    private float aimYaw;
-    private float aimPitch;
-    private BlockPos hitAt;
-    private Direction hitSide;
-    private Vec3d placeAt;
-    private float fillCount;
-    private float lastFillCount = -1.0F;
-    private float circleProgress;
-    private float animStartProgress;
-    private float animTargetProgress;
-    private long animStartTime;
-    private Timer progressFadeTimer;
-    private Timer progressFadeInTimer;
-    private float previousProgressAlpha;
-    private boolean lastTargetAdjacent;
-    private float fillTargetCount;
-    private float lastFillTargetCount = -1.0F;
+    private static final Direction[] SIDES = {Direction.SOUTH, Direction.WEST, Direction.NORTH, Direction.EAST};
+    private static final Direction[] DIRECTIONS = Direction.values();
+    private static final int MAX_EXTENSIONS = 5;
+
+    private final SliderSetting speed = new SliderSetting("Aim speed", "%", 50, 0, 100, 1);
+    private final ButtonSetting requireGround = new ButtonSetting("On ground", false);
+    private final ButtonSetting disableInCreative = new ButtonSetting("Disable in creative", true);
+    private final ButtonSetting skipNearBed = new ButtonSetting("Skip near bed", true);
+    private final KeySetting activationKey = new KeySetting("Activation key", 0);
+    private final ButtonSetting hold = new ButtonSetting("Hold to use", true);
+    private final SliderSetting showProgress =
+            new SliderSetting("Show progress", true, 0, new String[] {"Circle", "Percentage"});
+    private final ButtonSetting ignoreBlocksToggle = new ButtonSetting("Ignore blocks", false);
+    private final ItemListSetting ignoredBlocks = new ItemListSetting("Items");
+
+    private final Set<BlockPos> attempted = new HashSet<>();
+    private LocalClientPlayerEntity player;
+    private LocalClientPlayerEntity returning;
+    private double lastY;
+    private int facing;
+    private int previousSlot = -1;
+    private int equippedSlot = -1;
+    private boolean keyDown;
+    private boolean wheelPressed;
+    private boolean suppressing;
+    private Float centerYaw;
+    private float progress;
+    private float[] rotation;
+
+    // Each discovered support points back toward the wall or roof it extends.
+    private final ArrayDeque<BlockPos> frontier = new ArrayDeque<>();
+    private final Map<BlockPos, BlockPos> next = new HashMap<>();
+    private BlockPos origin, target;
+    private int roofRetry;
+    private Vec3d eye;
+    private Direction face;
+    private float[] aim;
+    private double bestCost;
 
     public AutoBlockin() {
         super("AutoBlockin", Module.category.player);
         this.liteModule = true;
-        this.registerSetting(this.speed = new SliderSetting("Speed", 10.0, 1.0, 30.0, 1.0));
-        this.registerSetting(this.randomization = new SliderSetting("Randomization", "%", 10.0, 0.0, 100.0, 1.0));
-        this.registerSetting(this.rotationTol = new SliderSetting("Rotation tolerance", "°", 25.0, 20.0, 100.0, 1.0));
-        this.registerSetting(
-                this.showProgress = new SliderSetting("Show progress", true, 0, new String[] {"Circle", "Percentage"}));
-        this.registerSetting(this.disableInCreative = new ButtonSetting("Disable in creative", true));
-        this.registerSetting(this.skipNearBed = new ButtonSetting("Skip near bed", true));
-        this.registerSetting(this.activationKey = new KeySetting("Activation key", 0));
-        this.registerSetting(this.ignoreBlocksToggle = new ButtonSetting("Ignore blocks", false));
-        this.registerSetting(this.ignoredBlocks = new ItemListSetting("Items"));
         this.closetModule = true;
-    }
-
-    @Override
-    public void onDisable() {
-        this.disablePlacing();
-        this.placeQueued = false;
-        this.fillCount = 0.0F;
-        this.fillTargetCount = 0.0F;
-        this.lastFillCount = -1.0F;
-        this.lastFillTargetCount = -1.0F;
-        this.circleProgress = 0.0F;
-        this.resetProgressFade();
+        this.registerSetting(this.activationKey);
+        this.registerSetting(this.hold);
+        this.registerSetting(this.speed);
+        this.registerSetting(this.requireGround);
+        this.registerSetting(this.disableInCreative);
+        this.registerSetting(this.skipNearBed);
+        this.registerSetting(this.showProgress);
+        this.registerSetting(this.ignoreBlocksToggle);
+        this.registerSetting(this.ignoredBlocks);
     }
 
     @Override
@@ -119,819 +98,476 @@ public class AutoBlockin extends Module {
         this.ignoredBlocks.setVisible(this.ignoreBlocksToggle.isToggled(), this);
     }
 
-    @ForgeEvents.SubscribeEvent
-    public void onClientRotation(ClientRotationEvent e) {
-        if (Utils.nullCheck()) {
-            if (!this.disableInCreative.isToggled() || !mc.player.abilities.creativeMode) {
-                if (ModuleManager.bedAura == null || !ModuleManager.bedAura.shouldOverrideMouseOver()) {
-                    this.runTargetSelection();
-                    if (mc.screen != null) {
-                        this.disablePlacing();
-                    }
-
-                    if (this.placing && this.targetHitPos != null) {
-                        float baseYaw = e.yaw != null ? e.yaw : RotationUtils.serverRotations[0];
-                        float basePitch = e.pitch != null ? e.pitch : RotationUtils.serverRotations[1];
-                        float[] sm = RotationUtils.smoothRotation(
-                                baseYaw, basePitch, this.aimYaw, this.aimPitch, (int) this.speed.getInput(), (float)
-                                        this.randomization.getInput());
-                        double r = 4.5;
-                        HitResult mop = RotationUtils.rayCastBlock(
-                                r, RotationUtils.serverRotations[0], RotationUtils.serverRotations[1]);
-                        if (mop != null) {
-                            BlockPos hitBlock = mop.getPos();
-                            Direction side = mop.face;
-                            if (hitBlock.equals(this.targetHitPos) && side == this.targetSide) {
-                                double tol = this.rotationTol.getInput();
-                                if (Math.abs(MathHelper.wrapDegrees(sm[0] - RotationUtils.serverRotations[0])) <= tol
-                                        && Math.abs(sm[1] - RotationUtils.serverRotations[1]) <= tol) {
-                                    this.hitAt = hitBlock;
-                                    this.hitSide = side;
-                                    this.placeAt = mop.facePos;
-                                    this.placeQueued = true;
-                                }
-                            }
-                        }
-
-                        RotationHelper.get().forceMovementFix = true;
-                        e.setYaw(sm[0]);
-                        e.setPitch(sm[1]);
-                    }
-                }
-            }
-        }
+    @Override
+    public void onDisable() {
+        this.reset();
+        this.keyDown = this.wheelPressed = false;
+        // Module.disable unregisters us before this callback. Finish just the turn home.
+        if (this.returning != null) ForgeEvents.MinecraftForge.EVENT_BUS.register(this);
     }
 
-    private void runTargetSelection() {
-        this.clearAim();
-        if (this.activationKey.isPressed() && mc.screen == null) {
-            int strongSlot = this.pickBlockSlot(true);
-            int weakSlot = this.pickBlockSlot(false);
-            if (strongSlot == -1 && weakSlot == -1) {
-                this.disablePlacing();
-            } else {
-                this.plannedSlot = strongSlot != -1 ? strongSlot : weakSlot;
-                if (!this.getTarget()) {
-                    this.disablePlacing();
-                } else {
-                    if (this.lastTargetAdjacent) {
-                        this.plannedSlot = strongSlot != -1 ? strongSlot : weakSlot;
-                    } else {
-                        this.plannedSlot = weakSlot != -1 ? weakSlot : strongSlot;
-                    }
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        this.reset();
+        this.endReturn();
+        this.keyDown = this.wheelPressed = false;
+    }
 
-                    if (!this.placing) {
-                        this.enablePlacing();
-                    }
+    public boolean isBuilding() {
+        return this.player != null && this.player == mc.player;
+    }
 
-                    if (mc.options.attackKey.isPressed() || mc.options.useKey.isPressed()) {
-                        this.clearAim();
-                    }
+    private boolean canBuild() {
+        return Utils.nullCheck()
+                && mc.interactionManager != null
+                && Utils.tabbedIn()
+                && mc.getCamera() == mc.player
+                && mc.player.vehicle == null
+                && !mc.player.isSpectator()
+                && !mc.player.hasItemInUse()
+                && (!this.disableInCreative.isToggled() || !mc.player.abilities.creativeMode)
+                && (!this.requireGround.isToggled() || mc.player.onGround);
+    }
 
-                    KeyBinding.set(mc.options.attackKey.getKeyCode(), false);
-                    KeyBinding.set(mc.options.useKey.getKeyCode(), false);
-                    this.equipPlannedSlot();
-                }
-            }
-        } else {
-            this.disablePlacing();
-            this.circleProgress = 0.0F;
+    @ForgeEvents.SubscribeEvent
+    public void onWheel(ForgeEvents.MouseEvent event) {
+        int key = this.activationKey.getKey();
+        if (this.isEnabled()
+                && Utils.tabbedIn()
+                && (key == 1069 && event.dwheel > 0 || key == 1070 && event.dwheel < 0)) {
+            this.wheelPressed = true;
         }
     }
 
     @ForgeEvents.SubscribeEvent
-    public void onPreUpdate(PreUpdateEvent e) {
-        if (Utils.nullCheck()) {
-            if (this.placeQueued) {
-                this.placeQueued = false;
-                if (this.hitAt != null && this.hitSide != null && this.placeAt != null) {
-                    BlockPos placementPos = this.hitAt.offset(this.hitSide);
-                    if (!this.isNearBed(placementPos)
-                            && mc.interactionManager.useBlock(
-                                    mc.player,
-                                    mc.world,
-                                    mc.player.getDisplayItemInHand(),
-                                    this.hitAt,
-                                    this.hitSide,
-                                    this.placeAt)) {
-                        mc.player.swingArm();
-                    }
-                }
-            }
-
-            this.fillCount = 0.0F;
-            this.fillTargetCount = 0.0F;
-            if (this.activationKey.isPressed() && mc.screen == null) {
-                BlockPos feet = new BlockPos(
-                        MathHelper.floor(mc.player.x), MathHelper.floor(mc.player.y), MathHelper.floor(mc.player.z));
-                this.countProgressPosition(feet.up().up());
-
-                for (Direction dir : HORIZONTALS) {
-                    BlockPos lowerSide = feet.offset(dir);
-                    this.countProgressPosition(lowerSide);
-                    this.countProgressPosition(lowerSide.up());
-                }
-
-                if (this.fillCount != this.lastFillCount || this.fillTargetCount != this.lastFillTargetCount) {
-                    this.animStartProgress = this.circleProgress;
-                    if (this.fillTargetCount <= 0.0F) {
-                        this.animTargetProgress = 0.0F;
-                    } else {
-                        this.animTargetProgress = Math.max(0.0F, Math.min(1.0F, this.fillCount / this.fillTargetCount));
-                    }
-
-                    this.animStartTime = System.currentTimeMillis();
-                    this.lastFillCount = this.fillCount;
-                    this.lastFillTargetCount = this.fillTargetCount;
-                }
-            } else {
-                this.lastFillCount = -1.0F;
-                this.lastFillTargetCount = -1.0F;
-            }
+    public void onTick(GameTickEvent event) {
+        if (!this.isEnabled()) return;
+        int key = this.activationKey.getKey();
+        boolean wheel = key == 1069 || key == 1070;
+        boolean down = !wheel && this.activationKey.isPressed();
+        boolean pressed = wheel ? this.wheelPressed : down && !this.keyDown;
+        this.keyDown = down;
+        this.wheelPressed = false;
+        if (this.player != null) {
+            boolean stop = !wheel && this.hold.isToggled() ? !down : pressed;
+            if (key == 0 || stop || !this.isBuilding() || !this.canBuild()) this.reset();
+        } else if (pressed && this.canBuild()) {
+            this.returning = null;
+            this.player = mc.player;
+            float quadrant = this.player.yaw / 90.0F;
+            this.facing = Math.round(Math.abs(quadrant)) * (quadrant < 0.0F ? -1 : 1);
         }
     }
 
-    @ForgeEvents.SubscribeEvent
-    public void onRenderTick(ForgeEvents.TickEvent.RenderTickEvent e) {
-        if (e.phase == ForgeEvents.TickEvent.Phase.END && Utils.nullCheck()) {
-            int progressMode = (int) this.showProgress.getInput();
-            if (mc.screen != null || progressMode == -1) {
-                this.resetProgressFade();
-            } else if (this.disableInCreative.isToggled() && mc.player.abilities.creativeMode) {
-                this.resetProgressFade();
-            } else {
-                long elapsed = System.currentTimeMillis() - this.animStartTime;
-                if (elapsed < 50L) {
-                    float t = (float) elapsed / 50.0F;
-                    this.circleProgress = lerp(this.animStartProgress, this.animTargetProgress, quadInOutEasing(t));
-                } else {
-                    this.circleProgress = this.animTargetProgress;
-                }
-
-                boolean hasValidProgress = this.fillTargetCount > 0.0F && this.fillCount > 0.0F;
-                int alpha = this.updateProgressAlpha(hasValidProgress);
-                if (alpha > 10) {
-                    float ratio = Math.max(0.0F, Math.min(1.0F, this.circleProgress));
-                    if (progressMode == 1) {
-                        this.renderPercentage(ratio, alpha);
-                    } else {
-                        this.renderCircleProgress(ratio, alpha);
-                    }
-                }
-            }
+    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
+    public void onClientRotation(ClientRotationEvent event) {
+        if (this.player == null && this.returning == null) return;
+        if (event.yaw != null || event.pitch != null || event.scriptRotations) {
+            this.reset();
+            this.endReturn();
+            return;
         }
+        if (this.isBuilding() && this.canBuild() && this.build(event)) return;
+        if (this.player != null) this.reset();
+        if (this.returning == null) return;
+        if (this.returning != mc.player
+                || !Utils.tabbedIn()
+                || mc.getCamera() != mc.player
+                || mc.player.vehicle != null
+                || turnCost(mc.player.yaw, mc.player.pitch) < 1.0) {
+            this.endReturn();
+            return;
+        }
+        float[] next = this.turn(mc.player.yaw, mc.player.pitch);
+        event.claimExactRotations(next[0], next[1], false);
+        RotationHelper.get().forceMovementFix = true;
     }
 
-    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGHEST)
-    public void onMouse(ForgeEvents.MouseEvent e) {
-        if (this.placing && e.button > -1) {
-            e.setCanceled(true);
-        }
+    private void endReturn() {
+        this.returning = null;
+        if (!this.isEnabled()) ForgeEvents.MinecraftForge.EVENT_BUS.unregister(this);
     }
 
-    private void enablePlacing() {
-        if (!this.placing) {
-            this.placing = true;
-            this.slotWasSwapped = false;
-            this.prevSlot = mc.player.inventory.selectedSlot;
-        }
-    }
+    private boolean build(ClientRotationEvent event) {
+        BlockPos feet = new BlockPos(this.player);
+        int roofSlot = Utils.bestHotbarSlot(this::usable, AutoBlockin::strength);
+        if (roofSlot < 0) return false;
+        if (Math.abs(this.player.y - this.lastY) > 0.01) this.attempted.clear();
+        this.lastY = this.player.y;
+        this.updateProgress(feet);
+        double x = this.player.x - feet.getX();
+        double z = this.player.z - feet.getZ();
+        this.centerYaw = x < 0.31 || x > 0.69 || z < 0.31 || z > 0.69
+                ? RotationUtils.angle(feet.getX() + 0.5, feet.getZ() + 0.5)
+                : null;
 
-    private int updateProgressAlpha(boolean shouldShow) {
-        if (shouldShow) {
-            if (this.progressFadeTimer != null) {
-                this.progressFadeTimer = null;
-                this.progressFadeInTimer = new Timer(150.0F);
-                this.progressFadeInTimer.start();
-            } else if (this.progressFadeInTimer == null && this.previousProgressAlpha < 255.0F) {
-                this.progressFadeInTimer = new Timer(150.0F);
-                this.progressFadeInTimer.start();
-            }
-
-            float alpha;
-            if (this.progressFadeInTimer != null) {
-                alpha = this.progressFadeInTimer.getValueFloat(10.0F, 255.0F, 1);
-                if (alpha >= 255.0F) {
-                    alpha = 255.0F;
-                    this.progressFadeInTimer = null;
-                }
-            } else {
-                alpha = 255.0F;
-            }
-
-            this.previousProgressAlpha = alpha;
-            return (int) alpha;
+        this.findTarget(feet);
+        if (this.target == null) {
+            if (this.player.onGround && this.centerYaw == null) return false;
+            // Movement is remapped separately; centering alone never needs a head turn.
+            this.rotation = RotationUtils.serverRotations;
         } else {
-            if (this.previousProgressAlpha <= 10.0F) {
-                this.resetProgressFade();
-                return 0;
-            }
-
-            if (this.progressFadeTimer == null) {
-                this.progressFadeTimer = new Timer(150.0F);
-                this.progressFadeTimer.start();
-                this.progressFadeInTimer = null;
-            }
-
-            float alpha = 255.0F - this.progressFadeTimer.getValueInt(0, 255, 1);
-            if (alpha <= 10.0F) {
-                this.resetProgressFade();
-                return 0;
-            } else {
-                this.previousProgressAlpha = alpha;
-                return (int) alpha;
-            }
+            // Select before the controller tick so vanilla syncs the slot while we aim.
+            int selected = this.player.inventory.selectedSlot;
+            if (selected != this.equippedSlot) this.previousSlot = selected;
+            this.equippedSlot = this.pickSlot(feet.up(2), roofSlot);
+            this.player.inventory.selectedSlot = this.equippedSlot;
+            this.rotation = this.turn(this.aim[0], this.aim[1]);
         }
-    }
-
-    private void renderCircleProgress(float ratio, int alpha) {
-        Window resolution = new Window(mc);
-        float centerX = resolution.getWidth() / 2.0F + 0.5F;
-        float centerY = resolution.getHeight() / 2.0F + 0.5F;
-        float radius = 10.0F;
-        float thickness = 3.0F;
-        float alphaFloat = alpha / 255.0F;
-        RenderUtils.draw2DCircle(centerX, centerY, radius, 100, thickness, 0.0F, 0.0F, 0.0F, alphaFloat * 0.5F);
-        if (ratio >= 0.999F) {
-            RenderUtils.draw2DCircle(centerX, centerY, radius, 100, thickness, 0.0F, 1.0F, 0.0F, alphaFloat);
-        } else {
-            int red = (int) ((1.0F - ratio) * 255.0F + 0.5F);
-            int green = (int) (ratio * 255.0F + 0.5F);
-            int color = (alpha & 0xFF) << 24 | (red & 0xFF) << 16 | (green & 0xFF) << 8;
-            float startAngle = 90.0F;
-            float endAngle = startAngle + ratio * 360.0F + 0.5F;
-            RenderUtils.draw2DCircleArc(centerX, centerY, radius, startAngle, endAngle, thickness, color);
-        }
-    }
-
-    private void renderPercentage(float ratio, int alpha) {
-        Window resolution = new Window(mc);
-        String text = Math.round(ratio * 100.0F) + "%";
-        float x = resolution.getWidth() / 2.0F - mc.textRenderer.getWidth(text) / 2.0F;
-        float y = resolution.getHeight() / 2.0F + 12.0F;
-        int color = Utils.mergeAlpha(ratio >= 0.999F ? 65280 : 16777215, alpha);
-        GL11.glPushMatrix();
-        GL11.glEnable(GL11.GL_BLEND);
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-        mc.textRenderer.drawWithShadow(text, x, y, color);
-        GL11.glDisable(GL11.GL_BLEND);
-        GL11.glPopMatrix();
-    }
-
-    private void resetProgressFade() {
-        this.progressFadeTimer = null;
-        this.progressFadeInTimer = null;
-        this.previousProgressAlpha = 0.0F;
-    }
-
-    private void disablePlacing() {
-        if (this.placing) {
-            if (this.slotWasSwapped && this.prevSlot != -1 && this.prevSlot != mc.player.inventory.selectedSlot) {
-                mc.player.inventory.selectedSlot = this.prevSlot;
-            }
-
-            this.placing = false;
-            this.slotWasSwapped = false;
-            this.prevSlot = -1;
-            this.plannedSlot = -1;
-            if (mc.screen == null) {
-                KeyBinding.set(mc.options.attackKey.getKeyCode(), Mouse.isButtonDown(0));
-                KeyBinding.set(mc.options.useKey.getKeyCode(), Mouse.isButtonDown(1));
-            }
-        }
-    }
-
-    private void clearAim() {
-        this.targetHitPos = null;
-        this.targetSide = null;
-    }
-
-    private void equipPlannedSlot() {
-        int cur = mc.player.inventory.selectedSlot;
-        if (this.plannedSlot != -1 && this.plannedSlot != cur) {
-            mc.player.inventory.selectedSlot = this.plannedSlot;
-            this.slotWasSwapped = true;
-        }
-    }
-
-    private int pickBlockSlot(boolean preferStrong) {
-        int best = -1;
-        float bestScore = preferStrong ? -1.0F : Float.MAX_VALUE;
-
-        for (int slot = 8; slot >= 0; slot--) {
-            ItemStack s = mc.player.inventory.items[slot];
-            if (s != null
-                    && s.size != 0
-                    && s.getItem() instanceof BlockItem
-                    && (!this.ignoreBlocksToggle.isToggled() || !this.ignoredBlocks.matches(s))) {
-                Block block = ((BlockItem) s.getItem()).getBlock();
-                if (!(block instanceof LadderBlock)) {
-                    float score = BlockUtils.getFistBreakTicks(block);
-                    if (preferStrong ? score > bestScore : score < bestScore) {
-                        bestScore = score;
-                        best = slot;
-                    }
-                }
-            }
-        }
-
-        return best;
-    }
-
-    private boolean getTarget() {
-        AutoBlockin.AimResult result = this.roofAim();
-        if (result == null) {
-            result = this.sidesAim();
-        }
-
-        if (result == null) {
-            return false;
-        }
-
-        BlockPos placed = result.supportBlock.offset(result.face);
-        this.lastTargetAdjacent = this.isDirectAdjacentPlacement(placed);
-        this.targetHitPos = result.supportBlock;
-        this.targetSide = result.face;
-        this.aimYaw = result.yaw;
-        this.aimPitch = result.pitch;
+        event.claimExactRotations(this.rotation[0], this.rotation[1], true);
         return true;
     }
 
-    private AutoBlockin.AimResult roofAim() {
-        Vec3d pos = new Vec3d(mc.player.x, mc.player.y, mc.player.z);
-        BlockPos aboveHead =
-                new BlockPos(MathHelper.floor(pos.x), MathHelper.floor(pos.y) + 2, MathHelper.floor(pos.z));
-        if (!BlockUtils.replaceable(aboveHead)) {
-            return null;
+    private static double turnCost(float yaw, float pitch) {
+        float[] from = RotationUtils.serverRotations;
+        double dy = MathHelper.wrapDegrees(yaw - from[0]), dp = pitch - from[1];
+        return dy * dy + dp * dp;
+    }
+
+    private float[] turn(float yaw, float pitch) {
+        float[] from = RotationUtils.serverRotations;
+        double speed = this.speed.getInput() / 100.0;
+        double distance = Math.sqrt(turnCost(yaw, pitch));
+        // Cap the whole arc, then ease into the face without stalling on a mouse step.
+        double limit = Math.max(3 + 15 * speed, 180 * speed * speed);
+        double step = Math.min(limit, Math.max(3, distance * (0.5 + 0.5 * speed)));
+        float[] next = BuilderPlacer.stepTowards(from, yaw, pitch, step);
+        return RotationUtils.fixRotation(next[0], next[1], from[0], from[1]);
+    }
+
+    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
+    public void onMovementInput(PostPlayerInputEvent event) {
+        if (this.ownsRotation() && this.canBuild()) {
+            Input input = this.player.input;
+            input.movementForward = this.centerYaw == null ? 0.0F : (input.sneaking ? 0.3F : 1.0F);
+            input.movementSideways = 0.0F;
+            if (this.centerYaw != null) RotationHelper.remapMovement(input, this.centerYaw, this.rotation[0]);
+        }
+    }
+
+    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LAST)
+    public void onInteract(PrePlayerInteractEvent event) {
+        if (!this.ownsRotation() || !this.canBuild()) return;
+        IAccessorKeyBinding attack = (IAccessorKeyBinding) mc.options.attackKey;
+        IAccessorKeyBinding use = (IAccessorKeyBinding) mc.options.useKey;
+        attack.setPressed(false);
+        use.setPressed(false);
+        attack.setPressTime(0);
+        use.setPressTime(0);
+        this.suppressing = true;
+        HitResult hit = mc.crosshairTarget;
+        if (this.target == null || this.player.inventory.selectedSlot != this.equippedSlot) return;
+        ItemStack held = this.player.getDisplayItemInHand();
+        if (!BuilderPlacer.isPlacementHit(hit, this.target)
+                || hit.face != this.face
+                || !this.canFill(this.target)
+                || !this.usable(held)
+                || BlockUtils.isInteractable(hit)
+                || !BlockUtils.canPlaceBlockOnSide(held, hit.getPos(), hit.face)) return;
+        // Let Minecraft drain one click, use the picked face and swing.
+        this.attempted.add(this.target);
+        use.setPressTime(1);
+    }
+
+    private boolean ownsRotation() {
+        RotationHelper helper = RotationHelper.get();
+        return this.isBuilding()
+                && this.rotation != null
+                && helper.ownsServerRelativeMovement()
+                && Float.valueOf(this.rotation[0]).equals(helper.getServerYaw())
+                && Float.valueOf(this.rotation[1]).equals(helper.getServerPitch());
+    }
+
+    // Placement order: finish the current chain, then roof, then walls in facing order.
+    private void findTarget(BlockPos feet) {
+        Vec3d previous = this.eye;
+        this.eye = this.player.getEyePosition(1);
+        if (!feet.equals(this.origin)) {
+            this.origin = feet;
+            this.roofRetry = 0;
+        } else if (this.target != null) {
+            boolean placed = !isOpen(this.target);
+            BlockPos pos = placed ? this.next.get(this.target) : this.target;
+            if (pos != null && this.validRoute(pos)) {
+                if (!placed && this.eye.squaredDistanceTo(previous) < 1.0E-6) {
+                    BlockPos support = pos.offset(this.face.getOpposite());
+                    if (this.canClick(support) && this.visible(support, this.face, this.aim)) return;
+                }
+                if (this.aimAt(pos)) return;
+            }
         }
 
-        if (this.plannedSlot >= 0 && this.plannedSlot <= 8) {
-            ItemStack held = mc.player.inventory.items[this.plannedSlot];
-            double r = 4.5;
-            Vec3d eye = new Vec3d(pos.x, pos.y + mc.player.getEyeHeight(), pos.z);
-            double r2 = r * r;
-            double rp12 = (r + 1.0) * (r + 1.0);
-            int minY = MathHelper.floor(eye.y) + 1;
-            int maxY = MathHelper.floor(eye.y + r);
-            int minX = MathHelper.floor(eye.x - r);
-            int maxX = MathHelper.floor(eye.x + r);
-            int minZ = MathHelper.floor(eye.z - r);
-            int maxZ = MathHelper.floor(eye.z + r);
-            ArrayList<AutoBlockin.BlockCandidate> cands = new ArrayList<>();
+        this.target = null;
+        this.next.clear();
+        BlockPos roof = feet.up(2);
+        boolean needsRoof = this.canFill(roof);
+        if (needsRoof && this.aimAt(roof)) return;
+        // Space out failed roof searches while placing walls, but retry before finishing.
+        boolean retry = needsRoof && this.roofRetry-- > 0;
+        if (needsRoof && !retry) {
+            this.frontier.add(roof);
+            if (this.extend()) return;
+            this.roofRetry = 3;
+        }
+        for (int i = 0; i < 8; i++) {
+            BlockPos pos = feet.offset(SIDES[(this.facing + i / 2) & 3]).up(i & 1);
+            if (!this.canFill(pos)) continue;
+            if (this.aimAt(pos)) {
+                this.frontier.clear();
+                return;
+            }
+            this.frontier.add(pos);
+        }
+        if (!this.extend() && retry) {
+            this.frontier.add(roof);
+            this.extend();
+        }
+    }
 
-            for (int y = minY; y <= maxY; y++) {
-                for (int x = minX; x <= maxX; x++) {
-                    for (int z = minZ; z <= maxZ; z++) {
-                        double dx = x + 0.5 - eye.x;
-                        double dy = y + 0.5 - eye.y;
-                        double dz = z + 0.5 - eye.z;
-                        if (!(dx * dx + dy * dy + dz * dz > rp12)) {
-                            BlockPos bp = new BlockPos(x, y, z);
-                            if (!BlockUtils.replaceable(bp)) {
-                                Block block = BlockUtils.getBlock(bp);
-                                if (!BlockUtils.isInteractable(block)
-                                        && !(block instanceof FenceBlock)
-                                        && !(block instanceof WallBlock)) {
-                                    double d2 = BlockUtils.dist2PointAABB(eye, bp);
-                                    if (!(d2 > r2)) {
-                                        cands.add(new AutoBlockin.BlockCandidate(d2, bp));
-                                    }
-                                }
-                            }
-                        }
+    // Breadth first: fewest extra blocks, then smallest turn within that layer.
+    private boolean extend() {
+        if (this.frontier.isEmpty()) return false;
+        double reach = mc.interactionManager.getReach();
+        this.next.clear();
+        for (BlockPos goal : this.frontier) this.next.put(goal, null);
+        this.bestCost = Double.POSITIVE_INFINITY;
+        for (int depth = 0; depth <= MAX_EXTENSIONS && !this.frontier.isEmpty(); depth++) {
+            for (int n = this.frontier.size(); n > 0 && this.bestCost > 0; n--) {
+                BlockPos goal = this.frontier.remove();
+                for (Direction side : DIRECTIONS) {
+                    BlockPos pos = goal.offset(side);
+                    if (pos.getY() < 0
+                            || pos.getY() >= 256
+                            || this.next.containsKey(pos)
+                            || BlockUtils.dist2PointAABB(this.eye, pos) > reach * reach) continue;
+                    Direction face = side.getOpposite();
+                    if (!isOpen(pos)) {
+                        if (depth > 0) this.consider(goal, pos, face);
+                    } else if (this.target == null
+                            && depth < MAX_EXTENSIONS
+                            && this.facesEye(BuilderPlacer.blockBox(pos), face)) {
+                        this.next.put(pos, goal);
+                        this.frontier.add(pos);
                     }
                 }
             }
+            if (this.target != null) break;
+        }
+        this.frontier.clear();
+        if (this.target == null) this.next.clear();
+        return this.target != null;
+    }
 
-            cands.sort((a, b) -> Double.compare(a.dist, b.dist));
+    private boolean validRoute(BlockPos pos) {
+        for (; pos != null; pos = this.next.get(pos)) {
+            if (!this.canFill(pos)) return false;
+        }
+        return true;
+    }
 
-            for (AutoBlockin.BlockCandidate cand : cands) {
-                AutoBlockin.AimResult res = this.getBestRotationsToBlock(held, cand.pos, eye, r, minY);
-                if (res != null) {
-                    return res;
-                }
-            }
+    private boolean canFill(BlockPos pos) {
+        return isOpen(pos)
+                && !this.attempted.contains(pos)
+                && !this.nearBed(pos)
+                && mc.world.isUnobstructed(BuilderPlacer.blockBox(pos), null);
+    }
 
-            return null;
+    private boolean nearBed(BlockPos pos) {
+        return this.skipNearBed.isToggled()
+                && (BlockUtils.getBlock(pos) instanceof BedBlock || BlockUtils.isAdjacentToBed(pos));
+    }
+
+    private static boolean isOpen(BlockPos pos) {
+        Block block = BlockUtils.getBlock(pos);
+        return block == Blocks.AIR
+                || block == Blocks.WATER
+                || block == Blocks.FLOWING_WATER
+                || block == Blocks.TALLGRASS;
+    }
+
+    // Aim on the actual support face, keeping an already aligned ray.
+    private boolean aimAt(BlockPos pos) {
+        this.bestCost = Double.POSITIVE_INFINITY;
+        for (Direction side : DIRECTIONS) {
+            this.consider(pos, pos.offset(side), side.getOpposite());
+            if (this.bestCost == 0) break;
+        }
+        return this.bestCost < Double.POSITIVE_INFINITY;
+    }
+
+    private boolean canClick(BlockPos pos) {
+        Block block = BlockUtils.getBlock(pos);
+        return !block.canBeReplaced(mc.world, pos) && (this.player.isSneaking() || !BlockUtils.isInteractable(block));
+    }
+
+    private boolean facesEye(Box box, Direction face) {
+        int x = face.getOffsetX(), y = face.getOffsetY(), z = face.getOffsetZ();
+        if (x != 0) return x > 0 ? this.eye.x > box.maxX : this.eye.x < box.minX;
+        if (y != 0) return y > 0 ? this.eye.y > box.maxY : this.eye.y < box.minY;
+        return z > 0 ? this.eye.z > box.maxZ : this.eye.z < box.minZ;
+    }
+
+    private void consider(BlockPos pos, BlockPos support, Direction face) {
+        if (this.bestCost == 0 || !this.canClick(support)) return;
+        Box box = BlockUtils.getBlockSelectionBox(support);
+        if (!this.facesEye(box, face) || this.next.get(pos) != null && !this.validRoute(pos)) return;
+        double limit = this.bestCost;
+        if (this.visible(support, face, RotationUtils.serverRotations)) {
+            this.aim = RotationUtils.serverRotations;
+            this.bestCost = 0;
         } else {
-            return null;
+            this.closestPoint(support, face, box);
         }
-    }
-
-    private AutoBlockin.AimResult getBestRotationsToBlock(
-            ItemStack held, BlockPos targetCell, Vec3d eye, double reachVal, int minY) {
-        float baseYaw = RotationUtils.serverRotations[0];
-        float basePitch = RotationUtils.serverRotations[1];
-        boolean faceUp = Math.abs(eye.y - (targetCell.getY() + 1)) < Math.abs(eye.y - targetCell.getY());
-        boolean faceSouth = Math.abs(eye.z - (targetCell.getZ() + 1)) < Math.abs(eye.z - targetCell.getZ());
-        boolean faceEast = Math.abs(eye.x - (targetCell.getX() + 1)) < Math.abs(eye.x - targetCell.getX());
-        double bx = targetCell.getX();
-        double by = targetCell.getY();
-        double bz = targetCell.getZ();
-        double jit = 0.020000000000000004;
-        ArrayList<AutoBlockin.RotationCandidate> cands = new ArrayList<>((GRID_N + 1) * (GRID_N + 1) * 3 + 1);
-        cands.add(new AutoBlockin.RotationCandidate(0.0, baseYaw, basePitch));
-
-        for (int row = 0; row <= GRID_N; row++) {
-            double v = clamp01(row * 0.2 + jitter(jit));
-
-            for (int col = 0; col <= GRID_N; col++) {
-                double u = clamp01(col * 0.2 + jitter(jit));
-                float[] rY =
-                        RotationUtils.getRotationsFromEye(eye, bx + u, faceUp ? by + 1.0 - 0.05 : by + 0.05, bz + v);
-                cands.add(new AutoBlockin.RotationCandidate(
-                        Math.abs(MathHelper.wrapDegrees(rY[0] - baseYaw)) + Math.abs(rY[1] - basePitch), rY[0], rY[1]));
-                float[] rZ =
-                        RotationUtils.getRotationsFromEye(eye, bx + u, by + v, faceSouth ? bz + 1.0 - 0.05 : bz + 0.05);
-                cands.add(new AutoBlockin.RotationCandidate(
-                        Math.abs(MathHelper.wrapDegrees(rZ[0] - baseYaw)) + Math.abs(rZ[1] - basePitch), rZ[0], rZ[1]));
-                float[] rX =
-                        RotationUtils.getRotationsFromEye(eye, faceEast ? bx + 1.0 - 0.05 : bx + 0.05, by + v, bz + u);
-                cands.add(new AutoBlockin.RotationCandidate(
-                        Math.abs(MathHelper.wrapDegrees(rX[0] - baseYaw)) + Math.abs(rX[1] - basePitch), rX[0], rX[1]));
-            }
-        }
-
-        cands.sort((a, b) -> Double.compare(a.cost, b.cost));
-        int byY = targetCell.getY();
-
-        for (AutoBlockin.RotationCandidate c : cands) {
-            HitResult mop = RotationUtils.rayCastBlock(reachVal, c.yaw, c.pitch);
-            if (mop != null) {
-                BlockPos hitBlock = mop.getPos();
-                Direction face = mop.face;
-                if (hitBlock.equals(targetCell)
-                        && hitBlock.getY() >= minY
-                        && (face != Direction.DOWN || byY != minY)
-                        && BlockUtils.canPlaceBlockOnSide(held, hitBlock, face)) {
-                    BlockPos placementPos = hitBlock.offset(face);
-                    if (!this.isNearBed(placementPos)) {
-                        return new AutoBlockin.AimResult(hitBlock, face, c.yaw, c.pitch);
-                    }
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private void countProgressPosition(BlockPos pos) {
-        if (!this.isNearBed(pos)) {
-            this.fillTargetCount++;
-            if (!BlockUtils.replaceable(pos)) {
-                this.fillCount++;
-            }
-        }
-    }
-
-    private AutoBlockin.AimResult sidesAim() {
-        BlockPos feet = new BlockPos(
-                MathHelper.floor(mc.player.x), MathHelper.floor(mc.player.y), MathHelper.floor(mc.player.z));
-        BlockPos head = feet.up();
-        double r = 4.5;
-        Vec3d eye = mc.player.getEyePosition(1.0F);
-        ArrayList<BlockPos> baseline = new ArrayList<>(8);
-
-        for (Direction dir : HORIZONTALS) {
-            baseline.add(feet.offset(dir));
-            baseline.add(head.offset(dir));
-        }
-
-        ArrayList<BlockPos> primaryGoals = new ArrayList<>(baseline.size());
-
-        for (BlockPos pos : baseline) {
-            if (BlockUtils.replaceable(pos) && this.hasReplaceableNeighbor(pos, feet, head)) {
-                primaryGoals.add(pos);
-            }
-        }
-
-        if (primaryGoals.isEmpty()) {
-            return null;
-        }
-
-        LivingEntity enemy = ModuleManager.killAura != null ? ModuleManager.killAura.getClosestTarget(10.0) : null;
-        if (enemy != null) {
-            ArrayList<Direction> directions = new ArrayList<>(Arrays.asList(HORIZONTALS));
-            directions.sort((a, b) -> {
-                double da = sq(feet.getX() + a.getOffsetX() + 0.5 - enemy.x)
-                        + sq(feet.getZ() + a.getOffsetZ() + 0.5 - enemy.z);
-                double db = sq(feet.getX() + b.getOffsetX() + 0.5 - enemy.x)
-                        + sq(feet.getZ() + b.getOffsetZ() + 0.5 - enemy.z);
-                return Double.compare(da, db);
-            });
-
-            for (Direction direction : directions) {
-                BlockPos side = feet.offset(direction);
-                ArrayList<BlockPos> sideGoals = new ArrayList<>(2);
-
-                for (BlockPos goal : primaryGoals) {
-                    if (goal.getX() == side.getX() && goal.getZ() == side.getZ()) {
-                        sideGoals.add(goal);
-                    }
-                }
-
-                AutoBlockin.AimResult rEnemy = this.findBestForGoals(sideGoals, r, eye);
-                if (rEnemy != null) {
-                    return rEnemy;
-                }
-            }
-        }
-
-        AutoBlockin.AimResult result = this.findBestForGoals(primaryGoals, r, eye);
-        if (result != null) {
-            return result;
-        }
-
-        ArrayList<BlockPos> frontier = new ArrayList<>(primaryGoals);
-        HashSet<Long> seen = new HashSet<>(frontier.size() * 8);
-
-        for (BlockPos g : frontier) {
-            seen.add(g.toLong());
-        }
-
-        for (int iter = 0; iter < 5 && !frontier.isEmpty(); iter++) {
-            ArrayList<BlockPos> layer = new ArrayList<>(frontier.size() * 3);
-
-            for (BlockPos g : frontier) {
-                for (Direction f : Direction.values()) {
-                    BlockPos s = g.offset(f);
-                    if (BlockUtils.replaceable(s) && seen.add(s.toLong())) {
-                        layer.add(s);
-                    }
-                }
-            }
-
-            if (!layer.isEmpty()) {
-                AutoBlockin.AimResult rLayer = this.findBestForGoals(layer, r, eye);
-                if (rLayer != null) {
-                    return rLayer;
-                }
-            }
-
-            frontier = layer;
-        }
-
-        return null;
-    }
-
-    private boolean hasReplaceableNeighbor(BlockPos pos, BlockPos... exclude) {
-        for (Direction facing : Direction.values()) {
-            BlockPos neighbor = pos.offset(facing);
-            if (BlockUtils.replaceable(neighbor)) {
-                boolean excluded = false;
-
-                for (BlockPos excludedPos : exclude) {
-                    if (neighbor.equals(excludedPos)) {
-                        excluded = true;
-                        break;
-                    }
-                }
-
-                if (!excluded) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private AutoBlockin.AimResult findBestForGoals(List<BlockPos> goals, double reachVal, Vec3d eye) {
-        if (goals != null && !goals.isEmpty()) {
-            if (this.plannedSlot >= 0 && this.plannedSlot <= 8) {
-                ItemStack held = mc.player.inventory.items[this.plannedSlot];
-                float curYaw = RotationUtils.serverRotations[0];
-                float curPitch = RotationUtils.serverRotations[1];
-                HitResult now = RotationUtils.rayCastBlock(reachVal, curYaw, curPitch);
-                if (now != null) {
-                    BlockPos support = now.getPos();
-                    Direction faceHit = now.face;
-                    if (!BlockUtils.replaceable(support) && BlockUtils.canPlaceBlockOnSide(held, support, faceHit)) {
-                        for (BlockPos goal : goals) {
-                            AutoBlockin.AimResult ok = this.tryPlacement(
-                                    reachVal,
-                                    RotationUtils.serverRotations[0],
-                                    RotationUtils.serverRotations[1],
-                                    support,
-                                    faceHit,
-                                    goal);
-                            if (ok != null) {
-                                return ok;
-                            }
-                        }
-                    }
-                }
-
-                double jit = 0.020000000000000004;
-                double insetTop = 0.949;
-                double insetBot = 0.051000000000000004;
-                ArrayList<AutoBlockin.PlacementCandidate> cands =
-                        new ArrayList<>(Math.max(16, goals.size() * 6 * (GRID_N + 1) * (GRID_N + 1)));
-
-                for (BlockPos g : goals) {
-                    for (AutoBlockin.SupportOffset s : SUPPORTS) {
-                        BlockPos support = new BlockPos(g.getX() + s.dx, g.getY() + s.dy, g.getZ() + s.dz);
-                        if (!BlockUtils.replaceable(support) && BlockUtils.canPlaceBlockOnSide(held, support, s.face)) {
-                            double sx = support.getX();
-                            double sy = support.getY();
-                            double sz = support.getZ();
-
-                            for (int row = 0; row <= GRID_N; row++) {
-                                boolean ltr = (row & 1) == 0;
-                                double v = clamp01(row * 0.2 + jitter(jit));
-
-                                for (int col = 0; col <= GRID_N; col++) {
-                                    double cu = clamp01(col * 0.2 + jitter(jit));
-                                    double u = ltr ? cu : 1.0 - cu;
-                                    double px;
-                                    double py;
-                                    double pz;
-                                    if (s.dy != 0) {
-                                        px = sx + u;
-                                        pz = sz + v;
-                                        py = sy + (s.dy < 0 ? insetTop : insetBot);
-                                    } else if (s.dz != 0) {
-                                        px = sx + u;
-                                        py = sy + v;
-                                        pz = sz + (s.dz < 0 ? insetTop : insetBot);
-                                    } else {
-                                        pz = sz + u;
-                                        py = sy + v;
-                                        px = sx + (s.dx < 0 ? insetTop : insetBot);
-                                    }
-
-                                    float[] rot = RotationUtils.getRotationsFromEye(eye, px, py, pz);
-                                    float dYaw = Math.abs(MathHelper.wrapDegrees(rot[0] - curYaw));
-                                    float dPit = Math.abs(rot[1] - curPitch);
-                                    if (!(dYaw < 0.1F) || !(dPit < 0.1F)) {
-                                        cands.add(new AutoBlockin.PlacementCandidate(
-                                                dYaw + dPit, rot[0], rot[1], support, s.face, g));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (cands.isEmpty()) {
-                    return null;
-                }
-
-                cands.sort((a, b) -> Double.compare(a.cost, b.cost));
-
-                for (AutoBlockin.PlacementCandidate c : cands) {
-                    AutoBlockin.AimResult ok = this.tryPlacement(reachVal, c.yaw, c.pitch, c.support, c.face, c.goal);
-                    if (ok != null) {
-                        return ok;
-                    }
-                }
-
-                return null;
-            } else {
-                return null;
-            }
-        } else {
-            return null;
-        }
-    }
-
-    private AutoBlockin.AimResult tryPlacement(
-            double reachVal, float yaw, float pit, BlockPos expectedSupport, Direction expectedFace, BlockPos goal) {
-        HitResult mop = RotationUtils.rayCastBlock(reachVal, yaw, pit);
-        if (mop == null) {
-            return null;
-        } else {
-            BlockPos hitBlock = mop.getPos();
-            Direction faceHit = mop.face;
-            if (!hitBlock.equals(expectedSupport)) {
-                return null;
-            } else if (faceHit != expectedFace) {
-                return null;
-            } else {
-                BlockPos placed = hitBlock.offset(faceHit);
-                if (!placed.equals(goal)) {
-                    return null;
-                } else {
-                    return this.isNearBed(placed) ? null : new AutoBlockin.AimResult(hitBlock, faceHit, yaw, pit);
-                }
-            }
-        }
-    }
-
-    private boolean isDirectAdjacentPlacement(BlockPos p) {
-        BlockPos feet = new BlockPos(
-                MathHelper.floor(mc.player.x), MathHelper.floor(mc.player.y), MathHelper.floor(mc.player.z));
-        int dx = p.getX() - feet.getX();
-        int dy = p.getY() - feet.getY();
-        int dz = p.getZ() - feet.getZ();
-        return dx == 0 && dz == 0 && dy == 2
-                ? true
-                : (dy == 0 || dy == 1) && (Math.abs(dx) == 1 && dz == 0 || Math.abs(dz) == 1 && dx == 0);
-    }
-
-    private boolean isNearBed(BlockPos placementPos) {
-        if (!this.skipNearBed.isToggled()) {
-            return false;
-        }
-
-        if (BlockUtils.getBlock(placementPos) instanceof BedBlock) {
-            return true;
-        }
-
-        for (Direction facing : Direction.values()) {
-            if (BlockUtils.getBlock(placementPos.offset(facing)) instanceof BedBlock) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static float lerp(float start, float end, float t) {
-        return start + (end - start) * t;
-    }
-
-    private static float quadInOutEasing(float t) {
-        return t < 0.5F ? 2.0F * t * t : -1.0F + (4.0F - 2.0F * t) * t;
-    }
-
-    private static double sq(double v) {
-        return v * v;
-    }
-
-    private static double clamp01(double v) {
-        return v < 0.0 ? 0.0 : (v > 1.0 ? 1.0 : v);
-    }
-
-    private static double jitter(double range) {
-        return range > 0.0 ? (Math.random() * 2.0 - 1.0) * range : 0.0;
-    }
-
-    private static class AimResult {
-        final BlockPos supportBlock;
-        final Direction face;
-        final float yaw;
-        final float pitch;
-
-        AimResult(BlockPos supportBlock, Direction face, float yaw, float pitch) {
-            this.supportBlock = supportBlock;
-            this.face = face;
-            this.yaw = yaw;
-            this.pitch = pitch;
-        }
-    }
-
-    private static class BlockCandidate {
-        final double dist;
-        final BlockPos pos;
-
-        BlockCandidate(double dist, BlockPos pos) {
-            this.dist = dist;
-            this.pos = pos;
-        }
-    }
-
-    private static class PlacementCandidate {
-        final double cost;
-        final float yaw;
-        final float pitch;
-        final BlockPos support;
-        final BlockPos goal;
-        final Direction face;
-
-        PlacementCandidate(double cost, float yaw, float pitch, BlockPos support, Direction face, BlockPos goal) {
-            this.cost = cost;
-            this.yaw = yaw;
-            this.pitch = pitch;
-            this.support = support;
-            this.face = face;
-            this.goal = goal;
-        }
-    }
-
-    private static class RotationCandidate {
-        final double cost;
-        final float yaw;
-        final float pitch;
-
-        RotationCandidate(double cost, float yaw, float pitch) {
-            this.cost = cost;
-            this.yaw = yaw;
-            this.pitch = pitch;
-        }
-    }
-
-    private static class SupportOffset {
-        final int dx;
-        final int dy;
-        final int dz;
-        final Direction face;
-
-        SupportOffset(int dx, int dy, int dz, Direction face) {
-            this.dx = dx;
-            this.dy = dy;
-            this.dz = dz;
+        if (this.bestCost < limit) {
+            this.target = pos;
             this.face = face;
         }
+    }
+
+    // Refine in face coordinates before tracing. Only probe edges if the best point is blocked.
+    private void closestPoint(BlockPos support, Direction face, Box box) {
+        double u = 0, v = 0, score = Double.POSITIVE_INFINITY;
+        float[] candidate = null;
+        for (double radius = 1; radius >= 1.0 / 32; radius *= .5) {
+            double baseU = u, baseV = v;
+            for (int i = 0; i < 9; i++) {
+                double a = baseU + (i % 3 - 1) * radius, b = baseV + (i / 3 - 1) * radius;
+                if (Math.abs(a) > 1 || Math.abs(b) > 1 || i == 4 && radius < 1) continue;
+                float[] look = this.angles(box, face, a, b);
+                double cost = turnCost(look[0], look[1]);
+                if (cost >= score) continue;
+                score = cost;
+                candidate = look;
+                u = a;
+                v = b;
+            }
+        }
+        if (score >= this.bestCost || this.tryAim(support, face, candidate)) return;
+        for (int i = 0; i < 9; i++) {
+            this.tryAim(support, face, this.angles(box, face, i % 3 - 1, i / 3 - 1));
+        }
+    }
+
+    private float[] angles(Box box, Direction face, double u, double v) {
+        int dx = face.getOffsetX();
+        double x = coordinate(box.minX, box.maxX, dx, u);
+        double y = coordinate(box.minY, box.maxY, face.getOffsetY(), dx != 0 ? u : v);
+        double z = coordinate(box.minZ, box.maxZ, face.getOffsetZ(), v);
+        float[] look = RotationUtils.getRotationsFromEye(this.eye, x, y, z);
+        if (x == this.eye.x && z == this.eye.z) look[0] = RotationUtils.serverRotations[0];
+        return look;
+    }
+
+    private static double coordinate(double min, double max, int normal, double fraction) {
+        return normal == 0 ? min + (max - min) * (.5 + .48 * fraction) : normal > 0 ? max : min;
+    }
+
+    private boolean tryAim(BlockPos support, Direction face, float[] look) {
+        float[] from = RotationUtils.serverRotations;
+        float[] fixed = RotationUtils.fixRotation(look[0], look[1], from[0], from[1]);
+        double cost = turnCost(fixed[0], fixed[1]);
+        if (cost >= this.bestCost || !this.visible(support, face, fixed)) return false;
+        this.aim = fixed;
+        this.bestCost = cost;
+        return true;
+    }
+
+    private boolean visible(BlockPos support, Direction face, float[] look) {
+        HitResult hit = BuilderPlacer.rayTrace(this.eye, look[0], look[1]);
+        return BuilderPlacer.hitsFace(hit, support, face)
+                && !RotationUtils.isPathBlockedByEntity(this.eye, hit.facePos, this.player);
+    }
+
+    // Hotbar selection
+    private boolean usable(ItemStack stack) {
+        return BuilderPlacer.isFullBlock(stack)
+                && (!this.ignoreBlocksToggle.isToggled() || !this.ignoredBlocks.matches(stack));
+    }
+
+    private static float strength(ItemStack stack) {
+        return BlockUtils.getFistBreakTicks(((BlockItem) stack.getItem()).getBlock());
+    }
+
+    private int pickSlot(BlockPos roof, int roofSlot) {
+        if (this.target.equals(roof)) return roofSlot;
+        ItemStack strongest = this.player.inventory.items[roofSlot];
+        boolean reserve = strongest.size == 1 && this.canFill(roof);
+        return Utils.bestHotbarSlot(this::usable, stack -> {
+            if (reserve && stack == strongest) return -1;
+            return blockPreference(((BlockItem) stack.getItem()).getBlock());
+        });
+    }
+
+    private static int blockPreference(Block block) {
+        if (block == Blocks.OBSIDIAN) return 4;
+        if (block == Blocks.COBBLESTONE
+                || block == Blocks.PLANKS
+                || block == Blocks.LOG
+                || block == Blocks.LOG2
+                || block == Blocks.END_STONE) return 3;
+        if (block == Blocks.STONE
+                || block == Blocks.GRASS
+                || block == Blocks.DIRT
+                || block == Blocks.GLASS
+                || block == Blocks.SANDSTONE
+                || block == Blocks.BRICKS
+                || block == Blocks.NETHERRACK
+                || block == Blocks.STAINED_HARDENED_CLAY) return 2;
+        return block == Blocks.WOOL ? 1 : 0;
+    }
+
+    private void updateProgress(BlockPos feet) {
+        if (this.showProgress.getInput() < 0) return;
+        int total = 0, filled = 0;
+        for (int i = 0; i < 9; i++) {
+            BlockPos pos = i == 8 ? feet.up(2) : feet.offset(SIDES[i / 2]).up(i & 1);
+            if (this.nearBed(pos)) continue;
+            total++;
+            if (!isOpen(pos)) filled++;
+        }
+        this.progress = total == 0 ? 0 : (float) filled / total;
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onRenderTick(ForgeEvents.TickEvent.RenderTickEvent event) {
+        if (event.phase != ForgeEvents.TickEvent.Phase.END
+                || !this.isBuilding()
+                || !Utils.tabbedIn()
+                || this.showProgress.getInput() < 0
+                || this.progress <= 0) return;
+        Window window = new Window(mc);
+        float x = window.getWidth() / 2.0F;
+        float y = window.getHeight() / 2.0F;
+        if (this.showProgress.getInput() == 1) {
+            String text = Math.round(this.progress * 100) + "%";
+            mc.textRenderer.drawWithShadow(text, x - mc.textRenderer.getWidth(text) / 2.0F, y + 12, 0xFFFFFFFF);
+        } else {
+            int green = Math.round(255 * this.progress);
+            int color = 0xFF000000 | (255 - green) << 16 | green << 8;
+            RenderUtils.draw2DCircle(x, y, 10, 100, 3, 0, 0, 0, 0.5F);
+            RenderUtils.draw2DCircleArc(x, y, 10, 90, 90 + 360 * this.progress, 3, color);
+        }
+    }
+
+    private void reset() {
+        if (this.suppressing && Utils.tabbedIn()) {
+            ((IAccessorKeyBinding) mc.options.attackKey)
+                    .setPressed(KeyInputTracker.isPhysicallyDown(mc.options.attackKey.getKeyCode()));
+            ((IAccessorKeyBinding) mc.options.useKey)
+                    .setPressed(KeyInputTracker.isPhysicallyDown(mc.options.useKey.getKeyCode()));
+        }
+        this.suppressing = false;
+        if (this.player != null && this.previousSlot >= 0 && this.player.inventory.selectedSlot == this.equippedSlot) {
+            this.player.inventory.selectedSlot = this.previousSlot;
+        }
+        if (this.rotation != null) this.returning = this.player;
+        this.player = null;
+        this.origin = this.target = null;
+        this.next.clear();
+        this.frontier.clear();
+        this.attempted.clear();
+        this.previousSlot = this.equippedSlot = -1;
+        this.rotation = this.aim = null;
+        this.progress = 0;
     }
 }

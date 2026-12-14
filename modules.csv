@@ -187,12 +187,13 @@ Height offset [3 blocks, up to 40]: How far above min build the auto drop starts
 Disable on pearl [on]: No auto drop while a pearl is in your hotbar
 Disable on bridge egg [on]: No auto drop while an egg is in your hotbar
 Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Map build limits come from Polyfrost's map data via the shared LocrawHelper; .setminbuild [y] saves your own min build for the current map (feral/custom_maps.json), which wins over Polyfrost's"
-Player,AutoBlockin,"While you hold the activation key, builds blocks around you (walls + roof) with silent rotations, strongest blocks next to you",Med-High,Rotation snaps to each placement and fast place rate (Scaffold-style checks); placing against faces you can't see,"Speed [10] / Randomization [10%]: Rotation speed and jitter toward each placement
-Rotation tolerance [25°]: How close the aim must be before it places
-Show progress [Circle]: Circle or Percentage of how much of the box is done (can be turned off)
+Player,AutoBlockin,"Centers you and builds a roof and walls, extending from visible supports when needed. Saves the hardest available full block for overhead",Med-High,Silent rotations and repeated placements,"Activation key [none]: Bind a key or mouse button to build
+Hold to use [on]: Release to stop. When off, press once to start and again to cancel. Wheel binds always toggle
+Aim speed [50%]: Controls turns to the nearest visible point on a face and the return to your view
+On ground [off]: Require ground contact throughout the build
 Disable in creative [on]
 Skip near bed [on]: Never places on/next to a bed (so it doesn't cover your own bed)
-Activation key [none]: Hold to build
+Show progress [Circle]: Circle or Percentage of how much of the box is done (can be turned off)
 Ignore blocks [off] + Items: Never uses these blocks",
 Player,AutoLadder,"Ladder clutch: when you fall from high enough next to a wall, swaps to ladders and places one on the wall to catch you",Med,"Silent rotation snap to the wall + placement mid-fall, instant slot switch. Gives way to Clutch if both are on","Minimum height [4 blocks]: Only for falls at least this high (0 = always)
 Rotation speed [90°/tick]: How fast it turns to the wall (lower = smoother but can be too late)

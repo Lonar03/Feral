@@ -37,12 +37,10 @@ import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.combat.KillAura;
 import pool.party.feral.module.impl.render.BlockOverlay;
-import pool.party.feral.module.setting.Setting;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.ColorSetting;
 import pool.party.feral.module.setting.impl.GroupSetting;
 import pool.party.feral.module.setting.impl.ItemListSetting;
-import pool.party.feral.module.setting.impl.KeySetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockUtils;
@@ -957,17 +955,8 @@ public class BedAura extends Module {
     }
 
     private boolean shouldYieldToRotationModules() {
-        if (ModuleManager.autoBlockin != null
-                && ModuleManager.autoBlockin.isEnabled()
-                && Utils.nullCheck()
-                && mc.screen == null) {
-            for (Setting setting : ModuleManager.autoBlockin.getSettings()) {
-                if (setting instanceof KeySetting
-                        && "Activation key".equals(setting.getName())
-                        && ((KeySetting) setting).isPressed()) {
-                    return true;
-                }
-            }
+        if (ModuleManager.autoBlockin != null && ModuleManager.autoBlockin.isBuilding()) {
+            return true;
         }
         if (ModuleManager.killAura != null && ModuleManager.killAura.isEnabled() && KillAura.target != null) {
             return true;
