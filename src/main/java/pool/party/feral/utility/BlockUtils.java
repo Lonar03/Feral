@@ -3,28 +3,51 @@ package pool.party.feral.utility;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.block.AbstractPressurePlateBlock;
+import net.minecraft.block.AbstractRailBlock;
 import net.minecraft.block.AnvilBlock;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockWithBlockEntity;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.BrewingStandBlock;
+import net.minecraft.block.ButtonBlock;
+import net.minecraft.block.CactusBlock;
+import net.minecraft.block.CarpetBlock;
 import net.minecraft.block.ChestBlock;
+import net.minecraft.block.CobwebBlock;
 import net.minecraft.block.ColoredBlock;
 import net.minecraft.block.CraftingTableBlock;
+import net.minecraft.block.DiodeBlock;
 import net.minecraft.block.DispenserBlock;
 import net.minecraft.block.DoorBlock;
 import net.minecraft.block.DropperBlock;
 import net.minecraft.block.EnchantingTableBlock;
+import net.minecraft.block.EndPortalFrameBlock;
 import net.minecraft.block.EnderChestBlock;
+import net.minecraft.block.FallingBlock;
 import net.minecraft.block.FenceBlock;
 import net.minecraft.block.FenceGateBlock;
 import net.minecraft.block.FlowerPotBlock;
 import net.minecraft.block.HopperBlock;
 import net.minecraft.block.JukeboxBlock;
 import net.minecraft.block.LadderBlock;
+import net.minecraft.block.LeverBlock;
 import net.minecraft.block.NoteBlock;
+import net.minecraft.block.PaneBlock;
+import net.minecraft.block.PlantBlock;
+import net.minecraft.block.PumpkinBlock;
+import net.minecraft.block.RedstoneWireBlock;
+import net.minecraft.block.SlabBlock;
+import net.minecraft.block.SlimeBlock;
+import net.minecraft.block.SnowLayerBlock;
+import net.minecraft.block.StairsBlock;
+import net.minecraft.block.TntBlock;
+import net.minecraft.block.TorchBlock;
 import net.minecraft.block.TrapdoorBlock;
+import net.minecraft.block.TripwireBlock;
+import net.minecraft.block.TripwireHookBlock;
+import net.minecraft.block.VineBlock;
+import net.minecraft.block.WallBlock;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.enchantment.Enchantment;
@@ -119,6 +142,37 @@ public class BlockUtils implements IMinecraftInstance {
                     ? false
                     : isInteractable(getBlock(mv.getPos()));
         }
+    }
+
+    public static boolean isSuitableBridgeBlock(Block block) {
+        return block != null
+                && (!isInteractable(block) || block instanceof DoorBlock && block.getMaterial() == Material.IRON)
+                && !(block instanceof FenceBlock
+                        || block instanceof ButtonBlock
+                        || block instanceof LeverBlock
+                        || block instanceof StairsBlock
+                        || block instanceof SlabBlock
+                        || block instanceof EndPortalFrameBlock
+                        || block instanceof VineBlock
+                        || block instanceof PumpkinBlock
+                        || block instanceof CactusBlock
+                        || block instanceof PlantBlock
+                        || block instanceof FallingBlock
+                        || block instanceof CobwebBlock
+                        || block instanceof PaneBlock
+                        || block instanceof CarpetBlock
+                        || block instanceof SnowLayerBlock
+                        || block instanceof WallBlock
+                        || block instanceof LadderBlock
+                        || block instanceof TorchBlock
+                        || block instanceof RedstoneWireBlock
+                        || block instanceof DiodeBlock
+                        || block instanceof AbstractPressurePlateBlock
+                        || block instanceof TripwireBlock
+                        || block instanceof TripwireHookBlock
+                        || block instanceof AbstractRailBlock
+                        || block instanceof SlimeBlock
+                        || block instanceof TntBlock);
     }
 
     public static float getBlockHardness(Block block, ItemStack itemStack, boolean ignoreSlow, boolean ignoreGround) {
