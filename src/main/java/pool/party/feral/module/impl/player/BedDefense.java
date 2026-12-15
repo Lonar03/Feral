@@ -42,6 +42,7 @@ import org.lwjgl.input.Keyboard;
 import pool.party.feral.Feral;
 import pool.party.feral.FeralFiles;
 import pool.party.feral.clickgui.BedDefensePopup;
+import pool.party.feral.clickgui.PresetOwner;
 import pool.party.feral.event.KeyEvent;
 import pool.party.feral.event.PreUpdateEvent;
 import pool.party.feral.event.ReceivePacketEvent;
@@ -69,7 +70,7 @@ import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.SharedBlockHighlightCache;
 import pool.party.feral.utility.Utils;
 
-public class BedDefense extends Module {
+public class BedDefense extends Module implements PresetOwner {
     private static final int PRESET_LIMIT = 64, RECORD_LIMIT = 256;
     private static final long BROKEN_RETRY_MS = 2500L;
     private static final String PRESET_LIMIT_ERROR = "The preset limit has been reached.";
@@ -125,6 +126,10 @@ public class BedDefense extends Module {
             this.blockId = blockId;
         }
 
+        static Placement of(int x, int y, int z, Block block) {
+            return new Placement(x, y, z, BlockType.of(block), Block.getId(block));
+        }
+
         public String materialName() {
             if (this.type == BlockType.OTHER) {
                 Block block = Block.byId(this.blockId);
@@ -136,6 +141,8 @@ public class BedDefense extends Module {
 
         public BlockState previewState() {
             Block block = this.type == BlockType.OTHER ? Block.byId(this.blockId) : this.type.previewBlock;
+            // The preview only draws block models, and water doesn't have one.
+            if (block == Blocks.WATER) block = Blocks.LAPIS_BLOCK;
             return (block == null ? Blocks.BARRIER : block).defaultState();
         }
     }
@@ -165,10 +172,6 @@ public class BedDefense extends Module {
                 this.previewBounds[4] = Math.max(this.previewBounds[4], p.y + 1);
                 this.previewBounds[5] = Math.max(this.previewBounds[5], p.z + 1);
             }
-        }
-
-        public boolean isEnabled() {
-            return this.toggle.isToggled();
         }
 
         public int[] previewBounds() {
@@ -645,7 +648,7 @@ public class BedDefense extends Module {
         BuildPlan obstructed = null;
         presets:
         for (Preset preset : this.orderedPresets()) {
-            if (!preset.isEnabled()) continue;
+            if (!this.isEnabled(preset)) continue;
             int[] remaining = new int[9];
             for (int slot = 0; slot < remaining.length; slot++) {
                 ItemStack stack = mc.player.inventory.getItem(slot);
@@ -788,6 +791,32 @@ public class BedDefense extends Module {
         preset.toggle.visible = false;
     }
 
+    @Override
+    public String title() {
+        return "Bed Defense";
+    }
+
+    @Override
+    public String listTitle() {
+        return "Preset priority";
+    }
+
+    @Override
+    public String recordHint() {
+        return "Build around a bed, then Ctrl+R";
+    }
+
+    @Override
+    public boolean canReorder() {
+        return true;
+    }
+
+    @Override
+    public boolean isEnabled(Preset preset) {
+        return preset.toggle.isToggled();
+    }
+
+    @Override
     public List<Preset> orderedPresets() {
         if (this.ordered == null) {
             Set<Preset> sorted = new LinkedHashSet<>();
@@ -804,6 +833,7 @@ public class BedDefense extends Module {
         return this.ordered;
     }
 
+    @Override
     public void movePreset(Preset preset, int to) {
         List<Preset> order = new ArrayList<>(this.orderedPresets());
         int from = order.indexOf(preset);
@@ -822,6 +852,7 @@ public class BedDefense extends Module {
         markProfileChanged();
     }
 
+    @Override
     public void togglePreset(Preset preset) {
         if (this.presets.contains(preset)) {
             preset.toggle.toggle();
@@ -843,12 +874,13 @@ public class BedDefense extends Module {
             if (preset != except
                     && (preset.name.equalsIgnoreCase(name)
                             || preset.formerNames.stream().anyMatch(name::equalsIgnoreCase))) {
-                return "That name is already used.";
+                return NAME_USED;
             }
         }
         return null;
     }
 
+    @Override
     public String editCustomPreset(Preset preset, String requestedName) {
         if (!this.isCustomPreset(preset)) {
             return "Only custom presets can be edited.";
@@ -875,7 +907,7 @@ public class BedDefense extends Module {
                 }
             }
             if (matches > 0 && name != null && (conflict || matches > 1)) {
-                return "That preset name is already in the file.";
+                return NAME_IN_FILE;
             }
             if (matches != 1) return "The layout file changed or has duplicate names.";
             if (name == null) {
@@ -906,7 +938,7 @@ public class BedDefense extends Module {
             order.remove(position);
         } else {
             Preset renamed = new Preset(name, preset.placements, true, formerNames);
-            this.setPresetToggle(renamed, preset.isEnabled());
+            this.setPresetToggle(renamed, this.isEnabled(preset));
             this.presets.set(original, renamed);
             this.getSettings().set(row, renamed.toggle);
             order.set(position, renamed);
@@ -916,6 +948,7 @@ public class BedDefense extends Module {
         return null;
     }
 
+    @Override
     public String duplicatePreset(Preset preset, String requestedName) {
         if (!this.isCustomPreset(preset)) {
             return "Only custom presets can be duplicated.";
@@ -936,7 +969,7 @@ public class BedDefense extends Module {
             JsonArray definitions = readPresetsFile();
             for (JsonElement entry : definitions) {
                 if (preset.name.equalsIgnoreCase(presetName(entry))) {
-                    return "That preset name is already in the file.";
+                    return NAME_IN_FILE;
                 }
             }
             definitions.add(encodePreset(preset));
@@ -953,6 +986,7 @@ public class BedDefense extends Module {
 
     // ---------------------------------------------------------------- recorder and HUD
 
+    @Override
     public String beginRecording(String requestedName) {
         String name = requestedName.trim();
         if (this.recording != null) return "Save or cancel the current recording first.";
@@ -969,10 +1003,12 @@ public class BedDefense extends Module {
         return null;
     }
 
+    @Override
     public boolean isRecording() {
         return this.recording != null;
     }
 
+    @Override
     public void cancelRecording() {
         if (this.recording == null) return;
         MinecraftForge.EVENT_BUS.unregister(this.recording);
@@ -1111,10 +1147,10 @@ public class BedDefense extends Module {
         if (this.optimizeMovement.isToggled() && this.navigator.hasNoRoute()) text += " | no safe route";
         else if (this.nextStep != null) text += " | moving into position";
         else if (this.waitForClearance) text += " | waiting for clearance";
-        this.drawStatus(text, 0xFF74DAFF);
+        drawStatus(text, 0xFF74DAFF);
     }
 
-    private void drawStatus(String text, int color) {
+    static void drawStatus(String text, int color) {
         if (!Utils.nullCheck() || mc.options.hideGui || mc.screen != null) {
             return;
         }

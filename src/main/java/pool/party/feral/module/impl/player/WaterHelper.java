@@ -1,9 +1,12 @@
 package pool.party.feral.module.impl.player;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -17,6 +20,7 @@ import net.minecraft.block.BedBlock;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.BlockState;
+import net.minecraft.client.options.KeyBinding;
 import net.minecraft.client.render.Window;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.living.player.PlayerEntity;
@@ -27,8 +31,13 @@ import net.minecraft.network.packet.c2s.play.PlayerUseC2SPacket;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.world.chunk.WorldChunkSection;
+import org.lwjgl.input.Keyboard;
+import pool.party.feral.clickgui.BedDefensePopup;
+import pool.party.feral.event.PrePlayerInteractEvent;
+import pool.party.feral.event.PreSlotScrollEvent;
 import pool.party.feral.event.PreUpdateEvent;
 import pool.party.feral.event.SendPacketEvent;
+import pool.party.feral.event.SlotUpdateEvent;
 import pool.party.feral.helper.LocrawHelper;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
@@ -38,6 +47,7 @@ import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.DescriptionSetting;
 import pool.party.feral.module.setting.impl.KeySetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
+import pool.party.feral.platform.ornithe.ForgeEvents.MouseEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.RenderWorldLastEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
@@ -50,7 +60,7 @@ import pool.party.feral.utility.Utils;
 /**
  * Water Drain in reverse: suggests where to put a water source over a bed, how to get up there, which blocks spread the
  * water, and which of those have to go again so a sponge can't be placed near the source. Shows one step at a time and
- * only renders, unless Automatic is on: then {@link WaterBuilder} does it for you.
+ * only renders, unless Automatic is on: then {@link WaterBuilder} finishes it once you're at the platform and ask it to.
  */
 public final class WaterHelper extends Module {
     private static final int BLUE = 0xFF3C82FF, GREEN = 0xFF4CE05A, ORANGE = 0xFFFF9800, RED = 0xFFFF3030;
@@ -75,11 +85,26 @@ public final class WaterHelper extends Module {
     /** A new suggestion has to be this much better, so it doesn't jump around while you walk. */
     private static final double SWITCH_MARGIN = 3;
 
-    private static final int MODE_ABOVE = 1, MODE_LINE = 2;
+    /** Recorded parts this small that follow each other are stairs: one step. */
+    private static final int STAIR_BLOCKS = 3;
+    /** Ticks to keep sneaking after you stop it at an edge. */
+    private static final int CANCEL_SNEAK = 10;
+
+    private static final int MODE_AUTO = -1, MODE_ABOVE = 0, MODE_LINE = 1, MODE_STAIRS = 2;
+    static final String[] BUILT_IN = {"Above bed", "Line to bed", "Stairs to bed"};
     private static final Direction[] SIDES = {Direction.NORTH, Direction.EAST, Direction.SOUTH, Direction.WEST};
 
-    private final SliderSetting layout =
-            new SliderSetting("Layout", 0, new String[] {"Auto", "Above bed", "Line to bed"});
+    private final ButtonSetting autoLayout = new ButtonSetting("Auto layout", true) {
+        @Override
+        public void loadProfile(JsonObject data) {
+            // Auto used to be one of the layouts.
+            JsonElement old = data.get("Layout");
+            if (!data.has(this.getProfileKey()) && old != null && old.isJsonPrimitive())
+                this.setEnabled(!Arrays.asList(BUILT_IN).contains(old.getAsString()));
+            else super.loadProfile(data);
+        }
+    };
+    private final SliderSetting layout = new SliderSetting("Layout", 0, BUILT_IN);
     private final SliderSetting size =
             new SliderSetting("Platform size", 1, new String[] {"3 wide", "5 wide", "7 wide"});
     private final SliderSetting supports =
@@ -87,6 +112,7 @@ public final class WaterHelper extends Module {
     private final SliderSetting unknownHeight = new SliderSetting("Height above bed (unknown map)", 25, 10, 60, 1);
     private final SliderSetting autoUpdate = new SliderSetting("Auto update", "s", true, 30, 5, 120, 5);
     private final ButtonSetting automatic = new ButtonSetting("Automatic", false);
+    private final KeySetting takeOverKey = new KeySetting("Take over key", Keyboard.KEY_H);
     private final SliderSetting placeDelay = new SliderSetting("Place delay", " tick", 2, 0, 6, 1);
     private final SliderSetting rushRange =
             new SliderSetting("Small platform when enemy within", "m", true, 12, 4, 30, 1);
@@ -130,9 +156,13 @@ public final class WaterHelper extends Module {
     private int blockCount;
     private boolean forced;
     private final WaterBuilder builder = new WaterBuilder();
-    private boolean running, waitForKeys;
-    private int idleTicks, emptyTicks;
-    private boolean keyWasDown;
+    private boolean running;
+    /** Ticks left to let go of your keys after asking it to take over. */
+    private int askedTicks;
+
+    private int emptyTicks, sneakTicks;
+    private boolean keyWasDown, takeOverWasDown;
+    private String prompt = "";
     private long plannedAt;
     private boolean warned;
     /** Where the water on the line is, and since when. */
@@ -142,16 +172,22 @@ public final class WaterHelper extends Module {
     private long flowSince;
     private String step = "";
     private String stepInfo = "";
+    private final WaterLayouts layouts;
 
     public WaterHelper() {
         super("Water Helper", category.player);
         this.registerSetting(new DescriptionSetting("Shows how to water a bed"));
+        this.registerSetting(this.autoLayout);
         this.registerSetting(this.layout);
+        this.layouts = new WaterLayouts(this, this.autoLayout, this.layout);
+        this.registerSetting(new ButtonSetting("Manage layouts", () -> BedDefensePopup.open(this.layouts)));
         this.registerSetting(this.size);
         this.registerSetting(this.supports);
-        this.registerSetting(this.automatic);
-        this.registerSetting(this.placeDelay);
-        this.registerSetting(this.rushRange);
+        // Hidden until Automatic is finished, together with placeDelay and rushRange.
+        // this.registerSetting(this.automatic);
+        this.registerSetting(this.takeOverKey);
+        // this.registerSetting(this.placeDelay);
+        // this.registerSetting(this.rushRange);
         this.registerSetting(this.unknownHeight);
         this.registerSetting(this.autoUpdate);
         this.registerSetting(this.updateKey);
@@ -159,6 +195,25 @@ public final class WaterHelper extends Module {
         this.registerSetting(this.markAll);
         this.registerSetting(this.ownBed);
         this.closetModule = true;
+    }
+
+    @Override
+    public void guiUpdate() {
+        this.layout.setVisible(!this.autoLayout.isToggled(), this);
+        this.takeOverKey.setVisible(this.automatic.isToggled(), this);
+    }
+
+    private int mode() {
+        return this.autoLayout.isToggled() ? MODE_AUTO : (int) this.layout.getInput();
+    }
+
+    /** The recorded layout that's selected, or null. */
+    private WaterLayout custom() {
+        return this.autoLayout.isToggled() ? null : this.layouts.find(this.layout.getSelectedOption());
+    }
+
+    public void recordPlacedBlock(PlayerEntity player, BlockPos pos) {
+        this.layouts.recordPlacedBlock(player, pos);
     }
 
     @Override
@@ -170,7 +225,11 @@ public final class WaterHelper extends Module {
     public void onDisable() {
         this.world = null;
         this.builder.stop();
-        this.running = this.waitForKeys = false;
+        this.running = false;
+        this.askedTicks = 0;
+        this.sneakTicks = Math.min(this.sneakTicks, 1);
+        this.holdSneak();
+        this.prompt = "";
         this.mine.clear();
         this.clicked.clear();
         this.finished.clear();
@@ -217,7 +276,14 @@ public final class WaterHelper extends Module {
             this.onDisable();
             this.world = mc.world;
         }
+        this.prompt = "";
+        this.holdSneak();
         if (!Utils.nullCheck()) return;
+        if (this.layouts.isRecording()) {
+            this.stopBuilding();
+            this.clearPlan();
+            return;
+        }
         boolean keyDown = mc.screen == null && this.updateKey.isPressed();
         if (keyDown && !this.keyWasDown) {
             this.forced = true;
@@ -250,10 +316,11 @@ public final class WaterHelper extends Module {
 
     // ---------------------------------------------------------------- automatic
 
-    /** Takes over once you're up there and let go of the keys. Your own keys and clicks always go first. */
+    /** Takes over when you ask it to at the platform. Anything you do yourself stops it. */
     private void build() {
-        boolean moving = isMovementKeyDown();
-        if (moving) this.waitForKeys = false;
+        boolean keyDown = mc.screen == null && this.takeOverKey.isPressed();
+        boolean asked = keyDown && !this.takeOverWasDown;
+        this.takeOverWasDown = keyDown;
         if (!this.automatic.isToggled()
                 || this.plan == null
                 || mc.screen != null
@@ -262,28 +329,32 @@ public final class WaterHelper extends Module {
                 || mc.player.abilities.flying
                 || !mc.player.isAlive()
                 || ModuleManager.killAura != null && ModuleManager.killAura.isEnabled() && KillAura.target != null
-                || !this.near(this.running)) {
+                || !this.near(this.running)
+                || !this.atPlatform()) {
             this.stopBuilding();
             return;
         }
-        boolean clicking = Utils.isBindDown(mc.options.attackKey) || Utils.isBindDown(mc.options.useKey);
+        this.cancelOnInput();
         if (!this.running) {
-            this.idleTicks = moving || clicking || this.waitForKeys || !mc.player.onGround ? 0 : this.idleTicks + 1;
-            if (this.idleTicks < 5 || this.marks.isEmpty()) return;
-            this.running = true;
-            // From where you are now, unless you're already building.
-            if (this.activeSource == null && !this.started()) {
-                this.forced = true;
-                this.scanIn = 0;
-            } else if (this.activeSource == null) {
-                this.updateClimb();
+            if (this.marks.isEmpty()) return;
+            if (asked) this.askedTicks = 40;
+            if (this.askedTicks > 0) this.askedTicks--;
+            if (this.askedTicks == 0) {
+                int key = this.takeOverKey.getKey();
+                this.prompt = key == 0
+                        ? "§7Set a take over key to let it finish this"
+                        : "§7Press §f" + (key < 1000 ? Keyboard.getKeyName(key) : "Mouse " + (key - 999))
+                                + " §7to let it finish this";
+                return;
             }
-            return;
+            if (playerInput() || !mc.player.onGround) {
+                this.prompt = "§7Let go of your keys";
+                return;
+            }
+            this.askedTicks = 0;
+            this.running = true;
         }
-        if (clicking) {
-            this.builder.pause();
-            return;
-        }
+        this.prompt = "§7Move or click to stop";
         List<BlockPos> red = new ArrayList<>(), blue = new ArrayList<>(), place = new ArrayList<>();
         for (Mark mark : this.marks) {
             if (mark.filled) (mark.color == RED ? red : mark.color == BLUE ? blue : place).add(mark.pos);
@@ -293,7 +364,6 @@ public final class WaterHelper extends Module {
         for (Mark mark : this.marks) leaving.add(mark.pos);
         if (this.removing && this.marks.isEmpty()) {
             Utils.sendMessage("&9Water Helper: &7done");
-            this.waitForKeys = true;
             this.stopBuilding();
             return;
         }
@@ -301,43 +371,101 @@ public final class WaterHelper extends Module {
         this.builder.tick(
                 kind,
                 kind == WaterBuilder.BREAK ? red : kind == WaterBuilder.WATER ? blue : place,
-                this.removing ? pos -> !leaving.contains(pos) : this.plan.platform::contains,
-                (int) this.placeDelay.getInput(),
-                !moving);
+                // What stays of a recorded layout isn't a way out: the bridge is.
+                this.removing
+                        ? pos -> !leaving.contains(pos) && !(this.plan.custom && this.plan.floors.containsKey(pos))
+                        : this.plan.platform::contains,
+                (int) this.placeDelay.getInput());
         this.emptyTicks = this.marks.isEmpty() ? this.emptyTicks + 1 : 0;
         boolean noBlocks = kind == WaterBuilder.PLACE && !place.isEmpty() && WaterBuilder.blockSlot() < 0;
-        if (noBlocks || this.builder.stuck() || this.emptyTicks > 100) {
+        // A recorded layout can ask for a second one.
+        boolean noBucket = kind == WaterBuilder.WATER
+                && this.activeSource != null
+                && System.currentTimeMillis() - this.bucketSeenAt > 2000L;
+        if (noBlocks || noBucket || this.builder.stuck() || this.emptyTicks > 100) {
             int above = standingOn().getY() - this.plan.center.getY();
             boolean tooHigh = above > 0 && kind == WaterBuilder.PLACE && this.placed.isEmpty();
             Utils.sendMessage("&9Water Helper: &7"
                     + (noBlocks
                             ? "no blocks left"
-                            : tooHigh
-                                    ? "the platform is " + above + " lower than you, go down or use Above bed"
-                                    : "can't reach the rest, your turn"));
-            this.waitForKeys = true;
+                            : noBucket
+                                    ? "no water bucket left"
+                                    : tooHigh
+                                            ? "the platform is " + above + " lower than you, go down or use Above bed"
+                                            : "can't reach the rest, your turn"));
             this.stopBuilding();
         }
+    }
+
+    /** Getting there is up to you. The small platform can end up a block or two away, those it does build. */
+    private boolean atPlatform() {
+        return this.activeSource != null
+                || mc.player.y >= this.plan.center.getY() - CLIMB_MARGIN
+                        && (this.running || this.plan.rushed || reachable(this.plan.steps.get(0)));
+    }
+
+    private void cancelOnInput() {
+        if (playerInput()) this.cancel();
+    }
+
+    /** You took over. If it was sneaking you may be hanging over an edge, so that goes on for a moment. */
+    private void cancel() {
+        if (!this.running) return;
+        if (mc.player.onGround && (this.builder.keys() & WaterBuilder.SNEAK) != 0) this.sneakTicks = CANCEL_SNEAK;
+        this.stopBuilding();
+    }
+
+    private void holdSneak() {
+        if (this.sneakTicks == 0) return;
+        this.sneakTicks--;
+        KeyBinding.set(mc.options.sneakKey.getKeyCode(), this.sneakTicks > 0 || Utils.isBindDown(mc.options.sneakKey));
+    }
+
+    /** Before your own click is handled, so that one is already yours. */
+    @SubscribeEvent
+    public void onPrePlayerInteract(PrePlayerInteractEvent event) {
+        if (Utils.nullCheck() && mc.screen == null) this.cancelOnInput();
+    }
+
+    /** Also clicks that are over before the next tick. */
+    @SubscribeEvent
+    public void onMouse(MouseEvent event) {
+        if (event.buttonstate && (event.button == 0 || event.button == 1) && mc.screen == null) this.cancel();
+    }
+
+    /** Gives your old slot back first, then Minecraft goes on to the one you picked. */
+    @SubscribeEvent
+    public void onSlotUpdate(SlotUpdateEvent event) {
+        this.cancel();
+    }
+
+    @SubscribeEvent
+    public void onSlotScroll(PreSlotScrollEvent event) {
+        this.cancel();
     }
 
     private void stopBuilding() {
         this.builder.stop();
         this.running = false;
-        this.idleTicks = this.emptyTicks = 0;
+        this.askedTicks = this.emptyTicks = 0;
     }
 
     private boolean near(boolean leaving) {
         BlockPos center = this.plan.center;
         double far = Math.hypot(center.getX() + .5 - mc.player.x, center.getZ() + .5 - mc.player.z);
         double up = mc.player.y - center.getY();
-        if (leaving) return far < 24 && up > -12 && up < 8;
+        // Stairs go up a lot further than the platform.
+        if (leaving) return far < 24 && up > -12 && up < Math.max(8, this.plan.top() - center.getY() + 4);
+        if (this.plan.custom)
+            for (BlockPos pos : this.plan.platform)
+                far = Math.min(far, Math.hypot(pos.getX() + .5 - mc.player.x, pos.getZ() + .5 - mc.player.z));
         return far < 9 && up > -4 && up < 5;
     }
 
     /** An enemy is close: finish with a small cross right over the bed, that saves the most time. */
     private void rush() {
         Plan old = this.plan;
-        if (old == null || old.rushed || this.rushRange.getInput() < 0 || !this.near(true)) return;
+        if (old == null || old.rushed || old.custom || this.rushRange.getInput() < 0 || !this.near(true)) return;
         int line = 0, platform = 0;
         for (BlockPos pos : old.line) if (solid(pos)) line++;
         for (BlockPos pos : old.platform) if (solid(pos)) platform++;
@@ -372,8 +500,11 @@ public final class WaterHelper extends Module {
         return false;
     }
 
-    private static boolean isMovementKeyDown() {
-        return Utils.isBindDown(mc.options.forwardKey)
+    /** You're walking or clicking yourself. */
+    private static boolean playerInput() {
+        return Utils.isBindDown(mc.options.attackKey)
+                || Utils.isBindDown(mc.options.useKey)
+                || Utils.isBindDown(mc.options.forwardKey)
                 || Utils.isBindDown(mc.options.backKey)
                 || Utils.isBindDown(mc.options.leftKey)
                 || Utils.isBindDown(mc.options.rightKey)
@@ -386,7 +517,7 @@ public final class WaterHelper extends Module {
                         && this.isEnabled()
                         && mc.screen == null
                         && !Utils.isLocalPlayerSubUpdate()
-                        && !isMovementKeyDown()
+                        && !playerInput()
                 ? this.builder.keys()
                 : 0;
     }
@@ -400,16 +531,18 @@ public final class WaterHelper extends Module {
         return this.isEnabled()
                 && (pos.equals(this.activeSource)
                         || this.finished.contains(pos)
-                        || this.plan != null && pos.equals(this.plan.source));
+                        || this.plan != null && (pos.equals(this.plan.source) || this.plan.waters.contains(pos)));
     }
 
     // ---------------------------------------------------------------- scanning and choosing a plan
 
     private void scan(boolean hasBucket) {
-        int settings = (int) (this.layout.getInput()
-                + 10 * this.size.getInput()
-                + 100 * this.supports.getInput()
-                + 10000 * this.unknownHeight.getInput());
+        WaterLayout custom = this.custom();
+        int settings = (int) (this.size.getInput()
+                        + 10 * this.supports.getInput()
+                        + 1000 * this.unknownHeight.getInput()
+                        + 100000 * this.mode())
+                + 31 * System.identityHashCode(custom);
         boolean force = this.forced;
         this.forced = false;
         boolean changed = settings != this.lastSettings;
@@ -419,7 +552,7 @@ public final class WaterHelper extends Module {
         this.mine.removeIf(pos -> !solid(pos));
         this.clicked.retainAll(this.mine);
         if (!this.bedStands() || !this.started()) {
-            BlockPos[] found = this.findBed();
+            BlockPos[] found = this.findBed(this.ownBed.isToggled());
             if (found == null) {
                 this.clearPlan();
                 return;
@@ -445,7 +578,8 @@ public final class WaterHelper extends Module {
 
         if (source != null) {
             if (this.plan == null || (changed || force) && !this.removing || !this.plan.source.equals(source)) {
-                this.setPlan(this.bestFor(Collections.singletonList(source), cap, true));
+                Plan real = custom == null ? null : this.bestCustom(custom, source, cap);
+                this.setPlan(real != null ? real : this.bestFor(Collections.singletonList(source), cap, true));
                 this.removing = this.finished.contains(source);
             } else {
                 this.checkDanger();
@@ -478,7 +612,8 @@ public final class WaterHelper extends Module {
         }
         this.lastBlocks = blocks;
         this.plannedAt = System.currentTimeMillis();
-        Plan best = this.bestFor(this.sourceSpots(cap), cap, false);
+        Plan best =
+                custom != null ? this.bestCustom(custom, null, cap) : this.bestFor(this.sourceSpots(cap), cap, false);
         if (usable) {
             this.plan.score = this.score(this.plan, Double.NEGATIVE_INFINITY, cap);
             if (best == null || best.score < this.plan.score + SWITCH_MARGIN) {
@@ -537,7 +672,7 @@ public final class WaterHelper extends Module {
 
     /** Something is already built or the water is there: the suggestion must not move anymore. */
     private boolean started() {
-        if (this.activeSource != null || !this.placed.isEmpty()) return true;
+        if (this.running || this.activeSource != null || !this.placed.isEmpty()) return true;
         if (this.plan != null) for (BlockPos pos : this.plan.climb) if (this.clicked.contains(pos)) return true;
         return false;
     }
@@ -549,7 +684,8 @@ public final class WaterHelper extends Module {
                 && Math.abs(this.bed[0].getZ() - mc.player.z) <= BED_RANGE * 1.5;
     }
 
-    private BlockPos[] findBed() {
+    /** Foot and head of the closest bed below. */
+    BlockPos[] findBed(boolean own) {
         BlockPos origin = new BlockPos(mc.player);
         List<BlockPos> found = new ArrayList<>();
         SharedBlockHighlightCache.get()
@@ -564,8 +700,7 @@ public final class WaterHelper extends Module {
             BlockState state = mc.world.getBlockState(foot);
             if (state.getBlock() != Blocks.BED || state.get(BedBlock.PART) != BedBlock.Part.FOOT) continue;
             BlockPos[] pair = {foot, foot.offset(state.get(BedBlock.FACING))};
-            if (!this.ownBed.isToggled() && ModuleManager.bedwars != null && ModuleManager.bedwars.isOwnBed(pair))
-                continue;
+            if (!own && ModuleManager.bedwars != null && ModuleManager.bedwars.isOwnBed(pair)) continue;
             double distance = foot.squaredDistanceToCenter(mc.player.x, foot.getY(), mc.player.z);
             if (distance < bestDistance) {
                 bestDistance = distance;
@@ -575,12 +710,15 @@ public final class WaterHelper extends Module {
         return best;
     }
 
-    /** Highest y blocks can be placed at, or a height over the bed when the map isn't known. */
+    /**
+     * Highest y for blocks and water, or a height over the bed when the map isn't known. The map data has the first y
+     * where Hypixel refuses both.
+     */
     private int heightLimit() {
         String type = LocrawHelper.getGameType();
         String map = type == null || type.equalsIgnoreCase("BEDWARS") ? LocrawHelper.getMap() : null;
         int limit = map == null ? -1 : HypixelMaps.maxBuild(map, "BEDWARS");
-        return Math.min(250, limit > 0 ? limit : this.bed[0].getY() + (int) this.unknownHeight.getInput());
+        return Math.min(250, limit > 0 ? limit - 1 : this.bed[0].getY() + (int) this.unknownHeight.getInput());
     }
 
     private void readBlocks(int cap) {
@@ -681,7 +819,7 @@ public final class WaterHelper extends Module {
     }
 
     private Plan bestFor(List<BlockPos> spots, int cap, boolean real) {
-        int mode = (int) this.layout.getInput();
+        int mode = this.mode();
         int radius = (int) this.size.getInput() + 1;
         Plan best = null;
         for (BlockPos source : spots) {
@@ -692,12 +830,17 @@ public final class WaterHelper extends Module {
                 BlockPos half = this.bed[i];
                 int length = Math.abs(half.getX() - source.getX()) + Math.abs(half.getZ() - source.getZ());
                 boolean above = length <= 2;
-                if (length > MAX_ARM || !real && (above ? mode == MODE_LINE || length != 0 : mode == MODE_ABOVE))
+                if (length > MAX_ARM || !real && (above ? mode > MODE_ABOVE || length != 0 : mode == MODE_ABOVE))
                     continue;
-                Plan next = this.build(source, i, above ? 0 : length, radius);
-                next.score = real ? 0 : this.score(next, best == null ? Double.NEGATIVE_INFINITY : best.score, cap);
-                if (real) next.score = this.coverage(next);
-                if ((best == null || next.score > best.score) && this.fits(next, real)) best = next;
+                for (int shape = above ? 1 : 0; shape < 2; shape++) {
+                    boolean stairs = !above && shape == 1;
+                    // Water that's already there without the mode for it counts as a line.
+                    if (!above && (stairs ? mode != MODE_AUTO && mode != MODE_STAIRS : mode == MODE_STAIRS)) continue;
+                    Plan next = this.build(source, i, above ? 0 : length, radius, stairs);
+                    if (real) next.score = this.coverage(next) + next.built() - (stairs ? .5 : 0);
+                    else next.score = this.score(next, best == null ? Double.NEGATIVE_INFINITY : best.score, cap);
+                    if ((best == null || next.score > best.score) && this.fits(next, real)) best = next;
+                }
             }
         }
         return best;
@@ -705,11 +848,21 @@ public final class WaterHelper extends Module {
 
     /**
      * Above the bed (length 0) it's one diamond with the water in the middle. Otherwise a 1-wide line runs from the
-     * source and drops onto a diamond over the bed, one lower so the water starts over with its full spread.
+     * source and drops onto a diamond over the bed, one lower so the water starts over with its full spread. Stairs go
+     * one down every block: needs more height, but the water finds its own way and the source ends up far above the bed.
      */
-    private Plan build(BlockPos source, int half, int length, int radius) {
-        Plan result = new Plan(source, half);
-        BlockPos target = this.bed[half];
+    private Plan build(BlockPos source, int half, int length, int radius, boolean stairs) {
+        Plan result = shape(source, half, this.bed[half], length, radius, stairs);
+        for (BlockPos pos : result.line) result.floors.put(pos, this.temporary(pos, source));
+        for (BlockPos pos : result.dry) result.floors.put(pos, this.temporary(pos, source));
+        for (BlockPos pos : result.platform) result.floors.put(pos, this.temporary(pos, source));
+        return result;
+    }
+
+    static Plan shape(BlockPos source, int half, BlockPos target, int length, int radius, boolean stairs) {
+        Plan result = new Plan(source, stairs ? half + 2 : half);
+        result.stairs = stairs;
+        int run = stairs ? 1 : MAX_LEVEL;
         BlockPos center = source.add(0, -1, 0);
         Set<BlockPos> supports = new LinkedHashSet<>();
         if (length > 0) {
@@ -721,7 +874,7 @@ public final class WaterHelper extends Module {
                 int px = x, pz = z;
                 if (Math.abs(dx) >= Math.abs(dz)) x += Integer.signum(dx);
                 else z += Integer.signum(dz);
-                if (level == MAX_LEVEL - 1) {
+                if (level == run - 1) {
                     // Step down before the water runs out. The next block needs something to be placed against.
                     y--;
                     level = 0;
@@ -746,16 +899,98 @@ public final class WaterHelper extends Module {
         } else {
             result.dry.addAll(supports);
             result.steps.add(platform);
+            Set<BlockPos> row = new LinkedHashSet<>();
             for (int y = center.getY() + 1; y < source.getY(); y++) {
-                Set<BlockPos> row = new LinkedHashSet<>();
+                if (!stairs) row = new LinkedHashSet<>();
                 for (BlockPos pos : result.line) if (pos.getY() == y) row.add(pos);
                 for (BlockPos pos : supports) if (pos.getY() == y) row.add(pos);
-                result.steps.add(new Step("Build the line away from the bed, going up", row));
+                if (!stairs) result.steps.add(new Step("Build the line away from the bed, going up", row));
             }
+            if (stairs) result.steps.add(new Step("Build the stairs up, away from the bed", row));
         }
-        for (BlockPos pos : result.line) result.floors.put(pos, this.temporary(pos, source));
-        for (BlockPos pos : result.dry) result.floors.put(pos, this.temporary(pos, source));
-        for (BlockPos pos : result.platform) result.floors.put(pos, this.temporary(pos, source));
+        return result;
+    }
+
+    /** A recorded layout, as high as possible. It can be turned around or mirrored, the bed is the same either way. */
+    private Plan bestCustom(WaterLayout layout, BlockPos source, int cap) {
+        int low = layout.lowest(), high = layout.highest();
+        Plan best = null;
+        for (int y = source != null ? source.getY() - layout.water().y : cap - high;
+                source != null || y + low > this.defenseTop + 1;
+                y--) {
+            int sourceY = y + layout.water().y;
+            if (best != null && 100 + SIDE_BONUS * MIN_ARM - DEPTH_COST * (cap - sourceY) <= best.score) break;
+            for (int variant = 0; variant < 4; variant++) {
+                Plan next = this.buildCustom(layout, variant, y);
+                if (source != null && !next.source.equals(source)) continue;
+                next.score = source != null
+                        ? next.built()
+                        : this.score(next, best == null ? Double.NEGATIVE_INFINITY : best.score, cap);
+                if ((best == null || next.score > best.score) && this.fits(next, source != null)) best = next;
+            }
+            if (source != null) break;
+        }
+        return best;
+    }
+
+    private Plan buildCustom(WaterLayout layout, int variant, int y) {
+        BlockPos foot = this.bed[0], head = this.bed[1];
+        int fx = head.getX() - foot.getX(), fz = head.getZ() - foot.getZ();
+        Map<WaterLayout.Cell, BlockPos> at = new HashMap<>();
+        for (WaterLayout.Cell cell : layout.cells) {
+            int x = (variant & 1) == 0 ? cell.x : -cell.x, z = (variant & 2) == 0 ? cell.z : 1 - cell.z;
+            at.put(cell, new BlockPos(foot.getX() + z * fx - x * fz, y + cell.y, foot.getZ() + z * fz + x * fx));
+        }
+        BlockPos source = at.get(layout.water());
+        Plan result = new Plan(source, 4 + variant);
+        result.custom = true;
+        for (WaterLayout.Cell cell : layout.before()) {
+            if (cell.kind == WaterBuilder.BREAK) result.scaffold.add(at.get(cell));
+            else result.platform.add(at.get(cell));
+            if (cell.wet) result.wet.add(at.get(cell));
+        }
+        List<Set<BlockPos>> order = WaterLayout.buildOrder(result.platform);
+        Set<BlockPos> blocks = new LinkedHashSet<>(result.platform);
+        result.platform.removeAll(result.scaffold);
+        result.dry.addAll(result.scaffold);
+        for (WaterLayout.Cell cell : layout.after()) {
+            BlockPos pos = at.get(cell);
+            int last = result.after.size() - 1;
+            if (last < 0 || result.after.get(last).kind != cell.kind) {
+                result.after.add(new Stage(cell.kind));
+                last++;
+            }
+            result.after.get(last).cells.put(pos, cell.wet);
+            if (cell.kind == WaterBuilder.PLACE) {
+                blocks.add(pos);
+                result.dry.remove(pos);
+            }
+            if (cell.kind == WaterBuilder.WATER) result.waters.add(pos);
+        }
+        // What you broke at the end goes again, or whatever is in the way when you left everything.
+        Set<BlockPos> removed = new HashSet<>();
+        for (WaterLayout.Cell cell : layout.removed()) removed.add(at.get(cell));
+        for (BlockPos pos : blocks)
+            result.floors.put(pos, removed.isEmpty() ? this.temporary(pos, source) : removed.contains(pos));
+        Set<BlockPos> stairs = null;
+        for (Set<BlockPos> part : order) {
+            boolean small = !result.steps.isEmpty() && part.size() <= STAIR_BLOCKS;
+            if (small && stairs != null) {
+                stairs.addAll(part);
+                continue;
+            }
+            result.steps.add(new Step(result.steps.isEmpty() ? "Build the lowest part" : "Build the next part", part));
+            stairs = small ? part : null;
+        }
+        double x = 0, z = 0;
+        for (BlockPos pos : result.platform) {
+            x += pos.getX() + .5;
+            z += pos.getZ() + .5;
+        }
+        double middleX = x / result.platform.size(), middleZ = z / result.platform.size();
+        result.center = Collections.min(
+                result.steps.get(0).blocks,
+                Comparator.comparingDouble(pos -> pos.squaredDistanceToCenter(middleX, pos.getY(), middleZ)));
         return result;
     }
 
@@ -777,6 +1012,8 @@ public final class WaterHelper extends Module {
     /** {@code built}: blocks already on the suggested spots count as placed, no matter who put them there. */
     private boolean fits(Plan candidate, boolean built) {
         if (!this.open(candidate.source)) return false;
+        // Stairs only when that doesn't put the platform right on top of the defense.
+        if (candidate.stairs && !built && candidate.center.getY() < this.defenseTop + MIN_RISE) return false;
         for (BlockPos floor : candidate.floors.keySet()) {
             if (floor.getY() <= this.defenseTop + 1 || !built && !this.open(floor)) return false;
             BlockPos above = floor.add(0, 1, 0);
@@ -793,19 +1030,26 @@ public final class WaterHelper extends Module {
     private double score(Plan candidate, double toBeat, int cap) {
         BlockPos source = candidate.source;
         double score = 60 - candidate.floors.size() * .3 - (cap - source.getY()) * DEPTH_COST;
-        // A line has to be filled one block at a time, waiting for the water.
-        score -= candidate.line.size();
+        // A line has to be filled one block at a time, waiting for the water. On stairs it runs down by itself.
+        if (!candidate.stairs) score -= candidate.line.size();
         // Defenders build up from the bed, so water off to the side takes them longer to get to.
         score += SIDE_BONUS * Math.min(MIN_ARM, this.bedDistance(source));
         score -= Math.min(30, Math.max(0, candidate.floors.size() - this.blockCount));
         // Coming from the side the line is on your way, standing at the bed it isn't.
-        score -= .5 * Math.hypot(source.getX() + .5 - mc.player.x, source.getZ() + .5 - mc.player.z);
-        // Your own bridge right under the line ends up in the falling water, and it's your way back.
-        for (BlockPos pos : candidate.line) {
-            if (!solid(pos.add(0, -1, 0)) || candidate.platform.contains(pos.add(0, -1, 0))) continue;
-            score -= 25;
-            break;
+        double away = Math.hypot(source.getX() + .5 - mc.player.x, source.getZ() + .5 - mc.player.z);
+        if (candidate.stairs) {
+            // You get to the platform first here, and the water coming off the stairs shouldn't be in your way back.
+            BlockPos center = candidate.center;
+            score += .2 * away - .5 * Math.hypot(center.getX() + .5 - mc.player.x, center.getZ() + .5 - mc.player.z);
+        } else {
+            score -= .5 * away;
         }
+        // Your own bridge right under the line ends up in the falling water, and it's your way back.
+        for (BlockPos pos : candidate.line)
+            if (overBridge(candidate, pos)) {
+                score -= 25;
+                break;
+            }
         // You can't build downwards from a bridge that's already higher.
         if (mc.player.onGround)
             score -= 20 * Math.min(2, Math.max(0, standingOn().getY() - candidate.center.getY()));
@@ -823,6 +1067,21 @@ public final class WaterHelper extends Module {
         Set<BlockPos> columns = this.columns(candidate);
         for (BlockPos half : this.bed) if (!columns.contains(new BlockPos(half.getX(), 0, half.getZ()))) score -= 25;
         return score;
+    }
+
+    private static boolean overBridge(Plan candidate, BlockPos line) {
+        int lowest = candidate.stairs ? candidate.center.getY() : line.getY() - 1;
+        for (int y = line.getY() - 1; y >= lowest; y--) {
+            BlockPos below = new BlockPos(line.getX(), y, line.getZ());
+            if (solid(below) && !candidate.floors.containsKey(below)) return true;
+            if (!candidate.stairs) continue;
+            // It falls off the sides of every step.
+            for (Direction side : SIDES) {
+                BlockPos beside = below.offset(side);
+                if (solid(beside) && !candidate.floors.containsKey(beside)) return true;
+            }
+        }
+        return false;
     }
 
     /** Distance to the closest block (diagonals count as 1), at most {@code limit}. */
@@ -928,16 +1187,50 @@ public final class WaterHelper extends Module {
         List<BlockPos> best = new ArrayList<>();
         int bestWalk = Integer.MAX_VALUE, rise = center.getY() - stand.getY();
         if (rise < 0) return best;
+        if (target.custom) return this.climbCustom(target, stand);
         int out = target.rushed ? 2 : (int) this.size.getInput() + 2;
         for (Direction side : SIDES) {
             BlockPos end = center.add(side.getOffsetX() * out, 0, side.getOffsetZ() * out);
             int walk = Math.abs(end.getX() - stand.getX()) + Math.abs(end.getZ() - stand.getZ());
-            if (walk >= bestWalk || target.line.contains(end.add(0, 1, 0))) continue;
+            if (walk >= bestWalk
+                    || target.floors.containsKey(end.add(0, 1, 0))
+                    || target.floors.containsKey(end.add(0, 2, 0))) continue;
             bestWalk = walk;
             best = staircase(stand, end, walk, rise, side.getOffsetZ() != 0);
         }
         best.removeIf(WaterHelper::solid);
         return best;
+    }
+
+    /** To the closest free spot next to the lowest part, without running through the rest of it. */
+    private List<BlockPos> climbCustom(Plan target, BlockPos stand) {
+        List<BlockPos> best = new ArrayList<>();
+        int bestCost = Integer.MAX_VALUE, rise = target.center.getY() - stand.getY();
+        for (BlockPos pos : target.steps.get(0).blocks) {
+            for (Direction side : SIDES) {
+                BlockPos end = pos.offset(side);
+                if (inTheWay(target, end)) continue;
+                int walk = Math.abs(end.getX() - stand.getX()) + Math.abs(end.getZ() - stand.getZ());
+                if (walk >= bestCost) continue;
+                List<BlockPos> route = staircase(stand, end, walk, rise, side.getOffsetZ() != 0);
+                int cost = walk;
+                for (BlockPos block : route) if (inTheWay(target, block)) cost += 50;
+                if (cost >= bestCost) continue;
+                bestCost = cost;
+                best = route;
+            }
+        }
+        best.removeIf(WaterHelper::solid);
+        return best;
+    }
+
+    /** Standing on this block isn't possible once the layout is there. */
+    private static boolean inTheWay(Plan target, BlockPos pos) {
+        for (int up = 0; up < 3; up++) {
+            BlockPos above = pos.add(0, up, 0);
+            if (target.floors.containsKey(above) || above.equals(target.source)) return true;
+        }
+        return false;
     }
 
     /** The block that carries you, also while you hang over its edge. */
@@ -1023,6 +1316,8 @@ public final class WaterHelper extends Module {
             this.activeSource = this.plan.source;
         boolean flowing = this.activeSource != null;
         if (!flowing && !hasBucket) return;
+        if (this.plan == null && !flowing && !this.autoLayout.isToggled())
+            this.step(0, "No room", "No room for " + this.layout.getSelectedOption());
 
         if (this.plan != null) {
             for (BlockPos pos : this.plan.floors.keySet()) {
@@ -1032,7 +1327,7 @@ public final class WaterHelper extends Module {
                     this.removing = true;
             }
             if (!flowing) this.markBuild();
-            else if (!this.removing && this.markFlow()) this.removing = true;
+            else if (!this.removing && (this.plan.custom ? this.markStages() : this.markFlow())) this.removing = true;
             if (flowing && this.removing) this.finished.add(this.activeSource);
         }
         if (flowing && (this.removing || this.plan == null)) this.markRemovals();
@@ -1055,6 +1350,7 @@ public final class WaterHelper extends Module {
         this.removing = false;
         this.warned = false;
         this.scanIn = 0;
+        this.plan.stage = 0;
         this.plan.climb = this.climb(this.plan);
     }
 
@@ -1126,6 +1422,16 @@ public final class WaterHelper extends Module {
             }
             plan.built = true;
         }
+        boolean scaffold = false;
+        for (BlockPos pos : plan.scaffold) {
+            if (!solid(pos)) continue;
+            scaffold = true;
+            this.mark(pos, RED, true);
+        }
+        if (scaffold) {
+            this.step(plan.steps.size() + offset, "Clear", "Break the red blocks");
+            return;
+        }
         if (this.markTouching()) {
             this.step(plan.steps.size() + offset, "Clear", "Break the red blocks touching the platform");
             return;
@@ -1173,8 +1479,52 @@ public final class WaterHelper extends Module {
         return !missing && !dry;
     }
 
+    /** Everything you did after the water in a recorded layout, in the same order. True when it has spread too. */
+    private boolean markStages() {
+        Plan plan = this.plan;
+        int number = plan.steps.size() + (plan.climb.isEmpty() ? 2 : 3);
+        while (plan.stage < plan.after.size()) {
+            Stage stage = plan.after.get(plan.stage);
+            int left = 0, ready = 0;
+            for (Map.Entry<BlockPos, Boolean> entry : stage.cells.entrySet()) {
+                if (stage.done(entry.getKey())) continue;
+                left++;
+                if (!entry.getValue() || isWater(entry.getKey().add(0, 1, 0))) ready++;
+            }
+            if (left == 0) {
+                plan.stage++;
+                continue;
+            }
+            // Water that never gets there the way it did in the recording: just go on.
+            boolean late = this.unchangedFor(plan.stage * 10000 + left * 100 + ready) > 2 * STUCK_MS;
+            for (Map.Entry<BlockPos, Boolean> entry : stage.cells.entrySet()) {
+                BlockPos pos = entry.getKey();
+                if (stage.done(pos)) continue;
+                boolean now = late || !entry.getValue() || isWater(pos.add(0, 1, 0));
+                if (stage.kind == WaterBuilder.PLACE) now &= attached(pos);
+                this.mark(pos, stage.color(), now);
+            }
+            this.step(number + plan.stage, "Water", ready == 0 && !late ? "Wait for the water" : stage.text());
+            return false;
+        }
+        int dry = 0;
+        for (BlockPos pos : plan.wet) if (solid(pos) && !isWater(pos.add(0, 1, 0))) dry++;
+        if (dry == 0 || this.unchangedFor(plan.stage * 10000 + dry) > STUCK_MS) return true;
+        this.step(number + plan.stage, "Wait", "Wait for the water");
+        return false;
+    }
+
+    private long unchangedFor(int state) {
+        if (state != this.flowState) {
+            this.flowState = state;
+            this.flowSince = System.currentTimeMillis();
+        }
+        return System.currentTimeMillis() - this.flowSince;
+    }
+
     /** The water is at the end of the line. */
     private boolean filled() {
+        if (this.plan.stage < this.plan.after.size()) return false;
         List<BlockPos> line = this.plan.line;
         for (BlockPos pos : line) if (!solid(pos) || !isWater(pos.add(0, 1, 0))) return false;
         return true;
@@ -1190,11 +1540,7 @@ public final class WaterHelper extends Module {
         while (solid(line.get(i)) && isWater(line.get(i).add(0, 1, 0))) i++;
         BlockPos pos = line.get(i);
         boolean wet = isWater(pos.add(0, 1, 0)), there = solid(pos);
-        int state = i * 4 + (wet ? 2 : 0) + (there ? 1 : 0);
-        if (state != this.flowState) {
-            this.flowState = state;
-            this.flowSince = System.currentTimeMillis();
-        }
+        long unchanged = this.unchangedFor(i * 4 + (wet ? 2 : 0) + (there ? 1 : 0));
         if (wet) {
             BlockPos blocker = this.blocker(i);
             if (blocker != null) {
@@ -1220,7 +1566,7 @@ public final class WaterHelper extends Module {
             this.mark(pos, RED, true);
             return "Break the red block";
         }
-        if (System.currentTimeMillis() - this.flowSince > STUCK_MS) {
+        if (unchanged > STUCK_MS) {
             this.mark(previous, RED, true);
             return "Water is stuck: break the red block and put it back";
         }
@@ -1241,7 +1587,10 @@ public final class WaterHelper extends Module {
     private void step(int number, String info, String text) {
         int total = this.plan == null
                 ? 0
-                : this.plan.steps.size() + (this.plan.climb.isEmpty() ? 2 : 3) + (this.plan.line.isEmpty() ? 0 : 1);
+                : this.plan.steps.size()
+                        + (this.plan.climb.isEmpty() ? 2 : 3)
+                        + (this.plan.line.isEmpty() ? 0 : 1)
+                        + this.plan.after.size();
         this.stepInfo = info;
         this.step = (total == 0 ? "" : "§7" + Math.min(number, total) + "/" + total + " ") + "§f" + text;
     }
@@ -1310,18 +1659,15 @@ public final class WaterHelper extends Module {
 
     @SubscribeEvent
     public void onRenderTick(RenderTickEvent event) {
-        if (event.phase != Phase.END
-                || !Utils.nullCheck()
-                || mc.screen != null
-                || this.world != mc.world
-                || !this.stepText.isToggled()
-                || this.step.isEmpty()) return;
+        if (event.phase != Phase.END || !Utils.nullCheck() || mc.screen != null || this.world != mc.world) return;
         Window window = new Window(mc);
-        mc.textRenderer.drawWithShadow(
-                this.step,
-                window.getWidth() / 2F - mc.textRenderer.getWidth(this.step) / 2F,
-                window.getHeight() / 2F + 30,
-                -1);
+        float x = window.getWidth() / 2F, y = window.getHeight() / 2F + 30;
+        if (this.stepText.isToggled()) drawCentered(this.step, x, y);
+        drawCentered(this.prompt, x, y + 12);
+    }
+
+    private static void drawCentered(String text, float x, float y) {
+        if (!text.isEmpty()) mc.textRenderer.drawWithShadow(text, x - mc.textRenderer.getWidth(text) / 2F, y, -1);
     }
 
     // ---------------------------------------------------------------- helpers
@@ -1350,7 +1696,7 @@ public final class WaterHelper extends Module {
         return material.blocksMovement() && !material.isReplaceable();
     }
 
-    private static boolean isWater(BlockPos pos) {
+    static boolean isWater(BlockPos pos) {
         return mc.world.getBlockState(pos).getBlock().getMaterial() == Material.WATER;
     }
 
@@ -1358,10 +1704,23 @@ public final class WaterHelper extends Module {
         return SharedBlockHighlightCache.isWaterSource(mc.world.getBlockState(pos));
     }
 
-    private static final class Plan {
+    static final class Plan {
         final BlockPos source;
-        /** Which half of the bed it's centered on. */
+        /** Which half of the bed it's centered on and whether it has stairs, or how a recorded layout is turned. */
         final int half;
+
+        boolean stairs;
+        /** Recorded: everything is in {@link #platform}, and what comes after the water in {@link #after}. */
+        boolean custom;
+
+        final List<Stage> after = new ArrayList<>();
+        int stage;
+        /** Blocks the water ran over in the recording. */
+        final Set<BlockPos> wet = new HashSet<>();
+        /** Only there to place others against, gone before the water. */
+        final Set<BlockPos> scaffold = new LinkedHashSet<>();
+        /** Sources after the first one. */
+        final Set<BlockPos> waters = new HashSet<>();
 
         /** What the water flows over from the source to the bed. Empty when the water sits above the bed. */
         final List<BlockPos> line = new ArrayList<>();
@@ -1388,6 +1747,43 @@ public final class WaterHelper extends Module {
         Plan(BlockPos source, int half) {
             this.source = source;
             this.half = half;
+        }
+
+        int top() {
+            int top = this.source.getY();
+            for (BlockPos pos : this.floors.keySet()) top = Math.max(top, pos.getY());
+            return top;
+        }
+
+        /** How much of it is there already, 0 to 1. */
+        double built() {
+            int count = 0;
+            for (BlockPos pos : this.floors.keySet()) if (solid(pos)) count++;
+            return (double) count / this.floors.size();
+        }
+    }
+
+    /** Things of the same kind you did in a row after the water; true = the water has to be above it first. */
+    private static final class Stage {
+        final int kind;
+        final Map<BlockPos, Boolean> cells = new LinkedHashMap<>();
+
+        Stage(int kind) {
+            this.kind = kind;
+        }
+
+        boolean done(BlockPos pos) {
+            return this.kind == WaterBuilder.WATER ? isSource(pos) : solid(pos) == (this.kind == WaterBuilder.PLACE);
+        }
+
+        int color() {
+            return this.kind == WaterBuilder.WATER ? BLUE : this.kind == WaterBuilder.BREAK ? RED : ORANGE;
+        }
+
+        String text() {
+            return this.kind == WaterBuilder.WATER
+                    ? "Place the water"
+                    : this.kind == WaterBuilder.BREAK ? "Break the red blocks" : "Place the orange blocks";
         }
     }
 

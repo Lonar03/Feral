@@ -64,6 +64,11 @@ public final class BuilderPlacer {
     private double speed = 60.0;
     private double smoothingScale = 1;
     private World returnWorld;
+    /** Player ticks when the aim had to stay. */
+    private int keptAt = -2;
+
+    private float[] sent;
+
     public boolean swing = true;
     /** placement found this tick (null = target not reachable/visible) */
     public Placement current;
@@ -92,6 +97,10 @@ public final class BuilderPlacer {
     /** Update the placement once per PreUpdate; returns true only after a successful use. */
     public boolean tick(
             BlockPos target, int waitToPlace, SlotPicker slots, float accuracy, Float gridYaw, BooleanSupplier clear) {
+        if (this.keepsAim()) {
+            this.pause(target);
+            return false;
+        }
         boolean cooling = this.waitTicks > 0;
         int slot = target == null ? -1 : slots.pick();
         if (slot < 0) {
@@ -158,7 +167,7 @@ public final class BuilderPlacer {
         return isPlacementHit(hit, target) ? new Placement(hit.getPos(), hit.face, angles[0], angles[1]) : null;
     }
 
-    private static float[] anglesTo(Vec3d eyes, Vec3d point) {
+    public static float[] anglesTo(Vec3d eyes, Vec3d point) {
         double dx = point.x - eyes.x, dy = point.y - eyes.y, dz = point.z - eyes.z;
         return new float[] {
             (float) (Math.atan2(dz, dx) * 180.0 / Math.PI - 90.0),
@@ -210,6 +219,24 @@ public final class BuilderPlacer {
         }
     }
 
+    /** Keep looking where the server last saw you look, until this tick's movement is sent. For before the player update. */
+    public void keepAim() {
+        this.keptAt = mc.player.ticks;
+    }
+
+    private boolean keepsAim() {
+        // The player update itself already counts as the next one.
+        return mc.player != null && mc.player.ticks - this.keptAt >= 0 && mc.player.ticks - this.keptAt <= 1;
+    }
+
+    /** Turn to these angles without placing anything. */
+    public void turn(float yaw, float pitch) {
+        if (this.waitTicks > 0) this.waitTicks--;
+        this.current = null;
+        this.releaseSneak();
+        this.send(step(RotationUtils.serverRotations, yaw, pitch, this.speed * this.smoothingScale));
+    }
+
     /** Turn towards a point or block without placing anything. */
     public void aim(Vec3d point) {
         float[] angles = anglesTo(mc.player.getEyePosition(1.0F), point);
@@ -230,12 +257,14 @@ public final class BuilderPlacer {
         }
         float[] server = RotationUtils.serverRotations;
         float yaw = mc.player.yaw, pitch = mc.player.pitch;
-        if (Math.abs(MathHelper.wrapDegrees(server[0] - yaw)) < 1.0F && Math.abs(server[1] - pitch) < 1.0F) {
+        if (!this.keepsAim()
+                && Math.abs(MathHelper.wrapDegrees(server[0] - yaw)) < 1.0F
+                && Math.abs(server[1] - pitch) < 1.0F) {
             this.rotating = false;
             return;
         }
         float[] next = step(server, yaw, pitch, this.speed * this.smoothingScale);
-        if (next[0] == server[0] && next[1] == server[1]) {
+        if (!this.keepsAim() && next[0] == server[0] && next[1] == server[1]) {
             this.rotating = false;
         } else {
             this.send(next);
@@ -277,6 +306,13 @@ public final class BuilderPlacer {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onReturnTick(PreUpdateEvent event) {
         if (this.returnWorld == null || Utils.isLocalPlayerSubUpdate()) return;
+        // Stopped this tick, that rotation is our own.
+        RotationHelper helper = RotationHelper.get();
+        if (this.returnWorld == mc.world
+                && helper.isActive()
+                && this.sent != null
+                && helper.getServerYaw() == this.sent[0]
+                && helper.getServerPitch() == this.sent[1]) return;
         if (this.returnWorld != mc.world
                 || mc.player == null
                 || RotationHelper.get().isActive()) {
@@ -324,6 +360,8 @@ public final class BuilderPlacer {
     }
 
     private void send(float[] rotation) {
+        if (this.keepsAim()) rotation = RotationUtils.serverRotations;
+        this.sent = new float[] {rotation[0], RotationUtils.clampPitch(rotation[1])};
         aimPlacement(rotation);
         this.rotating = true;
     }

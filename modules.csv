@@ -166,6 +166,18 @@ Random clicks [off]: Random left/right clicks
 Swap item [off]: Switches hotbar slot
 Spin [None]: Turns your view Random / Right / Left; Randomize delta [on] = random turn amount, Randomize pitch [on] = also looks up/down
 Minimum / Maximum delay ticks [10 / 80]: Random wait between actions",
+Player,Auto Aim,"Aims your bow and fishing rod for you: predicts where the target will be when the projectile lands (movement, jumps, ping, terrain). Hold right click with a bow and it aims silently and releases by itself once the shot should hit, also lobbed over cover. Rod: casts when it should hit and reels in on a hit",High,"Silent rotations while your camera looks elsewhere, turning up to 40 degrees per tick (60 in Close Range). Releasing exactly when the shot lines up and unusually high accuracy, also on targets behind cover. Automatic rod: instant swap, cast and swap back every time","Weapons > Bow [on] / Rod [on]: What it aims
+FOV [8 degrees, 1-360]: Max angle between your crosshair and the target
+Range [80 blocks]: Max distance to a target
+Targets > Players [on] / Teammates [off] / Invisible [off]: Who it aims at
+Bow Flight [1.5 s]: Longest arrow flight it plans (higher = longer and higher shots)
+Close Range [off] + Close Range Distance [6 blocks]: Shoots with a part-drawn bow (8 ticks instead of 20) at targets this close
+Minimum Confidence [40%]: How sure the prediction has to be. Higher = fewer, safer shots
+Rod Mode [Manual]: Manual = only while you hold the rod; Automatic = swaps from your sword to the rod, casts and swaps back
+Minimum / Maximum Rod Range [2.8 / 4.5 blocks] (Automatic): Distance to use the rod at
+Cooldown [0.5 s]: Wait between automatic rod casts
+Automatic Conditions > Not whilst holding left / Not whilst holding right / Holding weapon / Opponent looking [all on]: When the automatic rod may be used (Opponent looking = only if they roughly face you)
+Visualise [off]: Shows the aim point and predicted path",Ported from Hard by Tnop. Visible targets go before hidden ones. Trajectories follows its silent aim
 Player,Auto Jump,Jumps automatically right as you'd walk off the edge of a block (edge jump),OK,Legit (frame-perfect edge jumps every time is the only tell),No settings,
 Player,Auto Swap,"When your block stack runs out while placing, switches to the next hotbar slot with matching blocks",Low,Instant slot switch on the exact tick the stack empties (inventory timing),"Allowed types [Exact]: What counts as the same blocks: Exact (same block + color), Variants (same block any color), Full (any full block), Any (any non-interactable block)
 Swap on RMB [on]: Only swaps while right click is held or a right click was sent in the last 250 ms (blocks placed by Scaffold, Tower, Clutch... count)
@@ -214,15 +226,13 @@ FOV [180]: Only beds inside this angle
 Range [4.5 blocks]: Reach to the block it mines
 Smoothing [30%]: Smooths the rotation onto the block (0 = snap)
 Break near block [on]: If the bed is covered, mines the block in the way first (otherwise only exposed beds)
-Only necessary rotations [off]: No silent aim; mines through packets and only rotates in the dig packets (Raven bS 17's way)
-Ground spoof [off]: Claims to be on ground while mining (full speed in the air; flags)
 Prioritize manual break [off]: Your own left click mining comes first
 Pause on exception items [off] + Exception items: Stops while holding these items
 Break exposed bed with exception item [on]: Still breaks a bed you can see directly while holding an exception item
 Prioritize KillAura [off]: Lets KillAura run first when it has a target
 Swap > Swap to tools [on] / Switch back when done [on] / Override swap back [on]: Uses the best tool and returns your slot (scrolling changes the return slot)
 Render block outline [on] + Outline color: Outlines the block being mined
-Visualise [off]: Shows the aim point","Lizzie's version via Meower (+ Raven bS 17's Only necessary rotations and Ground spoof). Commits to a straight tunnel out from the bed so walking/strafing doesn't restart it, sees through fire/lava/water, only attacks once the silent aim really lands on the block."
+Visualise [off]: Shows the aim point","Lizzie's version via Meower, targeting reworked by Tnop to match Hard. Picks the straight line to the bed that should be fastest to break (tools, break delay and progress on the current block count), ignores water and fire, passes through entities and only attacks once the silent aim really lands on the block. Waits for KillAura targets, Clutch and AutoBlockin's key"
 Player,Bridge Assist,Auto-sneaks when your next step is predicted to leave block support,Low-Med,Consistent automatic sneak timing,"Min delay [2 ticks] / Max delay [3 ticks]: Inclusive range for how long sneak persists after the edge check
 Offset [100%]: How much of the player's footprint counts as support
 Align [on]: Blocks misaligned right clicks at a diagonal edge
@@ -352,18 +362,21 @@ Extend [on]: Uses Auto swap to place up to 3 support blocks when there is no nea
 Pause on exception items [off] / Exception items: Doesn't act while you hold one of these items
 Swap > Auto swap [on]: Switches to the sponge (and support blocks) by itself
 Swap > Switch back when done [on]: Switches back to your old slot afterwards",Made by Tnop.
-Player,Water Helper,"Bed Wars: shows step by step how to water an enemy bed, as high as the map allows. Green = the way up from where you stand, orange = place this, red = break this, blue = where the water goes. Filled = now, outline = later. Only shows the current step, with a short text under the crosshair. Needs a water bucket in the hotbar. With Automatic on it does the work itself: once you're within 9 blocks of the spot and let go of the keys, it walks, bridges, places, waters and removes everything again","OK (overlay only), Med-High (Automatic)","Overlay: client-side, only renders. Automatic: silent rotations (Bed Defense placer), many placements and breaks in a row, walking in other directions than you look (movement fix). Sneaks at edges like Bridge Assist. Local Grim: a few small Simulation flags in flowing water, RotationPlace when placing at a very sharp angle","Layout [Auto]: Above bed = platform right over the bed; Line to bed = water 7-14 blocks to the side with a line to a platform over the bed; Auto = above when you're at the bed or low on blocks, the line when you come from the side or there's a roof
+Player,Water Helper,"Bed Wars: shows step by step how to water an enemy bed, as high as the map allows. Green = the way up from where you stand, orange = place this, red = break this, blue = where the water goes. Filled = now, outline = later. Only shows the current step, with a short text under the crosshair. Needs a water bucket in the hotbar. With Automatic on (hidden from the GUI for now, not finished) it does the work itself: you get to the platform yourself, then press the take over key and it builds, waters and removes everything again","OK (overlay only), Med-High (Automatic)","Overlay: client-side, only renders. Automatic: silent rotations (Bed Defense placer), many placements and breaks in a row, walking in other directions than you look (movement fix). One short sneak per block at an edge while bridging, hardly any while removing. Local Grim: 0 flags in the last 20 runs, earlier a few FastBreak (next to falling water) and small Simulation flags in flowing water, RotationPlace when placing at a very sharp angle","Auto layout [on]: picks Above bed, Line or Stairs by itself. Off = use the Layout slider
+Layout [Above bed] (Auto layout off): Above bed = platform right over the bed; Line to bed = water 7-14 blocks to the side with a flat line to a platform over the bed; Stairs to bed = same but one block down per step, needs a lot of height, the water runs down by itself; plus every layout you recorded
+Manage layouts: window with previews to pick, record, rename, duplicate and delete your own layouts (feral/waterhelper.json)
 Platform size [5 wide]
 Enemy support blocks [3]: how many blocks an enemy may place to get a sponge close
-Automatic [off]: your own keys and clicks always go first, KillAura targets pause it. Stops with a chat message when it's done or can't go on
+Automatic [off]: your own movement keys, clicks, hotbar keys and scrolling stop it, so does a KillAura target. Press the take over key again to go on. Stops with a chat message when it's done or can't go on
+Take over key [H] (Automatic): works once you're at the platform, the text under the crosshair says when
 Place delay [2 ticks] (Automatic)
-Small platform when enemy within [12m, can be off] (Automatic): an enemy that close switches to a 5-block cross over the bed
+Small platform when enemy within [12m, can be off] (Automatic): an enemy that close switches to a 5-block cross over the bed. Not with a recorded layout
 Height above bed [25]: only when the map's build limit isn't known (.setmaxbuild)
 Auto update [30s]: looks for a better spot when blocks changed, never moves a build you've started
 Update key: new spot right now, also mid-build
 Step text [on]
 Mark all sponge spots [off]: also red for blocks you didn't place
-Include own bed [off]","Marks blocks touching the platform red before the water (they stop it from falling). Starts over from where you stand when the water is removed. Warns in chat when a block ends up in sponge range of your water, or something blocks the spot. Automatic can't build downwards: come in at the height of the platform or lower. Not tested on Hypixel"
+Include own bed [off]","Marks blocks touching the platform red before the water (they stop it from falling). Starts over from where you stand when the water is removed. Warns in chat when a block ends up in sponge range of your water, or something blocks the spot. Automatic can't build downwards: come in at the height of the platform or lower. Recording: give it a name, go up over a bed, Ctrl+R, place blocks and water, break what has to go again, Ctrl+R. It's built in the same order on any map, as high as possible, turned or mirrored to the side you're on. Break nothing after the water and it removes what's in sponge range or over the bed by itself. Hypixel: placing works, broken blocks came back (2026-12-14). Since then it keeps looking at a block until the packet after the break, like BedAura, not tested there yet"
 Network,Backtrack,"Delays incoming packets while a target is near, so you keep seeing (and hitting) them where they were a moment ago",Dead (bans),"Delaying inbound packets also delays transactions/keepalives; Grim/Hypixel see you lagging behind and compensate themselves, so there's no gain, only lag flags","Delay [150 ms]: How long incoming packets get held
 Distance (min) [2.7] / Distance (max) [5]: Only active while the target's real position is in this range
 Cooldown [0 s = off]: Wait after it stops before it can start again
@@ -397,7 +410,7 @@ Network,Limbo,Sends an invalid use-item packet so Hypixel sends you to Limbo,OK,
 Render,Anti Debuff,Removes the blindness and nausea screen effects,OK (Low with side effects),"Client-side. Remove side effects makes the game think the effect isn't there at all, so you can sprint while blind, which the server can see (Grim Sprint check)","Remove blindness [on] / Remove nausea [on]: Which effects get hidden
 Remove side effects [off]: Also removes the gameplay part (sprinting while blind)",
 Render,AntiInvis,Renders invisible players semi-transparent so you can see them,OK,Client-side,Opacity [50%]: How visible invisible players are,Players only (not mobs).
-Render,Arrows,"Arrows in a circle around your crosshair pointing at other players, with distance",OK,Client-side,"Arrow [Caret]: Caret / Greater than / Triangle shape
+Render,Arrows,"Arrows in a circle around your crosshair pointing at other players, with distance. Only during games (not in lobbies or while waiting). With Bed Wars' BedTracker on it shows the players near your bed instead",OK,Client-side,"Arrow [Caret]: Caret / Greater than / Triangle shape
 Circle radius [50]: Distance of the arrows from the crosshair
 Range [200 blocks]: Max player distance shown
 Font [Crafty Girls]: Font of the distance text
@@ -407,7 +420,11 @@ Render friends (green) [on] / Render enemies (red) [on]: Show players marked in 
 Render distance [on]: Distance text under each arrow
 Render only offscreen [off]: Only for players you can't see on screen
 Sscale [1.0]: Arrow size (spelled like this in the GUI)
-Tilt arrow [off]: Tilts the arrow circle with your camera",
+Tilt arrow [off]: Tilts the arrow circle with your camera
+BedTracker (only with Bed Wars > BedTracker on) > Arrows shown [All]: All = everyone in range; Incoming = only enemies inside the alert range of your bed; Closest = those plus the one closest to your bed
+BedTracker > Distance reference [Both]: Distance From me (m), From bed (b, only for the enemy closest to it) or Both
+BedTracker > Distance text scale [0.8] / Dynamic color [on] (text color by distance) / Blink when close [on] (blinks red when incoming)
+BedTracker > Arrow above incoming [1.0, 0 = off]: Blinking arrow above enemies near your bed, visible through walls",
 Render,Barrier Vis,Makes barrier blocks visible,OK,Client-side,No settings,Needed the BlockModelDefinitions mixin.
 Render,BedESP,"Highlights beds through walls, shows which sides are exposed and what the defense is made of",OK,Client-side,"Color mode [Static] + Theme / Color / Color 2 / Gradient speed: Bed highlight colors (Static, Gradient between 2 colors, Rainbow, Theme)
 Range [10]: Search radius in blocks
@@ -554,7 +571,7 @@ Only when holding [on]: Only while holding a projectile
 Add player velocity [off]: Adds your own movement to the arrow (like 1.9+; 1.8 doesn't, so keep off)
 Items > Splash potions / Fishing rod / Snowballs / Eggs / Ender pearl [on]: Which held items get a path (bows and XP bottles always do)
 Items > Fireball / Fireball (Thrown) / Pearl (Thrown) / Arrow (Thrown) [on], Fireball (Enemy) / Pearl (Enemy) / Arrow (Enemy) [off]: Which projectiles get a path (thrown = already flying)
-Enable depth (bow) [off] (Arrow (Enemy)): Enemy bow lines are hidden behind blocks",
+Enable depth (bow) [off] (Arrow (Enemy)): Enemy bow lines are hidden behind blocks","Uses Auto Aim's silent rotations, and hides its own bow line while Auto Aim draws one"
 Render,Xray,Highlights chosen ores/blocks near you through walls,Low,Client-side; only suspicious mining paths show. Hypixel obfuscates ores in many modes (fake ores),"Range [20] / Rate [0.5 s]: Scan radius and how often it rescans
 Coal / Diamond / Emerald / Gold / Iron / Lapis / Obsidian / Redstone / Spawner [all on]",
 World,Anti Bot,Marks Watchdog bots and NPCs as bots so combat/render modules ignore them,OK,Not a cheat,"Delay (spawn) [off, 0.5-15 s]: Players that just joined the world count as bots for this long
@@ -575,7 +592,7 @@ Minigames,AutoGG,"Says gg (and optionally a second message) when a game ends, an
 Send first message [on] + First message [gg] + First delay [0 ms]
 Send second message [off] + Second message [<3] + Second delay [0 ms]
 Auto GL > GL enabled [off] / GL random message [off] / GL message [glhf] / Send at [5 s] (countdown second it's sent at)",
-Minigames,Bed Wars,"Bed Wars helpers: enemy purchase alerts (seen in their hands), magic milk timer, build-height HUD, armor reminder on respawn",OK,Client-side (map comes from the /locraw Feral already sends on join; wool recolor is client-side rendering only),"Remove game id [off]: Hides the game/server id line on the scoreboard (for recording)
+Minigames,Bed Wars,"Bed Wars helpers: enemy purchase alerts (seen in their hands), magic milk timer, build-height HUD, armor reminder on respawn, BedTracker (warns when enemies come near your bed)",OK,"Client-side, except BedTracker's Alert teammates, which sends chat messages by itself (map comes from the /locraw Feral already sends on join; wool recolor is client-side rendering only)","Remove game id [off]: Hides the game/server id line on the scoreboard (for recording)
 Target unicorn [off]: Lets KillAura target the Dream unicorn mount in-game
 Magic milk timer [on]: Timer for your magic milk
 Own diamond gen [on]: HUD with the diamonds on the generator(s) closest to your base (both in 3s/4s when there are two, as L and R). Out of sight it keeps the last count with the diamonds that should have spawned since; back in range it shows what was taken (red) and spawned (green)
@@ -587,9 +604,16 @@ Bow / Diamond armor / Dream defender / Knockback stick / Magic milk / Obsidian /
 Ignore teammates [off]: No alerts for teammates; Should ping [on]: plays a ping with alerts
 Instant shop [on]: Shop clicks are sent as middle clicks so items buy instantly (not while holding shift)
 Whitelist own bed [on]: Bed modules skip your own bed while you are near your spawn
+Font: Font of the HUD boxes
 Closest enemy [1, up to 10, can be off]: HUD with the closest enemies
 Dragon [on]: Ender dragon distance HUD and highlights
-Render time warp [on]: Marks the spot where you threw your Time Warp Pearl",
+Render time warp [on]: Marks the spot where you threw your Time Warp Pearl
+BedTracker > Enabled [off]: Tracks enemies around your own bed, its HUD replaces the closest enemy box
+BedTracker > Alerts [on] / Alerts range [48 blocks] / Alerts sound [None] / Alerts frequency [5 s] / Prefix [on]: Chat message only you see when an enemy is within range of your bed
+BedTracker > Alert teammates [Team chat]: Sends callouts like ""Red incoming"" or ""Red getting close to our bed!"" to Team chat (/ac), Party chat (/pc), None, or Me alone
+BedTracker > Ranked BedWars [off]: For ranked Bed Wars, where the scoreboard and teams work differently
+BedTracker > Toggle HUD [on] / Background opacity [47%] / Distance only when alerted [off]: Box with the enemy closest to your bed. ""Bed:"" is green, yellow (more attackers than defenders) or red (no defenders)
+BedTracker > Closest enemy after bed gone [on]: Goes back to the closest enemy box once your bed is destroyed","BedTracker by Tnop. It only knows enemies your client has loaded, and shows ""out of render"" when the bed isn't"
 Minigames,Bridge Info,"The Bridge (solos): HUD with your opponent's name, your/their distance to the goal and your block count",OK,Client-side,Edit position,
 Minigames,Duels Stats,"When an opponent joins a duel, fetches their wins/losses/WLR/winstreak from the Hypixel API and shows a threat level",OK,"Client-side (API calls go to Hypixel's API, not the game server)","Mode [OVERALL]: Which duel mode's stats to fetch (BRIDGE, UHC, SKYWARS, CLASSIC, SUMO, OP)
 Send ign on join [off]: Prints ""Opponent found: name""

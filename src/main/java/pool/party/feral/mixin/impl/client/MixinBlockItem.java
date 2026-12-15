@@ -36,6 +36,9 @@ public abstract class MixinBlockItem {
         if (placed && world.isClient && defense != null && defense.isRecording()) {
             defense.recordPlacedBlock(world, player, pos, state.getBlock());
         }
+        if (placed && world.isClient && ModuleManager.waterHelper != null) {
+            ModuleManager.waterHelper.recordPlacedBlock(player, pos);
+        }
         return placed;
     }
 }
