@@ -25,6 +25,7 @@ import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.player.BedAura;
 import pool.party.feral.module.impl.player.FastMine;
 import pool.party.feral.platform.ornithe.ForgeEvents;
+import pool.party.feral.utility.RenderInventory;
 
 @Mixin(ClientPlayerInteractionManager.class)
 public class MixinPlayerControllerMP {
@@ -33,6 +34,19 @@ public class MixinPlayerControllerMP {
 
     @Unique
     private BlockState feral$fastMineTargetState;
+
+    // Render callbacks can also click menus or use items between two client ticks.
+    @Inject(method = "clickSlot", at = @At("RETURN"))
+    private void feral$afterClickSlot(CallbackInfoReturnable<ItemStack> cir) {
+        RenderInventory.invalidate();
+    }
+
+    @Inject(
+            method = {"useBlock", "useItem", "finishMiningBlock", "interactEntity", "interactEntityAt"},
+            at = @At("RETURN"))
+    private void feral$afterItemInteraction(CallbackInfoReturnable<Boolean> cir) {
+        RenderInventory.invalidate();
+    }
 
     @Inject(
             method = {"startMiningBlock", "tickBlockMining"},

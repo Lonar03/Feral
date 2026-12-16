@@ -237,6 +237,12 @@ Only while sneaking [off]: Requires holding Sneak while moving
 Pre place [off]: Silently aims at a nearby placement face. Yields to other modules' aim while edge protection follows your actual movement
 Fast place [off]: Lowers the right-click delay while bridging (same checks as above, block in hand), so Fast Place can stay off otherwise
 Fast place delay [1 tick, 0-3]: Right-click delay while bridging (vanilla = 4)",
+Player,Chest Manager,Scroll up to deposit / down to steal. Scroll the opposite way once to stop and again to reverse.,Low-Med,Uses shift-clicks in chest windows.,"Deposit / Steal > Delay [1 tick] and Randomization [10%]: Independent timing per direction. Zero delay moves all eligible stacks in one tick
+Deposit > Hotbar [on]: Include hotbar stacks first
+Deposit / Steal > Close after use [off]: Close the same chest 150 ms after the last transfer, even with Keep Inventory
+Filter > Ores only [on]: Move ores and resources. Turn off to use a shared or separate blacklist [None]
+Bypass key [unbound]: Hold while scrolling to ignore item filters for that pass
+Remember outside chest [on] / Remember time [1200 ms]: Replay the last gameplay scroll after opening a chest",ScrollChest
 Player,Clutch,"While you hold the key (or automatically when you'd fall far), aims at a nearby block and places blocks under you to save you",Med,"Rotation snap to the placement + snap back, place timing mid-fall (Scaffold-like checks)","Reach [4.5 blocks]: How far away the block it builds from can be
 Speed [8] / Snapback Speed [12]: Rotation speed toward the block / back to where you looked (0-100)
 Max distance [10 blocks]: Max blocks it places per clutch (0 = unlimited)

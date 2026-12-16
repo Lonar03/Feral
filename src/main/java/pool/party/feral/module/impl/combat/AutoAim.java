@@ -212,7 +212,10 @@ public final class AutoAim extends Module {
         }
         // Give the tab list two seconds to populate. Only request a measurement
         // when a supported item is in hand or automatic rod casting is available.
-        if (this.autoPing.isToggled() && this.leads.getFallbackPingTicks() >= 40 && this.canOperate()) {
+        if (this.autoPing.isToggled()
+                && this.leads.getFallbackPingTicks() >= 40
+                && this.canOperate()
+                && PingHelper.canRefresh()) {
             if (this.bow.isToggled() && isBow(this.player.getItemInHand())
                     || this.rod.isToggled() && (this.holdingRod() || this.rodMode.is(1) && findRodSlot() >= 0)) {
                 PingHelper.refreshIfNeeded();
@@ -258,8 +261,8 @@ public final class AutoAim extends Module {
 
         boolean canCast = this.rodState == RodState.READY && this.player.fishingBobber == null;
         if (automatic && (!holdingRod && canCast || holdingRod && !this.swappedToRod)) {
-            int sword = this.findSwordSlot();
-            if (sword < 0 || !holdingRod && findRodSlot() < 0) {
+            int sword = this.findSwordForRod(holdingRod);
+            if (sword < 0) {
                 if (!holdingRod) this.changeTarget(null);
                 return;
             }
@@ -756,11 +759,17 @@ public final class AutoAim extends Module {
         return Utils.findHotbarSlot(AutoAim::isRod);
     }
 
-    private int findSwordSlot() {
+    private int findSwordForRod(boolean hasRod) {
         ItemStack held = this.player.getItemInHand();
-        return held != null && held.getItem() instanceof SwordItem
-                ? this.player.inventory.selectedSlot
-                : Utils.findHotbarSlot(stack -> stack != null && stack.getItem() instanceof SwordItem);
+        int sword = held != null && held.getItem() instanceof SwordItem ? this.player.inventory.selectedSlot : -1;
+        for (int i = 0; i < 9; i++) {
+            ItemStack stack = this.player.inventory.getItem(i);
+            if (stack == null) continue;
+            if (sword < 0 && stack.getItem() instanceof SwordItem) sword = i;
+            if (isRod(stack)) hasRod = true;
+            if (hasRod && sword >= 0) return sword;
+        }
+        return -1;
     }
 
     private void restoreSlot() {

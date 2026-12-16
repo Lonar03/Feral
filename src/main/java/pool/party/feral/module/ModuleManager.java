@@ -94,6 +94,7 @@ import pool.party.feral.module.impl.player.AutoToss;
 import pool.party.feral.module.impl.player.BedAura;
 import pool.party.feral.module.impl.player.BedDefense;
 import pool.party.feral.module.impl.player.BridgeAssist;
+import pool.party.feral.module.impl.player.ChestManager;
 import pool.party.feral.module.impl.player.Clutch;
 import pool.party.feral.module.impl.player.Cobweb;
 import pool.party.feral.module.impl.player.DelayRemover;
@@ -343,6 +344,7 @@ public class ModuleManager {
         this.addModule(new AutoLadder());
         this.addModule(autoSwap = new AutoSwap());
         this.addModule(new BridgeAssist());
+        this.addModule(new ChestManager());
         this.addModule(new Clutch());
         this.addModule(autoTool = new AutoTool());
         this.addModule(bedAura = new BedAura());

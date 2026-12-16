@@ -27,6 +27,7 @@ import pool.party.feral.module.setting.impl.DescriptionSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockUtils;
+import pool.party.feral.utility.RenderInventory;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.RotationUtils;
 import pool.party.feral.utility.Utils;
@@ -288,6 +289,7 @@ public class WoolWars extends Module {
     }
 
     private DyeColor getTeamWoolColor() {
+        if (RenderInventory.isRendering()) return RenderInventory.woolColor();
         int slot = Utils.findHotbarSlot(stack -> stack != null
                 && stack.getItem() instanceof BlockItem
                 && ((BlockItem) stack.getItem()).getBlock() == Blocks.WOOL);

@@ -1,7 +1,8 @@
 package pool.party.feral.module.impl.player;
 
-import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -321,7 +322,7 @@ public class InvManager extends Module {
             Phase nextPhase = openingPreview ? Phase.ARMOR : this.phase;
             int nextSlot = openingPreview ? 0 : this.scan;
             long nextProcessed = openingPreview ? 0L : this.processed;
-            if (nextPhase == Phase.ARMOR && !equipArmor) {
+            if (nextPhase == Phase.ARMOR && (!equipArmor || nextSlot >= 4)) {
                 nextPhase = Phase.HOTBAR;
                 nextSlot = 0;
                 nextProcessed = 0L;
@@ -569,11 +570,19 @@ public class InvManager extends Module {
         private static boolean sameMergeTags(ItemStack first, ItemStack second) {
             // InvManagerv1 compares the visible name and ordered enchantments.
             if (!first.getHoverName().equals(second.getHoverName())) return false;
-            List<Map.Entry<Integer, Integer>> firstEnchantments =
-                    new ArrayList<>(EnchantmentHelper.getEnchantments(first).entrySet());
-            List<Map.Entry<Integer, Integer>> secondEnchantments =
-                    new ArrayList<>(EnchantmentHelper.getEnchantments(second).entrySet());
-            return firstEnchantments.equals(secondEnchantments);
+            Map<Integer, Integer> a = enchantments(first);
+            Map<Integer, Integer> b = enchantments(second);
+            if (a.size() != b.size()) return false;
+            if (a.isEmpty()) return true;
+            Iterator<Map.Entry<Integer, Integer>> other = b.entrySet().iterator();
+            for (Map.Entry<Integer, Integer> entry : a.entrySet()) {
+                if (!entry.equals(other.next())) return false;
+            }
+            return true;
+        }
+
+        private static Map<Integer, Integer> enchantments(ItemStack stack) {
+            return stack.hasNbt() ? EnchantmentHelper.getEnchantments(stack) : Collections.emptyMap();
         }
 
         static int armorScore(ItemStack stack) {
@@ -581,8 +590,7 @@ public class InvManager extends Module {
             ArmorItem armor = (ArmorItem) stack.getItem();
             float other = 0.0F;
             float protection = 0.0F;
-            Map<Integer, Integer> enchantments = EnchantmentHelper.getEnchantments(stack);
-            for (Map.Entry<Integer, Integer> tag : enchantments.entrySet()) {
+            for (Map.Entry<Integer, Integer> tag : enchantments(stack).entrySet()) {
                 int id = tag.getKey() & 0xFFFF;
                 int level = tag.getValue().shortValue();
                 if (level < 0) continue;

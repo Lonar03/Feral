@@ -657,6 +657,10 @@ public class Clutch extends Module {
         return null;
     }
 
+    boolean isBlacklisted(ItemStack stack) {
+        return this.itemBlacklist.matches(stack);
+    }
+
     private int pickBlockSlot() {
         boolean playingBedwars = Utils.getBedwarsStatus() == 2;
         if (!playingBedwars) {
@@ -666,7 +670,7 @@ public class Clutch extends Module {
             }
 
             for (int slot = 8; slot >= 0; slot--) {
-                if (this.isBlockSlot(slot)) {
+                if (slot != current && this.isBlockSlot(slot)) {
                     return slot;
                 }
             }
@@ -681,7 +685,7 @@ public class Clutch extends Module {
                 if (stack != null
                         && stack.size != 0
                         && stack.getItem() instanceof BlockItem
-                        && !this.itemBlacklist.matches(stack)) {
+                        && !this.isBlacklisted(stack)) {
                     Block block = ((BlockItem) stack.getItem()).getBlock();
                     Identifier id = (Identifier) Block.REGISTRY.getKey(block);
                     if (id != null) {
@@ -704,7 +708,7 @@ public class Clutch extends Module {
             return stack != null
                     && stack.size > 0
                     && stack.getItem() instanceof BlockItem
-                    && !this.itemBlacklist.matches(stack);
+                    && !this.isBlacklisted(stack);
         } else {
             return false;
         }

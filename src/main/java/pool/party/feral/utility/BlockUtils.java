@@ -190,9 +190,14 @@ public class BlockUtils implements IMinecraftInstance {
         if (mc.player != null && slotCount > 0) {
             int n = Math.min(slotCount, mc.player.inventory.getSize());
             float best = 0.0F;
-
+            boolean checkedHand = false;
             for (int i = 0; i < n; i++) {
-                float h = getBlockHardness(block, mc.player.inventory.getItem(i), false, false);
+                ItemStack stack = mc.player.inventory.getItem(i);
+                if (stack == null) {
+                    if (checkedHand) continue;
+                    checkedHand = true;
+                }
+                float h = getBlockHardness(block, stack, false, false);
                 if (h > best) {
                     best = h;
                 }

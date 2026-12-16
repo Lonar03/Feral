@@ -235,6 +235,9 @@ public class BedDefense extends Module {
         }
     };
     private final List<Preset> presets = new ArrayList<>();
+    private final Block[] materials = new Block[9];
+    private final int[] available = new int[9];
+    private final int[] remaining = new int[9];
     private List<Preset> ordered;
     private final BuilderPlacer placer = new BuilderPlacer(true);
     private final BedDefenseMovement.Navigator navigator = new BedDefenseMovement.Navigator();
@@ -643,14 +646,22 @@ public class BedDefense extends Module {
     /** Prefer the first buildable preset; retain an obstructed one for the status message. */
     private BuildPlan selectPlan(BedFrame bed) {
         BuildPlan obstructed = null;
+        // All presets here are alternatives for the same click-free planning pass.
+        int materialCount = -1;
         presets:
         for (Preset preset : this.orderedPresets()) {
             if (!preset.isEnabled()) continue;
-            int[] remaining = new int[9];
-            for (int slot = 0; slot < remaining.length; slot++) {
-                ItemStack stack = mc.player.inventory.getItem(slot);
-                remaining[slot] = stack == null ? 0 : mc.interactionManager.hasCreativeInventory() ? 256 : stack.size;
+            if (materialCount < 0) {
+                materialCount = 0;
+                boolean creative = mc.interactionManager.hasCreativeInventory();
+                for (int slot = 0; slot < this.materials.length; slot++) {
+                    ItemStack stack = mc.player.inventory.getItem(slot);
+                    if (stack == null || stack.size <= 0 || !(stack.getItem() instanceof BlockItem)) continue;
+                    this.materials[materialCount] = ((BlockItem) stack.getItem()).getBlock();
+                    this.available[materialCount++] = creative ? 256 : stack.size;
+                }
             }
+            System.arraycopy(this.available, 0, this.remaining, 0, materialCount);
             List<Pending> positions = new ArrayList<>();
             boolean complete = true;
             for (Placement placement : preset.placements) {
@@ -660,14 +671,13 @@ public class BedDefense extends Module {
                 complete = false;
                 if (block.canBeReplaced(mc.world, pos)) {
                     int slot = 0;
-                    while (slot < remaining.length
-                            && (remaining[slot] < 1
-                                    || !this.matches(
-                                            mc.player.inventory.getItem(slot), placement.type, placement.blockId))) {
+                    while (slot < materialCount
+                            && (this.remaining[slot] < 1
+                                    || !placement.type.matches(this.materials[slot], placement.blockId))) {
                         slot++;
                     }
-                    if (slot == remaining.length) continue presets;
-                    remaining[slot]--;
+                    if (slot == materialCount) continue presets;
+                    this.remaining[slot]--;
                 } else if (positions.isEmpty()) {
                     break;
                 }

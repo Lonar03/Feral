@@ -12,6 +12,7 @@ import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.RenderTickEvent;
+import pool.party.feral.utility.RenderInventory;
 import pool.party.feral.utility.Utils;
 
 /** Clicks the dragon egg (Wrath) in an open container just before the round's last wave spawns. */
@@ -21,6 +22,7 @@ public class AutoWrath extends Module {
     public static SliderSetting leadTicks;
     private boolean hasClicked = false;
     private int lastRound = 0;
+    private long missingRevision = -1;
 
     public AutoWrath() {
         super("Auto Wrath", Module.category.zombies);
@@ -31,6 +33,7 @@ public class AutoWrath extends Module {
     public void onEnable() {
         this.hasClicked = false;
         this.lastRound = 0;
+        this.missingRevision = -1;
     }
 
     @Override
@@ -54,47 +57,29 @@ public class AutoWrath extends Module {
             this.lastRound = currentRound;
         }
 
-        int[] roundTimes = ZombiesGameHelper.getWaveTimes();
-        if (this.hasClicked || roundTimes == null || roundTimes.length == 0) {
-            return;
-        }
-
-        int lastWaveTimeMs = roundTimes[roundTimes.length - 1] * 1000;
+        InventoryMenu container = mc.player.menu;
+        if (this.hasClicked || container == null || container.networkId <= 0) return;
+        int lastWaveTimeMs = ZombiesGameHelper.getLastWaveTimeMs();
+        if (lastWaveTimeMs < 0) return;
         int currentRoundTimeMs = ZombiesGameHelper.getRoundTimeMs();
         int leadMs = BASE_LEAD_MS + (int) (leadTicks.getInput() * MS_PER_TICK);
         if (lastWaveTimeMs - currentRoundTimeMs > leadMs) {
             return;
         }
 
-        int dragonEggSlot = this.findDragonEggSlot();
-        if (dragonEggSlot != -1 && this.clickSlot(dragonEggSlot)) {
-            this.hasClicked = true;
-        }
-    }
-
-    private int findDragonEggSlot() {
-        InventoryMenu container = mc.player.menu;
-        if (container == null) {
-            return -1;
-        }
-
+        // Only remember misses. A hit is always clicked from the live menu on the same frame.
+        long revision = RenderInventory.revision();
+        if (this.missingRevision == revision) return;
         Item dragonEgg = Item.byBlock(Blocks.DRAGON_EGG);
         for (InventorySlot slot : container.slots) {
             ItemStack stack = slot == null ? null : slot.getItem();
             if (stack != null && stack.getItem() == dragonEgg) {
-                return slot.index;
+                if (slot.index == -1) return;
+                mc.interactionManager.clickSlot(container.networkId, slot.index, 0, 0, mc.player);
+                this.hasClicked = true;
+                return;
             }
         }
-        return -1;
-    }
-
-    private boolean clickSlot(int index) {
-        InventoryMenu container = mc.player.menu;
-        if (container == null || container.networkId <= 0) {
-            return false;
-        }
-
-        mc.interactionManager.clickSlot(container.networkId, index, 0, 0, mc.player);
-        return true;
+        this.missingRevision = revision;
     }
 }

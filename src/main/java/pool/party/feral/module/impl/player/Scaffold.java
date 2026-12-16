@@ -42,6 +42,7 @@ import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockCountHud;
+import pool.party.feral.utility.RenderInventory;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.RotationUtils;
 import pool.party.feral.utility.Theme;
@@ -113,6 +114,7 @@ public class Scaffold extends Module {
     private static long smoothAt;
     private static final HashMap<BlockPos, Long> placed = new HashMap<>();
     public static String countText;
+    private static int lastCount;
     private static int originalSlot = -1;
     private static boolean hasSwapped;
     private static boolean sentCloseWindow;
@@ -120,7 +122,10 @@ public class Scaffold extends Module {
     private static float lastPlayerYaw;
     private static Float smoothYaw;
     private static LocalClientPlayerEntity sessionPlayer;
-    private final BlockCountHud blockCountHud = new BlockCountHud(mc, this::getTotalBlocks);
+    private final BlockCountHud blockCountHud = new BlockCountHud(
+            mc,
+            () -> RenderInventory.countBlocks(Scaffold::blockCount),
+            () -> ModuleManager.autoSwap != null && ModuleManager.autoSwap.shouldSyncStackSize());
     private static final Direction[] SIDES =
             new Direction[] {Direction.EAST, Direction.SOUTH, Direction.NORTH, Direction.WEST};
     private static final Mutable SCRATCH = new Mutable();
@@ -320,6 +325,8 @@ public class Scaffold extends Module {
 
     private static void updateCount() {
         int n = countBlocks();
+        if (countText != null && n == lastCount) return;
+        lastCount = n;
         String color = null;
         if (n <= 5) {
             color = "§c";
@@ -1600,16 +1607,16 @@ public class Scaffold extends Module {
         }
     }
 
+    private static int blockCount(int slot, ItemStack stack) {
+        if (!ScaffoldSupport.ItemUtils.isScaffoldBlock(stack)) return 0;
+        return ModuleManager.autoSwap == null ? stack.size : ModuleManager.autoSwap.getBlockCount(slot, stack);
+    }
+
     private static int countBlocks() {
         int count = 0;
         if (mc.player != null) {
             for (int i = 0; i < 9; i++) {
-                ItemStack stack = mc.player.inventory.getItem(i);
-                if (ScaffoldSupport.ItemUtils.isScaffoldBlock(stack)) {
-                    count += ModuleManager.autoSwap == null
-                            ? stack.size
-                            : ModuleManager.autoSwap.getBlockCount(i, stack);
-                }
+                count += blockCount(i, mc.player.inventory.getItem(i));
             }
         }
 

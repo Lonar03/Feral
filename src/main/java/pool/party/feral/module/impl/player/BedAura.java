@@ -869,10 +869,19 @@ public class BedAura extends Module {
     }
 
     private int findBestHotbarToolSlot(Block block) {
-        int slot = mc.player.inventory.selectedSlot;
-        float bestRate = BlockUtils.getBlockHardness(block, mc.player.inventory.getItem(slot), false, false);
+        PlayerInventory inventory = mc.player.inventory;
+        int slot = inventory.selectedSlot;
+        ItemStack held = inventory.getItem(slot);
+        boolean checkedHand = held == null;
+        float bestRate = BlockUtils.getBlockHardness(block, held, false, false);
         for (int i = 0; i < PlayerInventory.getHotbarSize(); i++) {
-            float rate = BlockUtils.getBlockHardness(block, mc.player.inventory.getItem(i), false, false);
+            if (i == inventory.selectedSlot) continue;
+            ItemStack stack = inventory.getItem(i);
+            if (stack == null) {
+                if (checkedHand) continue;
+                checkedHand = true;
+            }
+            float rate = BlockUtils.getBlockHardness(block, stack, false, false);
             if (rate > bestRate) {
                 bestRate = rate;
                 slot = i;

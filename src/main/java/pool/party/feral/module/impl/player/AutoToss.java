@@ -122,39 +122,31 @@ public class AutoToss extends Module {
         boolean keyNow = this.tossKey.isPressed();
         if (keyNow && !this.prevKey && now - this.lastKeyToss > KEY_DEBOUNCE_MS) {
             this.lastKeyToss = now;
-            if (this.hasTossableItem()) {
+            if (!this.tossing && this.hasTossableItem(false)) {
                 this.startToss();
             }
         }
         this.prevKey = keyNow;
 
-        if (LocrawHelper.isHypixel()) {
-            this.checkAutoTrigger(now);
-        }
-
+        this.checkAutoTrigger(now);
         this.tickToss();
     }
 
     // ---- auto trigger -----------------------------------------------------
 
     private void checkAutoTrigger(long now) {
-        if (!this.auto.isToggled() || this.tossing || now < this.autoCooldownUntil) {
+        if (!this.auto.isToggled()
+                || this.tossing
+                || now < this.autoCooldownUntil
+                || mc.player.onGround
+                || !LocrawHelper.isHypixel()) {
             return;
         }
         int minBuild = this.getMinBuild();
-        if (minBuild <= 0 || this.inLobby()) {
+        if (minBuild <= 0 || mc.player.y > minBuild + this.heightOffset.getInput() || this.inLobby()) {
             return;
         }
-        if (mc.player.y > minBuild + this.heightOffset.getInput()) {
-            return;
-        }
-        if (this.disableOnPearl.isToggled() && this.hotbarContains(Items.ENDER_PEARL)) {
-            return;
-        }
-        if (this.disableOnBridgeEgg.isToggled() && this.hotbarContains(Items.EGG)) {
-            return;
-        }
-        if (!this.hasTossableItem() || this.hasSolidBelow()) {
+        if (!this.hasTossableItem(true) || this.hasSolidBelow()) {
             return;
         }
         this.autoCooldownUntil = now + AUTO_COOLDOWN_MS;
@@ -273,25 +265,28 @@ public class AutoToss extends Module {
                 || item == Items.EMERALD && this.emeralds.isToggled();
     }
 
-    private boolean hasTossableItem() {
+    private boolean hasTossableItem(boolean automatic) {
+        boolean checkPearl = automatic && this.disableOnPearl.isToggled();
+        boolean checkEgg = automatic && this.disableOnBridgeEgg.isToggled();
+        // A later hotbar slot can veto an automatic toss even after finding resources.
+        int checkThrough = checkPearl || checkEgg ? 8 : -1;
+        boolean found = false;
         for (int i = 0; i < 36; i++) {
             ItemStack stack = mc.player.inventory.getItem(i);
-            if (stack != null && this.isTossable(stack.getItem())) {
-                return true;
+            if (stack != null) {
+                Item item = stack.getItem();
+                if (i <= checkThrough && (checkPearl && item == Items.ENDER_PEARL || checkEgg && item == Items.EGG)) {
+                    return false;
+                }
+                if (!found) found = this.isTossable(item);
             }
+            if (found && i >= checkThrough) return true;
         }
         return false;
     }
 
-    private boolean hotbarContains(Item item) {
-        return Utils.hotbarContains(stack -> stack != null && stack.getItem() == item);
-    }
-
     /** Any solid block anywhere below you, in your column or the 4 next to it. */
     private boolean hasSolidBelow() {
-        if (mc.player.onGround) {
-            return true;
-        }
         int x = (int) Math.floor(mc.player.x);
         int z = (int) Math.floor(mc.player.z);
         for (int y = (int) Math.floor(mc.player.y) - 1; y >= 1; y--) {

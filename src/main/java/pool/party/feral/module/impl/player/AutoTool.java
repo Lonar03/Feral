@@ -250,11 +250,13 @@ public class AutoTool extends Module {
         double bestDurability = this.getRemainingDurability(heldStack);
 
         for (int i = 0; i < PlayerInventory.getHotbarSize(); i++) {
+            if (i == currentSlot) continue;
             ItemStack stack = mc.player.inventory.getItem(i);
+            if (stack == null) continue;
             double speed = ItemSortScoring.getBlockBreakingSpeed(stack, block);
-            double durability = this.getRemainingDurability(stack);
-            if (speed > bestSpeed
-                    || bestSlot != -1 && speed == bestSpeed && bestDurability <= 0.05 && durability > bestDurability) {
+            if (speed > bestSpeed || bestSlot != -1 && speed == bestSpeed && bestDurability <= 0.05) {
+                double durability = this.getRemainingDurability(stack);
+                if (speed == bestSpeed && durability <= bestDurability) continue;
                 bestSpeed = speed;
                 bestSlot = i;
                 bestDurability = durability;

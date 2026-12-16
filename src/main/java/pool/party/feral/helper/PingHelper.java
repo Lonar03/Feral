@@ -45,6 +45,16 @@ public class PingHelper {
         request(false);
     }
 
+    /** Let callers skip inventory searches while an automatic probe would be ignored. */
+    public static boolean canRefresh() {
+        Connection current = currentConnection();
+        return current != null && (current != connection || pending == null && !throttled(System.nanoTime()));
+    }
+
+    private static boolean throttled(long now) {
+        return timeouts >= 2 || lastRequest != 0 && now - lastRequest < REFRESH;
+    }
+
     public static void checkPing() {
         request(true);
     }
@@ -66,7 +76,7 @@ public class PingHelper {
 
         long now = System.nanoTime();
         // Stop probing unsupported servers. A successful manual check re-enables refreshes.
-        if (!manual && (timeouts >= 2 || lastRequest != 0 && now - lastRequest < REFRESH)) return;
+        if (!manual && throttled(now)) return;
         if (manual) Utils.sendMessage("&7Checking ping...");
         lastRequest = now;
         pending = new Probe(current, manual);

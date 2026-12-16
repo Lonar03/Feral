@@ -97,7 +97,7 @@ public class Anticheat extends Module {
         return Minecraft.getInstance();
     }
 
-    private static void check(PlayerEntity p, Anticheat.Tracker t) {
+    private static void check(PlayerEntity p, Anticheat.Tracker t, LoopContext context) {
         Minecraft mc = mc();
         int n = p.ticks;
         boolean adventure = !mc.player.abilities.canModifyWorld;
@@ -106,7 +106,7 @@ public class Anticheat extends Module {
                 && p.pitch < 80.0F
                 && t.yawTicks >= 25
                 && n - t.lastPitchTick >= 25) {
-            flag(p, Anticheat.Check.AimAssist, "&b" + t.yawTicks + " " + (n - t.lastPitchTick));
+            context.flag(p, Anticheat.Check.AimAssist, "&b" + t.yawTicks + " " + (n - t.lastPitchTick));
         } else {
             ItemStack held;
             if (!Anticheat.Check.AutoClicker.enabled()
@@ -115,7 +115,7 @@ public class Anticheat extends Module {
                     || !(mc.player.squaredDistanceTo(p) < 700.0)
                     || (held = p.getDisplayItemInHand()) != null && held.getItem() == Items.FISHING_ROD) {
                 if (Anticheat.Check.AutoBlock.enabled() && t.swingBlockTicks >= 15) {
-                    flag(p, Anticheat.Check.AutoBlock, "&b" + t.swingBlockTicks);
+                    context.flag(p, Anticheat.Check.AutoBlock, "&b" + t.swingBlockTicks);
                 } else if (Anticheat.Check.Blink.enabled()
                         && !adventure
                         && t.lastSprintTicks >= 2
@@ -123,12 +123,12 @@ public class Anticheat extends Module {
                         && t.maxHorizontal > 0.5
                         && t.maxHorizontal < 3.0
                         && System.currentTimeMillis() - lastClientBoundPacket < 100L) {
-                    flag(
+                    context.flag(
                             p,
                             Anticheat.Check.Blink,
                             "&b" + t.lastSprintTicks + " " + t.lastRestTicks + " " + t.maxHorizontal);
                 } else if (Anticheat.Check.LegitScaffold.enabled() && t.perfectSneaks >= 3) {
-                    flag(p, Anticheat.Check.LegitScaffold, "&b" + t.perfectSneaks);
+                    context.flag(p, Anticheat.Check.LegitScaffold, "&b" + t.perfectSneaks);
                 } else {
                     if (Anticheat.Check.NoFall.enabled()) {
                         if (t.stillTicks == 10 && t.belowBlock == Blocks.AIR) {
@@ -148,14 +148,8 @@ public class Anticheat extends Module {
                                 double h = dx * dx + dz * dz;
                                 double dy = p.y - t.fallStart.y;
                                 t.fallStart = null;
-                                if (h < 144.0
-                                        && dy <= -5.0
-                                        && AnticheatContext.detect() != AnticheatContext.State.LOBBY
-                                        && AnticheatContext.detect() != AnticheatContext.State.PIT
-                                        && AnticheatContext.detect() != AnticheatContext.State.REPLAY
-                                        && !AnticheatContext.skywars()
-                                        && AnticheatContext.buildBattle() == 0) {
-                                    flag(p, Anticheat.Check.NoFall, "&b" + dy + "m");
+                                if (h < 144.0 && dy <= -5.0 && context.allowsNoFallCheck()) {
+                                    context.flag(p, Anticheat.Check.NoFall, "&b" + dy + "m");
                                     return;
                                 }
                             }
@@ -166,13 +160,14 @@ public class Anticheat extends Module {
                             && t.useSprintTicks >= 11
                             && t.maxHorizontal >= 0.08
                             && n - t.lastStopUsingTick >= 35) {
-                        flag(p, Anticheat.Check.NoSlow, "&b" + t.useSprintTicks + " " + (n - t.lastStopUsingTick));
+                        context.flag(
+                                p, Anticheat.Check.NoSlow, "&b" + t.useSprintTicks + " " + (n - t.lastStopUsingTick));
                     } else {
                         if (Anticheat.Check.Scaffold.enabled()
                                 && t.scaffoldTicks > 0
                                 && n - t.lastSneakTick >= 25
                                 && (n - t.lastDeltaYTick >= 20 || t.scaffoldTicks > 25)
-                                && AnticheatContext.buildBattle() == 0) {
+                                && !context.buildBattle()) {
                             boolean air = true;
                             BlockPos pos = p.getCommandSourceBlockPos().down(2);
 
@@ -186,18 +181,21 @@ public class Anticheat extends Module {
                             }
 
                             if (air) {
-                                flag(p, Anticheat.Check.Scaffold, "&b" + t.scaffoldTicks + " " + (n - t.lastSneakTick));
+                                context.flag(
+                                        p,
+                                        Anticheat.Check.Scaffold,
+                                        "&b" + t.scaffoldTicks + " " + (n - t.lastSneakTick));
                                 return;
                             }
                         }
 
                         if (Anticheat.Check.Protocol.enabled() && Math.abs(p.pitch) >= 92.0F) {
-                            flag(p, Anticheat.Check.Protocol, "&bp:" + p.pitch);
+                            context.flag(p, Anticheat.Check.Protocol, "&bp:" + p.pitch);
                         }
                     }
                 }
             } else {
-                flag(p, Anticheat.Check.AutoClicker, "&b" + t.quickSwings);
+                context.flag(p, Anticheat.Check.AutoClicker, "&b" + t.quickSwings);
             }
         }
     }
@@ -214,6 +212,7 @@ public class Anticheat extends Module {
                 reportName = null;
             }
 
+            LoopContext context = new LoopContext();
             for (PlayerEntity p : mc.world.players) {
                 if (!ignored(p)) {
                     Anticheat.Tracker t = trackers.get(p.getUuid());
@@ -222,11 +221,32 @@ public class Anticheat extends Module {
                     }
 
                     t.update(p);
-                    check(p, t);
+                    check(p, t, context);
                     t.endTick(p);
                     trackers.put(p.getUuid(), t);
                 }
             }
+        }
+    }
+
+    private static final class LoopContext {
+        private Boolean buildBattle;
+        private Boolean noFall;
+
+        boolean buildBattle() {
+            if (this.buildBattle == null) this.buildBattle = AnticheatContext.buildBattle();
+            return this.buildBattle;
+        }
+
+        boolean allowsNoFallCheck() {
+            if (this.noFall == null) this.noFall = AnticheatContext.allowsNoFallCheck() && !this.buildBattle();
+            return this.noFall;
+        }
+
+        void flag(PlayerEntity player, Anticheat.Check check, String info) {
+            // Flag callbacks can change the sidebar before the next player.
+            this.buildBattle = this.noFall = null;
+            Anticheat.flag(player, check, info);
         }
     }
 
