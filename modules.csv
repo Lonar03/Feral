@@ -1,5 +1,5 @@
 Category,Module,What it does,Hypixel risk,How it gets detected (Grim/Hypixel),Settings and their effect,Notes
-Combat,Aim Assist,Smoothly pulls your aim toward the nearest valid player while you fight,Low,"Rotation analysis (snaps, too-smooth or too-constant turn speed, GCD/sensitivity mismatch). Silent mode sends rotations your screen doesn't show, which the server can compare with your movement. Low speed + randomization looks like a human","Mode [Normal]: Normal turns your real camera; Silent only changes the rotation sent to the server (your screen stays put)
+Combat,Aim Assist,Smoothly pulls your aim toward the nearest valid player while you fight,"Low (Silent), Med (Normal)","Rotation analysis (snaps, too-smooth or too-constant turn speed, GCD/sensitivity mismatch). Silent mode sends rotations your screen doesn't show, which the server can compare with your movement. Low speed + randomization looks like a human","Mode [Normal]: Normal turns your real camera; Silent only changes the rotation sent to the server (your screen stays put)
 Axis [Both]: Which axes get pulled. Horizontal-only is the least noticeable
 Speed [10, 1-30]: How hard it pulls per tick. Higher = snappier and more obvious
 Multipoint horizontal / vertical [0%]: Spreads the aim point over the hitbox instead of the exact center (less robotic)
@@ -81,7 +81,7 @@ Fake swing [off]: A cancelled click still shows the swing
 In combat [100%]: Chance a bad hit on a target gets cancelled
 Missed swings [0%]: Chance a click on air gets cancelled
 Item blacklist [off] + Blacklisted items: Disabled while holding these items",
-Combat,Hitboxes,Makes other entities' hitboxes bigger so your crosshair hits them more easily,Med-High,Server checks that your look ray hits their real hitbox (Grim Hitbox check with a small margin). Big multipliers flag or get ignored; ~1.1x stays near the margin,"Multiplier [1.2x, 1-5]: Multiplies the vanilla 0.1-block hitbox border, so 1.2x = +0.02 blocks, 2x = +0.1, 5x = +0.4
+Combat,Hitboxes,Makes other entities' hitboxes bigger so your crosshair hits them more easily,"Med (up to 1.2x), Dead (2x and up)",Server checks that your look ray hits their real hitbox (Grim Hitbox check with a small margin). Big multipliers flag or get ignored; ~1.1x stays near the margin,"Multiplier [1.2x, 1-5]: Multiplies the vanilla 0.1-block hitbox border, so 1.2x = +0.02 blocks, 2x = +0.1, 5x = +0.4
 Players only [on]: Only expands player hitboxes
 Show new hitbox [off]: Renders the enlarged box
 Weapon only [off]","The multiplier scales the vanilla 0.1-block border only: 1.2x adds 0.02 blocks, 5x adds 0.4."
@@ -105,14 +105,14 @@ Ignore teammates [on]
 Prioritize enemies [off]: Players marked as enemies in Relationships go first
 Silent swing while blocking [off]: No swing animation while you block
 Use packets [off]: Sends attack packets directly instead of clicking (more blatant)",Skips mobs with AI off (NoAI).
-Combat,Piercing,Your crosshair ignores blocks/non-players so hits go to the player behind them,Med,"Hypixel only raytraces against blocks: through blocks gets rejected/flagged, through other entities (armor stands, NPCs, other players) works","Sort mode [Hurt time]: When several players are on the ray, hits the one with lowest Hurt time or Health
+Combat,Piercing,Your crosshair ignores blocks/non-players so hits go to the player behind them,"Med (entities), Dead (blocks)","Hypixel only raytraces against blocks: through blocks gets rejected/flagged, through other entities (armor stands, NPCs, other players) works","Sort mode [Hurt time]: When several players are on the ray, hits the one with lowest Hurt time or Health
 Ignore blocks [off]: Lets the ray pass through blocks (flags on Hypixel)
 Ignore non-players [on]: Skips mobs/armor stands on the ray
 Ignore teammates [on]
 Weapon only [off]
 Inside hitbox only [off]: Only redirects when you're standing inside the blocking entity's hitbox","Half works (entities yes, blocks no)."
 Combat,Raw Input,"Reads mouse movement raw, without OS mouse acceleration",OK,"Not a cheat, the server can't tell",No settings,
-Combat,Reach,Lets you hit from further than 3 blocks (random distance between Min and Max per hit),High,Grim Reach check with lag compensation (3.0 + tiny margin). Anything over ~3.0 flags on Grim/Hypixel,"Min / Max [3.1 / 3.3]: Reach range picked randomly each hit
+Combat,Reach,Lets you hit from further than 3 blocks (random distance between Min and Max per hit),Dead,Grim Reach check with lag compensation (3.0 + tiny margin). Anything over ~3.0 flags on Grim/Hypixel,"Min / Max [3.1 / 3.3]: Reach range picked randomly each hit
 Weapon only [off] / Moving only [off] / Sprint only [off]: Only extends reach in those cases
 Hit through blocks [off]: Lets the extended ray go through blocks",
 Combat,WTap,Stops your sprint for a moment after hitting someone (sprint reset) for extra knockback,OK,"Legit technique, done by hand by most players","Chance [100%]: How often a hit gets a W-tap
@@ -123,7 +123,7 @@ Movement,45 Jump,"While you sprint in the air holding W without A/D, turns your 
 Movement,Auto Stairs,Adds a jump while sprinting uphill on stairs if it predicts that you'll reach the next tread and gain ground over ordinary sprinting,OK,Only normal jump inputs; very consistent timing,No settings,"Added by Tnop, from Meowtils. Not with jump boost."
 Movement,Instant Stop,"Presses the opposite direction for one tick when you let go of the movement keys, so you stop faster",OK,"Only normal movement inputs, so prediction accepts it; the perfect one-tick counter-press every time is the only pattern","Only on ground [on]: Doesn't stop you mid-air
 Disable when flying [on]",
-Movement,InvWalk,Lets you use movement keys with an inventory screen open,Med,The selected mode determines when inventory clicks and movement are allowed,"Mode [LEGIT]: VANILLA keeps normal inventory packets. LEGIT allows movement until the first player-inventory click. LEGIT+ resumes movement after a timed close. HYPIXEL primes on the first player-inventory close and groups drag clicks. It waits three quiet ticks after the last click is sent, or one for a hotbar-key swap while moving. It only closes the server inventory when you request movement or close the screen, and only with the cursor and crafting grid empty. In HYPIXEL +, the first manual click opens the server inventory and later clicks run without an added delay. Movement stays locked until you close the inventory. NONE disables inventory movement and keeps Keep Action available.
+Movement,InvWalk,Lets you use movement keys with an inventory screen open,"Med, High (VANILLA)",The selected mode determines when inventory clicks and movement are allowed,"Mode [LEGIT]: VANILLA keeps normal inventory packets. LEGIT allows movement until the first player-inventory click. LEGIT+ resumes movement after a timed close. HYPIXEL primes on the first player-inventory close and groups drag clicks. It waits three quiet ticks after the last click is sent, or one for a hotbar-key swap while moving. It only closes the server inventory when you request movement or close the screen, and only with the cursor and crafting grid empty. In HYPIXEL +, the first manual click opens the server inventory and later clicks run without an added delay. Movement stays locked until you close the inventory. NONE disables inventory movement and keeps Keep Action available.
 Screen [Inventory only]: Use only the survival inventory or include all non-creative containers
 Click GUI [on]: Allow movement in the Classic and Big Cat Click GUIs
 LEGIT+ > Open Delay [0 ticks] / Close Delay [4 ticks]: Delays for sending clicks and closing the player-inventory window
@@ -133,7 +133,7 @@ Keep Action [on]: Restore held movement and attack/use inputs when returning to 
 Cursor Lock [on]: HYPIXEL pauses movement while holding an item on the inventory or chest cursor
 Debug [off]: Log mode changes and queued inventory actions","When InvManager has work on a fresh open, InvWalk blocks movement without adding click delays. It closes the server inventory two ticks after the last click when safe, then hands control back with the inventory screen still open."
 Movement,Movement Fix,Converts your movement keys to match silent rotations so other modules' rotations don't flag movement checks,OK,Prevents flags (Grim Simulation) from modules that rotate silently,No settings,Always on
-Movement,NoSlow,"Removes or reduces the slowdown while blocking, eating, drinking or drawing a bow",High,Prediction knows how slow you should be while using an item (Grim NoSlow/Simulation). Beta mode's slot-switch trick is patched on Grim/Hypixel too,"Mode [Vanilla]: Vanilla = just move faster. Beta = sends a slot switch + release every tick while using an item (old bypass)
+Movement,NoSlow,"Removes or reduces the slowdown while blocking, eating, drinking or drawing a bow",Dead,Prediction knows how slow you should be while using an item (Grim NoSlow/Simulation). Beta mode's slot-switch trick is patched on Grim/Hypixel too,"Mode [Vanilla]: Vanilla = just move faster. Beta = sends a slot switch + release every tick while using an item (old bypass)
 Slow % [80]: How much you get slowed (80 = vanilla, 0 = no slowdown)
 Disable bow [off] / Disable potions [off]: Normal slowdown for bows / drinking potions
 Sword only [off]: Only removes the slowdown while blocking
@@ -144,7 +144,7 @@ Backwards [off] / Sideways [off]: Omni-sprint (flags)
 In inventory [off]: Keeps sprint held with your inventory/a chest open",
 Movement,Stasis,"Hangs you midair: zeroes your motion and stores it, then gives it back; can pulse to move a bit every few ticks",High,Lag based (no movement packets sent); timer pulses use the Timer balance check. Getting hit or landing ends it,"Pulse [65 ticks, lowest = Disabled]: How long you stay frozen before a short pulse lets you move",Raven bS 17's Stasis. Scaffold (Adjust) auto stasis turns it on and off by itself (off on landing/ladder/teleport/world change). Pulse Disabled = hangs in the air until you turn it off.
 Movement,Stop Motion,"When enabled, instantly zeroes your speed on the chosen axes (one-shot)",High,Prediction (Grim Simulation): your velocity changes without a reason,Stop X / Stop Y / Stop Z [all on]: Which motion axes get zeroed,
-Movement,Timer,Changes how fast the game ticks for you (speed up or slow down),Low,Grim Timer (packet-rate balance). Slightly under 1.0 is safe; very slow values (Slider B near 0) stop your packets and look like lag; above 1.0 gets caught once the balance runs out. F3+S lag spikes cause the same pattern so it's lenient,"Multiplier slider [A]: Which of the three sliders is used
+Movement,Timer,Changes how fast the game ticks for you (speed up or slow down),"OK (below 1.0), High (above 1.0)",Grim Timer (packet-rate balance). Slightly under 1.0 is safe; very slow values (Slider B near 0) stop your packets and look like lag; above 1.0 gets caught once the balance runs out. F3+S lag spikes cause the same pattern so it's lenient,"Multiplier slider [A]: Which of the three sliders is used
 Slider A [1.0x, 0.7-1.5] / Slider B [0x, 0-0.7] / Slider C [3.0x, 1.5-9]: Normal, slow and fast speed
 Disable chat & menu [off]: Blocks opening chat and the pause menu
 Disable on teleport [off]: Turns off when the server teleports you
@@ -297,7 +297,7 @@ Hotbar priorities > Slot 1-9: Searchable drag-to-reorder item priorities, highes
 Debug [off]: Logs inventory clicks to chat","Made by Tnop. With InvWalk, a sort starts only on a fresh open that has work. Manual clicks take over for the rest of that opening."
 Player,Keep Inventory,Closing a chest/container with Esc or E keeps it open server-side so you can reopen it later from anywhere (Shift+Esc closes for real),Low-Med,Interacting with a window the server still has open while you walk away; servers that close it themselves end the save,Forget key [none]: closes the saved container for real (server-side too) and forgets it,"Esc keeps the chest open server-side, E reopens it (reopen deferred to tick end for Feral's KeyEvent)."
 Player,NoRotate,Ignores the rotation the server forces on you when it teleports/sets you back (keeps your own view),Low,The server expects your next rotation to match its teleport; Grim tolerates it but it's visible in logs,No settings,
-Player,SafeWalk,Protects against ledges and falls. Legit Movements steers around unsafe terrain and can request Clutch; Blink and Packet recover from falls; Sneak crouches at ledges.,Low,Legit Movements and Sneak only change your inputs (very consistent edge timing). Blink holds packets and replays a changed path; Packet sends a far-away position so the server sets you back (both Dead-type lag/setback tricks on Hypixel),"Mode [Legit Movements]: Legit Movements / Blink / Packet / Sneak
+Player,SafeWalk,Protects against ledges and falls. Legit Movements steers around unsafe terrain and can request Clutch; Blink and Packet recover from falls; Sneak crouches at ledges.,"Low, Dead (Packet)",Legit Movements and Sneak only change your inputs (very consistent edge timing). Blink holds packets and replays a changed path; Packet sends a far-away position so the server sets you back (both Dead-type lag/setback tricks on Hypixel),"Mode [Legit Movements]: Legit Movements / Blink / Packet / Sneak
 Disable Bind [none]: Hold to suspend protection
 Void Distance [41 blocks] (Legit Movements, Blink, Packet): How far below you to check for support; 41 means void
 Void Dist. Override Key [none] / Void Dist. Override [41 blocks]: Use a different void distance while holding the override key
@@ -784,7 +784,7 @@ Manual [off]: You throw the fireball yourself; Only while velocity enabled [off]
 Allow strafe [off] / Invert yaw [on] (Float, Boost): Steer in the air / throw it behind you
 Stop movement [off] / Hide explosion [off] / Spoof item [off]
 Vertical key [space] (Float)",Doesn't throw at 3 health or less.
-Player,NoFall,Prevents fall damage by faking being on the ground,High,Grim NoFall/GroundSpoof: on-ground packets while in the air,"Mode [Packet A]: Spoof (always on ground) / NoGround (never on ground) / Packet A / Packet B (ground packets while falling, with the game slowed down)
+Player,NoFall,Prevents fall damage by faking being on the ground,Dead,Grim NoFall/GroundSpoof: on-ground packets while in the air,"Mode [Packet A]: Spoof (always on ground) / NoGround (never on ground) / Packet A / Packet B (ground packets while falling, with the game slowed down)
 Minimum fall distance [3] (Packet A, Packet B)
 Disable adventure [off] / Ignore void [on]",
 Combat,Reduce,Changes how much your own speed drops when you hit someone (vanilla: 40% lost),High,Prediction (Grim Simulation / Hypixel): the server knows how much a sprint hit slows you,"Attack reduction % [60, 60-100]: Percent of your speed you lose on a hit (lower knockback when trading hits)
