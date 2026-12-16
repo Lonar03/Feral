@@ -1,22 +1,22 @@
 package pool.party.feral.module.impl.player;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
-import net.minecraft.client.entity.living.player.Input;
+import net.minecraft.client.options.KeyBinding;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
+import net.minecraft.network.packet.c2s.play.PlayerUseC2SPacket;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.HitResult;
 import pool.party.feral.event.ClientRotationEvent;
-import pool.party.feral.event.GameTickEvent;
-import pool.party.feral.event.PostPlayerInputEvent;
 import pool.party.feral.event.PrePlayerInputEvent;
+import pool.party.feral.event.PreSlotScrollEvent;
 import pool.party.feral.event.RightClickDelayTickEvent;
-import pool.party.feral.event.RightClickMouseEvent;
+import pool.party.feral.event.SendPacketEvent;
 import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
@@ -25,27 +25,47 @@ import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockUtils;
 import pool.party.feral.utility.RotationUtils;
+import pool.party.feral.utility.SimulatedPlayer;
 import pool.party.feral.utility.Utils;
 
 public class BridgeAssist extends Module {
-    private static final int CLICK_GRACE_TICKS = 4;
-    private static final Direction[] PRE_PLACE_SIDES = {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST
-    };
-    private final SliderSetting minDelay, maxDelay, offset, fastPlaceDelay;
-    private final ButtonSetting align, directionCheck, pitchCheck, blocksOnly, whileSneaking, prePlace, fastPlace;
-    private int delayTicksRemaining;
-    private int useClickTicks;
+    private static final double CORNER_TOLERANCE = 0.06;
+    private static final Direction[] SIDES =
+            new Direction[] {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST};
+    private final SliderSetting edgeOffset;
+    private final SliderSetting unsneakDelay;
+    private final SliderSetting sneakOnJump;
+    private final SliderSetting minimumPitch;
+    private final ButtonSetting avoidDoubleSneaking;
+    private final ButtonSetting onlyWhileSneaking;
+    private final ButtonSetting blocksOnly;
+    private final ButtonSetting disableOnForward;
+    private final ButtonSetting onlyOnBackward;
+    private final ButtonSetting prePlace;
+    private final ButtonSetting disableHotbarScrolling;
+    private final ButtonSetting fastPlace;
+    private final SliderSetting fastPlaceDelay;
+    private boolean sneakingFromModule;
+    private boolean placed;
+    private boolean forceRelease;
+    private int sneakJumpDelayTicks = -1;
+    private int sneakJumpStartTick = -1;
+    private int unsneakDelayTicks = -1;
+    private int unsneakStartTick = -1;
 
     public BridgeAssist() {
         super("Bridge Assist", Module.category.player);
-        this.registerSetting(this.minDelay = new DelaySetting("Min delay", 2.0));
-        this.registerSetting(this.maxDelay = new DelaySetting("Max delay", 3.0));
-        this.registerSetting(this.offset = new SliderSetting("Offset", "%", 100.0, 0.0, 100.0, 1.0));
-        this.registerSetting(this.align = new ButtonSetting("Align", true));
-        this.registerSetting(this.directionCheck = new ButtonSetting("Direction check", true));
-        this.registerSetting(this.pitchCheck = new ButtonSetting("Pitch check", true));
-        this.registerSetting(this.blocksOnly = new ButtonSetting("Blocks only", true));
-        this.registerSetting(this.whileSneaking = new ButtonSetting("While sneaking", false));
+        this.registerSetting(this.edgeOffset = new SliderSetting("Edge offset", " block", 0.0, 0.0, 0.3, 0.01));
+        this.registerSetting(this.unsneakDelay = new SliderSetting("Unsneak delay", "ms", 50.0, 50.0, 300.0, 5.0));
+        this.registerSetting(this.sneakOnJump = new SliderSetting("Sneak on jump", "ms", 0.0, 0.0, 500.0, 5.0));
+        this.registerSetting(
+                this.minimumPitch = new SliderSetting("Minimum pitch", "", "§cDisabled", 65.0, 19.0, 85.0, 1.0));
+        this.registerSetting(this.avoidDoubleSneaking = new ButtonSetting("Avoid double sneaking", false));
+        this.registerSetting(this.blocksOnly = new ButtonSetting("Blocks only", false));
+        this.registerSetting(this.disableHotbarScrolling = new ButtonSetting("Disable hotbar scrolling", false));
+        this.registerSetting(this.disableOnForward = new ButtonSetting("Disable on forward", false));
+        this.registerSetting(this.onlyOnBackward = new ButtonSetting("Only on backward", false));
+        this.registerSetting(this.onlyWhileSneaking = new ButtonSetting("Only while sneaking", false));
         this.registerSetting(this.prePlace = new ButtonSetting("Pre place", false));
         this.registerSetting(this.fastPlace = new ButtonSetting("Fast place", false));
         this.registerSetting(this.fastPlaceDelay = new SliderSetting("Fast place delay", " tick", 1.0, 0.0, 3.0, 1.0));
@@ -55,8 +75,8 @@ public class BridgeAssist extends Module {
 
     @Override
     public String getInfo() {
-        int min = (int) this.minDelay.getInput(), max = (int) this.maxDelay.getInput();
-        return min == max ? Integer.toString(min) : min + "-" + max;
+        double offset = this.edgeOffset.getInput();
+        return offset == Math.rint(offset) ? Integer.toString((int) offset) : Double.toString(Utils.round(offset, 2));
     }
 
     @Override
@@ -66,243 +86,395 @@ public class BridgeAssist extends Module {
 
     @Override
     public void onDisable() {
-        this.reset();
+        this.sneakingFromModule = false;
+        this.resetUnsneak();
     }
 
     @ForgeEvents.SubscribeEvent
-    public void onWorldUnload(ForgeEvents.WorldEvent.Unload e) {
-        this.useClickTicks = 0;
-    }
-
-    @ForgeEvents.SubscribeEvent
-    public void onGameTick(GameTickEvent e) {
-        if (!Utils.nullCheck()) {
-            this.reset();
-            return;
-        }
-        if (this.useClickTicks > 0) this.useClickTicks--;
-        if (this.delayTicksRemaining > 0) this.delayTicksRemaining--;
-        if (this.delayTicksRemaining == 0 && this.isNearEdge()) {
-            this.delayTicksRemaining = ThreadLocalRandom.current()
-                    .nextInt((int) this.minDelay.getInput(), (int) this.maxDelay.getInput() + 1);
-        }
-    }
-
-    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LAST)
     public void onPrePlayerInput(PrePlayerInputEvent e) {
-        if (this.useClickTicks == 0 && !mc.options.useKey.isPressed()) return;
-        if (!this.whileSneaking.isToggled()
-                || !isMoving(e.getForward(), e.getStrafe())
-                || !this.meetsBridgeChecks(true)) {
-            this.useClickTicks = 0;
+        if (!Utils.nullCheck() || mc.screen != null || mc.player.abilities.flying) return;
+
+        boolean moving = e.getForward() != 0 || e.getStrafe() != 0;
+        boolean manualSneak = this.isManualSneak();
+        boolean requireSneak = this.onlyWhileSneaking.isToggled();
+        if (manualSneak && !requireSneak) {
+            this.resetUnsneak();
+            return;
+        }
+        if (requireSneak && (!manualSneak || !moving)) {
+            if (!manualSneak) this.resetUnsneak();
+            this.repressSneak(e);
+            return;
+        }
+        if (!this.meetsBridgeChecks(e.getForward())) {
+            this.clearSneak(e);
             return;
         }
 
-        // Skip manual slowdown; the ordinary post-input handler still controls edge sneak.
-        if (!SafeWalk.ownsSneak()) e.setSneak(false);
+        boolean sneakOnJump = e.isJump() && moving && this.sneakOnJump.getInput() > 0;
+        if (sneakOnJump && mc.player.onGround && (!requireSneak || this.forceRelease)) {
+            this.sneakJumpStartTick = mc.player.ticks;
+            double raw = this.sneakOnJump.getInput() / 50.0;
+            int base = (int) raw;
+            this.sneakJumpDelayTicks = base + (Math.random() < raw - base ? 1 : 0);
+            this.pressSneak(e, true);
+            return;
+        }
+        this.updateEdgeSneak(e, sneakOnJump);
     }
 
     @ForgeEvents.SubscribeEvent
     public void onRightClickDelayTick(RightClickDelayTickEvent e) {
-        // Fast place only while bridging, so Fast Place itself can stay off for the rest of the game.
         if (!this.fastPlace.isToggled()
                 || !mc.focused
                 || !Utils.isBindDown(mc.options.useKey)
-                || !this.meetsBridgeChecks(true)) return;
+                || !this.isAssistActive()) return;
+        ItemStack held = mc.player.getDisplayItemInHand();
+        if (held == null || held.size <= 0 || !(held.getItem() instanceof BlockItem)) return;
+
+        IAccessorMinecraft client = (IAccessorMinecraft) mc;
         int delay = (int) this.fastPlaceDelay.getInput();
-        if (((IAccessorMinecraft) mc).getRightClickDelayTimer() > delay) {
-            ((IAccessorMinecraft) mc).setRightClickDelayTimer(delay);
+        if (client.getRightClickDelayTimer() > delay) client.setRightClickDelayTimer(delay);
+    }
+
+    private void updateEdgeSneak(PrePlayerInputEvent e, boolean sneakOnJump) {
+        SimulatedPlayer sim = SimulatedPlayer.fromClientPlayer(mc.player.input);
+        sim.movementInput.sneaking = false;
+        sim.tick();
+        Box next = sim.getEntityBoundingBox();
+        double offset = this.computeEdgeOffset(next);
+        boolean atEdge = Double.isNaN(offset)
+                ? mc.player.onGround && (!e.isJump() || sneakOnJump)
+                : offset > this.edgeOffset.getInput();
+
+        if (this.isDiagonalBridge(e)) {
+            float yaw = mc.player.yaw * (float) Math.PI / 180;
+            float sin = MathHelper.sin(yaw), cos = MathHelper.cos(yaw);
+            // Stay at walking speed until the whole footprint would leave support.
+            atEdge = Double.isNaN(offset) || offset > 0 && missesBothSides(sin, cos);
+            // The first side may support the next step but leave the diagonal open.
+            if (!atEdge && this.sneakingFromModule) {
+                Box ahead = next.moved(mc.player.width * sin, 0, -mc.player.width * cos);
+                atEdge = Double.isNaN(this.computeEdgeOffset(ahead));
+            }
+            if (atEdge) centerCorner(e, sin, cos);
         }
+
+        if (atEdge) this.pressSneak(e, true);
+        else if (this.sneakingFromModule) this.tryReleaseSneak(e);
     }
 
-    private void reset() {
-        this.delayTicksRemaining = 0;
-        this.useClickTicks = 0;
+    private static boolean missesBothSides(float sin, float cos) {
+        // If even the longer axis of the look ray would pass underneath the
+        // block at full overhang, start sneaking at the center crossing.
+        double reach = (mc.player.getEyeHeight() + 1) / Math.tan(Math.toRadians(mc.player.pitch));
+        return reach * Math.max(Math.abs(sin), Math.abs(cos)) < mc.player.width / 2;
     }
 
-    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
-    public void onPostPlayerInput(PostPlayerInputEvent e) {
-        if (!this.canActivate()) return;
-        Input input = mc.player.input;
-        if (input.sneaking || !this.shouldEdgeSneak()) return;
+    private boolean isDiagonalBridge(PrePlayerInputEvent e) {
+        if (!this.avoidDoubleSneaking.isToggled()
+                || !mc.focused
+                || !mc.player.onGround
+                || mc.player.pitch <= 0
+                || e.isJump()
+                || e.getForward() >= 0
+                || e.getStrafe() != 0
+                || !mc.options.backKey.isPressed()
+                || mc.options.forwardKey.isPressed()
+                || mc.options.leftKey.isPressed()
+                || mc.options.rightKey.isPressed()
+                || !mc.options.useKey.isPressed()
+                || Math.abs(Math.abs(mc.player.yaw % 90) - 45) > 15) {
+            return false;
+        }
+        ItemStack held = mc.player.getDisplayItemInHand();
+        return held != null && held.size > 0 && held.getItem() instanceof BlockItem;
+    }
 
-        input.sneaking = true;
-        input.movementForward *= 0.3F;
-        input.movementSideways *= 0.3F;
+    private static void centerCorner(PrePlayerInputEvent e, float sin, float cos) {
+        // Compare progress along both axes in the direction of backward travel.
+        // Correct only during the edge sneak, where strafe is scaled by vanilla.
+        double x = Math.signum(sin) * (mc.player.x + mc.player.velocityX);
+        double z = -Math.signum(cos) * (mc.player.z + mc.player.velocityZ);
+        x -= Math.rint(x);
+        z -= Math.rint(z);
+        // Once the trailing foot is one sneak step from the edge, let it
+        // advance instead of steering into the edge clip.
+        if (Math.max(x, z) > 0.4 && Math.min(x, z) > mc.player.width / 2 - 0.05) return;
+        double drift = x - z + 0.45 * (Math.abs(sin) - Math.abs(cos));
+        if (Math.abs(drift) > CORNER_TOLERANCE) e.setStrafe((float) -Math.signum(drift * sin * cos));
     }
 
     @ForgeEvents.SubscribeEvent
-    public void onRightClickMouse(RightClickMouseEvent e) {
-        if (this.whileSneaking.isToggled()
-                && isMoving(Utils.forwardInput(), Utils.strafeInput())
-                && this.meetsBridgeChecks(true)) {
-            // Count placement intent even if Align cancels this click.
-            this.useClickTicks = CLICK_GRACE_TICKS;
+    public void onSendPacket(SendPacketEvent e) {
+        if (e.getPacket() instanceof PlayerUseC2SPacket) {
+            PlayerUseC2SPacket c08 = (PlayerUseC2SPacket) e.getPacket();
+            if (c08.getFace() != 255 && this.sneakingFromModule && this.onlyWhileSneaking.isToggled()) {
+                this.placed = true;
+            }
         }
-        if (this.align.isToggled()
-                && this.canActivate()
-                && (this.whileSneaking.isToggled() || !mc.options.sneakKey.isPressed())
-                && this.shouldEdgeSneak()
-                && isMisaligned(Utils.forwardInput(), Utils.strafeInput())) {
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onSlotScroll(PreSlotScrollEvent e) {
+        if (this.disableHotbarScrolling.isToggled() && this.isAssistActive()) {
             e.setCanceled(true);
         }
     }
 
-    private boolean canActivate() {
-        return this.meetsBridgeChecks(false) && mc.player.onGround;
+    private boolean isAssistActive() {
+        if (!this.isEnabled() || !Utils.nullCheck() || mc.screen != null || mc.player.abilities.flying) return false;
+        boolean requireSneak = this.onlyWhileSneaking.isToggled();
+        if (this.isManualSneak() != requireSneak) return false;
+        float forward = mc.player.input.movementForward;
+        if (requireSneak && forward == 0 && mc.player.input.movementSideways == 0) return false;
+        return this.meetsBridgeChecks(forward);
     }
 
-    private boolean meetsBridgeChecks(boolean placing) {
-        if (!this.isEnabled()
-                || !Utils.nullCheck()
-                || mc.screen != null
-                || this.directionCheck.isToggled() && mc.options.forwardKey.isPressed()
-                || this.pitchCheck.isToggled() && mc.player.pitch < 69.0F
-                || this.whileSneaking.isToggled() && !Utils.isBindDown(mc.options.sneakKey)) return false;
-        boolean requireSuitableBlock = this.blocksOnly.isToggled();
-        if (!placing && !requireSuitableBlock) return true;
+    private boolean meetsBridgeChecks(float forward) {
+        if (this.disableOnForward.isToggled() && forward > 0) return false;
+        if (this.onlyOnBackward.isToggled() && !mc.options.backKey.isPressed()) return false;
+        if (this.minimumPitch.getInput() > this.minimumPitch.getMin() && mc.player.pitch < this.minimumPitch.getInput())
+            return false;
+        if (!this.blocksOnly.isToggled()) return true;
         ItemStack held = mc.player.getDisplayItemInHand();
-        return held != null
-                && held.size > 0
-                && held.getItem() instanceof BlockItem
-                && (!requireSuitableBlock || BlockUtils.isSuitableBridgeBlock(((BlockItem) held.getItem()).getBlock()));
-    }
-
-    private boolean shouldEdgeSneak() {
-        return this.delayTicksRemaining > 0 || this.isNearEdge();
-    }
-
-    private boolean isNearEdge() {
-        Box box = mc.player.getShape();
-        float strafe = Utils.strafeInput() * 0.98F, forward = Utils.forwardInput() * 0.98F;
-        float lengthSquared = strafe * strafe + forward * forward;
-        float accelerationX = 0.0F, accelerationZ = 0.0F;
-        if (lengthSquared >= 1.0E-4F) {
-            float friction =
-                    BlockUtils.getBlock(mc.player.x, MathHelper.floor(box.minY) - 1, mc.player.z).slipperiness * 0.91F;
-            float scale = mc.player.getSpeed()
-                    * (0.16277136F / (friction * friction * friction))
-                    / Math.max(1.0F, MathHelper.sqrt(lengthSquared));
-            strafe *= scale;
-            forward *= scale;
-            float yaw = mc.player.yaw * (float) Math.PI / 180.0F;
-            float sin = MathHelper.sin(yaw), cos = MathHelper.cos(yaw);
-            accelerationX = strafe * cos - forward * sin;
-            accelerationZ = forward * cos + strafe * sin;
-        }
-
-        double inset = mc.player.width / -2.0F * (1.0F - (float) this.offset.getInput() / 100.0F);
-        Box support = box.moved(mc.player.velocityX + accelerationX, -1.0, mc.player.velocityZ + accelerationZ)
-                .grown(inset, 0.0, inset);
-        return mc.world.getCollisions(mc.player, support).isEmpty();
-    }
-
-    private static boolean isMisaligned(float forward, float strafe) {
-        float yaw = mc.player.yaw;
-        if (forward < 0) yaw += 180.0F;
-        if (strafe != 0) yaw -= (forward == 0 ? 90.0F : 45.0F * forward) * strafe;
-
-        // Compare the sides of the feet facing the placement, opposite the movement direction.
-        float radians = (MathHelper.wrapDegrees(yaw) - 180.0F) / 180.0F * (float) Math.PI;
-        float xDirection = -MathHelper.sin(radians);
-        float zDirection = MathHelper.cos(radians);
-        if (Math.abs(xDirection) < 0.1F || Math.abs(zDirection) < 0.1F) return false;
-
-        Box box = mc.player.getShape();
-        double x = xDirection >= 0.0F ? box.maxX : box.minX;
-        double z = zDirection >= 0.0F ? box.maxZ : box.minZ;
-        return Math.abs(Math.abs(x - Math.rint(x)) - Math.abs(z - Math.rint(z))) > 0.125;
-    }
-
-    private static boolean isMoving(float forward, float strafe) {
-        return forward != 0.0F || strafe != 0.0F;
+        return held != null && held.getItem() instanceof BlockItem;
     }
 
     @ForgeEvents.SubscribeEvent
     public void onClientRotation(ClientRotationEvent e) {
-        if (!this.prePlace.isToggled()
-                || !Utils.nullCheck()
-                || mc.screen != null
-                || mc.player.abilities.flying
-                || mc.player.pitch < 65.0F
-                || ModuleManager.bedAura != null && ModuleManager.bedAura.shouldOverrideMouseOver()) return;
-        ItemStack held = mc.player.getDisplayItemInHand();
-        if (held == null || !(held.getItem() instanceof BlockItem)) return;
-
-        float basePitch = e.pitch != null ? e.pitch : RotationUtils.serverRotations[1];
-        float yaw = mc.player.yaw;
-        float targetPitch = findPrePlacePitch(yaw, basePitch, mc.interactionManager.getReach());
-        if (Float.isNaN(targetPitch)) return;
-
-        float baseYaw = e.yaw != null ? e.yaw : RotationUtils.serverRotations[0];
-        float[] rotation = RotationUtils.smoothRotation(baseYaw, basePitch, yaw, targetPitch, 15, 20.0F);
-        e.setYaw(rotation[0]);
-        e.setPitch(rotation[1]);
-    }
-
-    private static float findPrePlacePitch(float yaw, float currentPitch, double reach) {
-        Box box = mc.player.getShape();
-        int y = MathHelper.floor(box.minY) - 1;
-        int maxX = MathHelper.floor(box.maxX), maxZ = MathHelper.floor(box.maxZ);
-        List<BlockPos> supports = new ArrayList<>();
-        for (int x = MathHelper.floor(box.minX); x <= maxX; x++) {
-            for (int z = MathHelper.floor(box.minZ); z <= maxZ; z++) {
-                BlockPos pos = new BlockPos(x, y, z);
-                if (!BlockUtils.replaceable(pos)) {
-                    for (Direction side : PRE_PLACE_SIDES) {
-                        if (BlockUtils.replaceable(pos.offset(side))) {
-                            supports.add(pos);
-                            break;
+        if (this.prePlace.isToggled()) {
+            if (Utils.nullCheck() && mc.screen == null && !mc.player.abilities.flying) {
+                if (ModuleManager.bedAura == null || !ModuleManager.bedAura.shouldOverrideMouseOver()) {
+                    ItemStack held = mc.player.getDisplayItemInHand();
+                    if (held != null && held.getItem() instanceof BlockItem) {
+                        if (!(this.minimumPitch.getInput() > this.minimumPitch.getMin())
+                                || !(mc.player.pitch < this.minimumPitch.getInput())) {
+                            if (!this.disableOnForward.isToggled() || !(mc.player.input.movementForward > 0.0F)) {
+                                if (!this.onlyOnBackward.isToggled() || mc.options.backKey.isPressed()) {
+                                    float basePitch = e.pitch != null ? e.pitch : RotationUtils.serverRotations[1];
+                                    double reach = mc.interactionManager.getReach();
+                                    BridgeAssist.TargetResult target = this.findTarget(basePitch, reach);
+                                    if (target != null) {
+                                        float baseYaw = e.yaw != null ? e.yaw : RotationUtils.serverRotations[0];
+                                        float[] sm = RotationUtils.smoothRotation(
+                                                baseYaw, basePitch, target.yaw, target.pitch, 15, 20.0F);
+                                        e.setYaw(sm[0]);
+                                        e.setPitch(sm[1]);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        if (supports.isEmpty()) return Float.NaN;
-
-        float bestPitch = Float.NaN, bestDelta = Float.MAX_VALUE;
-        float pitch = 60.0F;
-        while (pitch <= 90.0F) {
-            pitch += MathHelper.clamp(1.0F + (float) (Math.random() * 2.0 - 1.0) * (0.3F + 0.2F * 0.4F), 0.4F, 1.8F);
-            float sample = Math.min(pitch, 90.0F);
-            HitResult hit = RotationUtils.rayCastBlock(reach, yaw, sample);
-            if (hit == null || hit.face == Direction.UP || hit.face == Direction.DOWN) continue;
-            if (supports.contains(hit.getPos())
-                    && BlockUtils.replaceable(hit.getPos().offset(hit.face))) {
-                float delta = Math.abs(sample - currentPitch);
-                if (delta < bestDelta) {
-                    bestDelta = delta;
-                    bestPitch = sample;
-                }
-            }
-            if (pitch >= 90.0F) break;
-        }
-        return bestPitch;
     }
 
-    private final class DelaySetting extends SliderSetting {
-        DelaySetting(String name, double value) {
-            super(name, " tick", value, 0.0, 10.0, 1.0);
+    private void pressSneak(PrePlayerInputEvent e, boolean resetDelay) {
+        e.setSneak(true);
+        this.sneakingFromModule = true;
+        if (resetDelay) {
+            this.unsneakStartTick = -1;
         }
 
-        @Override
-        public double setValue(double value) {
-            double result = super.setValue(value);
-            this.synchronizeRange();
-            return result;
+        this.repressSneak(e);
+    }
+
+    private void tryReleaseSneak(PrePlayerInputEvent e) {
+        int existed = mc.player.ticks;
+        if (this.unsneakStartTick == -1 && this.sneakJumpStartTick == -1) {
+            this.unsneakStartTick = existed;
+            double raw = (this.unsneakDelay.getInput() - 50.0) / 50.0;
+            int base = (int) raw;
+            this.unsneakDelayTicks = base + (Math.random() < raw - base ? 1 : 0);
         }
 
-        @Override
-        public void setValueRaw(double value) {
-            if (!Double.isFinite(value)) return;
-            super.setValueRaw(correctValue(value, this.getMin(), this.getMax()));
-            this.synchronizeRange();
+        if (this.sneakJumpStartTick != -1 && existed - this.sneakJumpStartTick < this.sneakJumpDelayTicks) {
+            this.pressSneak(e, false);
+        } else if (this.unsneakStartTick != -1 && existed - this.unsneakStartTick < this.unsneakDelayTicks) {
+            this.pressSneak(e, false);
+        } else {
+            this.releaseSneak(e);
         }
+    }
 
-        private void synchronizeRange() {
-            if (minDelay.getInput() > maxDelay.getInput()) {
-                (this == minDelay ? maxDelay : minDelay).setValue(this.getInput());
+    private void releaseSneak(PrePlayerInputEvent e) {
+        if (!this.onlyWhileSneaking.isToggled()) {
+            e.setSneak(false);
+        } else if (!this.sneakingFromModule || !this.isManualSneak() || !this.placed && mc.player.onGround) {
+            if (this.forceRelease) {
+                e.setSneak(false);
             }
+        } else {
+            KeyBinding.set(mc.options.sneakKey.getKeyCode(), false);
+            e.setSneak(false);
+            this.forceRelease = true;
+        }
+
+        this.sneakingFromModule = false;
+        this.placed = false;
+        this.resetUnsneak();
+    }
+
+    private void repressSneak(PrePlayerInputEvent e) {
+        if (this.forceRelease && this.isManualSneak()) {
+            KeyBinding.set(mc.options.sneakKey.getKeyCode(), true);
+            e.setSneak(true);
+        }
+
+        this.forceRelease = false;
+    }
+
+    private void clearSneak(PrePlayerInputEvent e) {
+        this.sneakingFromModule = false;
+        this.resetUnsneak();
+        if (this.onlyWhileSneaking.isToggled()) {
+            this.repressSneak(e);
+        }
+    }
+
+    private void resetUnsneak() {
+        this.unsneakStartTick = -1;
+        this.sneakJumpStartTick = -1;
+        this.sneakJumpDelayTicks = -1;
+        this.unsneakDelayTicks = -1;
+    }
+
+    private boolean isManualSneak() {
+        return Utils.isBindDown(mc.options.sneakKey);
+    }
+
+    private double computeEdgeOffset(Box simBox) {
+        Box groundCheck = new Box(simBox.minX, simBox.minY - 0.51, simBox.minZ, simBox.maxX, simBox.minY, simBox.maxZ);
+        List<Box> groundBoxes = mc.world.getCollisions(mc.player, groundCheck);
+        if (groundBoxes.isEmpty()) {
+            return Double.NaN;
+        }
+
+        double feetX = (simBox.minX + simBox.maxX) / 2.0;
+        double feetZ = (simBox.minZ + simBox.maxZ) / 2.0;
+        double minDist = Double.MAX_VALUE;
+
+        for (Box box : groundBoxes) {
+            double closestX = Math.max(box.minX, Math.min(feetX, box.maxX));
+            double closestZ = Math.max(box.minZ, Math.min(feetZ, box.maxZ));
+            double dx = Math.abs(feetX - closestX);
+            double dz = Math.abs(feetZ - closestZ);
+            double dist = Math.max(dx, dz);
+            minDist = Math.min(minDist, dist);
+        }
+
+        return minDist;
+    }
+
+    private BridgeAssist.TargetResult findTarget(float currentPitch, double reach) {
+        float yaw = mc.player.yaw;
+        Box bbox = mc.player.getShape();
+        int standY = MathHelper.floor(bbox.minY) - 1;
+        int minX = MathHelper.floor(bbox.minX);
+        int maxX = MathHelper.floor(bbox.maxX);
+        int minZ = MathHelper.floor(bbox.minZ);
+        int maxZ = MathHelper.floor(bbox.maxZ);
+        ArrayList<BridgeAssist.FaceTarget> targets = new ArrayList<>();
+
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                BlockPos standBlock = new BlockPos(x, standY, z);
+                if (!BlockUtils.replaceable(standBlock)) {
+                    for (Direction face : SIDES) {
+                        BlockPos placed = standBlock.offset(face);
+                        if (BlockUtils.replaceable(placed)) {
+                            targets.add(new BridgeAssist.FaceTarget(standBlock, face));
+                        }
+                    }
+                }
+            }
+        }
+
+        if (targets.isEmpty()) {
+            return null;
+        }
+
+        float bestDelta = Float.MAX_VALUE;
+        float bestPitch = Float.NaN;
+        BlockPos bestSupport = null;
+        Direction bestFace = null;
+        float randScale = 0.2F;
+        float pitch = 60.0F;
+
+        while (pitch <= 90.0F) {
+            float step = 1.0F + (float) (Math.random() * 2.0 - 1.0) * (0.3F + randScale * 0.4F);
+            if (step < 0.4F) {
+                step = 0.4F;
+            }
+
+            if (step > 1.8F) {
+                step = 1.8F;
+            }
+
+            pitch += step;
+            float samplePitch = Math.min(pitch, 90.0F);
+            HitResult mop = RotationUtils.rayCastBlock(reach, yaw, samplePitch);
+            if (mop != null) {
+                Direction hitFace = mop.face;
+                if (hitFace != Direction.UP && hitFace != Direction.DOWN) {
+                    BlockPos hitBlock = mop.getPos();
+                    Iterator var23 = targets.iterator();
+
+                    while (true) {
+                        if (var23.hasNext()) {
+                            BridgeAssist.FaceTarget t = (BridgeAssist.FaceTarget) var23.next();
+                            if (!hitBlock.equals(t.block) || hitFace != t.face) {
+                                continue;
+                            }
+
+                            float delta = Math.abs(samplePitch - currentPitch);
+                            if (delta < bestDelta) {
+                                bestDelta = delta;
+                                bestPitch = samplePitch;
+                                bestSupport = t.block;
+                                bestFace = t.face;
+                            }
+                        }
+
+                        if (pitch >= 90.0F) {
+                            return bestSupport != null && bestFace != null && !Float.isNaN(bestPitch)
+                                    ? new BridgeAssist.TargetResult(yaw, bestPitch, bestSupport, bestFace)
+                                    : null;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        return bestSupport != null && bestFace != null && !Float.isNaN(bestPitch)
+                ? new BridgeAssist.TargetResult(yaw, bestPitch, bestSupport, bestFace)
+                : null;
+    }
+
+    private static class FaceTarget {
+        final BlockPos block;
+        final Direction face;
+
+        FaceTarget(BlockPos block, Direction face) {
+            this.block = block;
+            this.face = face;
+        }
+    }
+
+    private static class TargetResult {
+        final float yaw;
+        final float pitch;
+        final BlockPos support;
+        final Direction face;
+
+        TargetResult(float yaw, float pitch, BlockPos support, Direction face) {
+            this.yaw = yaw;
+            this.pitch = pitch;
+            this.support = support;
+            this.face = face;
         }
     }
 }

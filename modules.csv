@@ -224,13 +224,16 @@ Prioritize KillAura [off]: Lets KillAura run first when it has a target
 Swap > Swap to tools [on] / Switch back when done [on] / Override swap back [on]: Uses the best tool and returns your slot (scrolling changes the return slot)
 Render block outline [on] + Outline color: Outlines the block being mined
 Visualise [off]: Shows the aim point","Lizzie's version via Meower (+ Raven bS 17's Only necessary rotations and Ground spoof). Commits to a straight tunnel out from the bed so walking/strafing doesn't restart it, sees through fire/lava/water, only attacks once the silent aim really lands on the block."
-Player,Bridge Assist,Auto-sneaks when your next step is predicted to leave block support,Low-Med,Consistent automatic sneak timing,"Min delay [2 ticks] / Max delay [3 ticks]: Inclusive range for how long sneak persists after the edge check
-Offset [100%]: How much of the player's footprint counts as support
-Align [on]: Blocks misaligned right clicks at a diagonal edge
-Direction check [on]: Does not assist while the forward key is pressed
-Pitch check [on]: Requires looking down at least 69 degrees
-Blocks only [on]: Requires a suitable bridging block in hand
-While sneaking [off]: Keeps manual crouch unless you move with blocks and hold or tap Use; normal edge-sneak timing still applies
+Player,Bridge Assist,Auto-sneaks when your next step is predicted to leave block support,Low-Med,Consistent automatic sneak timing,"Edge offset [0 blocks]: How far the center of your feet can move past an edge before sneaking
+Unsneak delay [50 ms]: Controls when to release sneak after reaching support
+Sneak on jump [0 ms]: How long to sneak when jumping while moving
+Minimum pitch [65 degrees]: Minimum downward angle for assistance
+Avoid double sneaking [off]: Uses the full foot width instead of Edge offset while placing diagonally with Back alone. Centers the corner during sneak without blocking clicks
+Blocks only [off]: Requires a block in hand
+Disable hotbar scrolling [off]: Prevents scrolling while assistance is active
+Disable on forward [off]: Disables assistance while moving forward
+Only on backward [off]: Requires holding Back
+Only while sneaking [off]: Requires holding Sneak while moving
 Pre place [off]: Silently aims at a nearby placement face, using Feral's original targeting and smoothing
 Fast place [off]: Lowers the right-click delay while bridging (same checks as above, block in hand), so Fast Place can stay off otherwise
 Fast place delay [1 tick, 0-3]: Right-click delay while bridging (vanilla = 4)",

@@ -1,29 +1,28 @@
 package pool.party.feral.module.impl.player;
 
+import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
-import net.minecraft.network.packet.c2s.play.PlayerUseC2SPacket;
 import net.minecraft.util.math.Direction;
 import net.minecraft.world.HitResult;
 import net.minecraft.world.HitResult.Type;
 import pool.party.feral.Feral;
 import pool.party.feral.event.ClientRotationEvent;
 import pool.party.feral.event.PreUpdateEvent;
+import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
+import pool.party.feral.utility.RotationUtils;
 import pool.party.feral.utility.Utils;
 
 public class WaterBucket extends Module {
     public ButtonSetting pickupWater;
     public ButtonSetting silentAim;
     public ButtonSetting switchToItem;
-    private final long PLACE_DELAY = 500L;
-    private final long PICKUP_WAIT = 150L;
-    private long lastPlace = 0L;
-    private boolean shouldPickup = false;
+    private int pickupSlot = -1;
     private int lastSlot = -1;
 
     public WaterBucket() {
@@ -36,95 +35,129 @@ public class WaterBucket extends Module {
 
     @Override
     public void onDisable() {
-        this.lastPlace = 0L;
-        this.shouldPickup = false;
+        this.pickupSlot = -1;
         this.lastSlot = -1;
     }
 
     @ForgeEvents.SubscribeEvent
-    public void onRenderWorld(ForgeEvents.RenderWorldLastEvent e) {
-        if (Utils.nullCheck() && !mc.isPaused() && !mc.player.abilities.flying && !mc.player.abilities.creativeMode) {
-            if (this.fallCheck()) {
-                HitResult mop = Utils.getTarget(
-                        mc.interactionManager.getReach(),
-                        mc.player.yaw,
-                        this.silentAim.isToggled() ? 90.0F : mc.player.pitch);
-                if (mop != null && mop.type == Type.BLOCK && mop.face == Direction.UP) {
-                    long now = System.currentTimeMillis();
-                    if (Utils.timeBetween(this.lastPlace, now) >= 500L) {
-                        if (!this.isItem(mc.player.getDisplayItemInHand(), Items.WATER_BUCKET)
-                                && this.switchToItem.isToggled()) {
-                            this.attemptSwitch();
-                        }
+    public void onPreUpdate(PreUpdateEvent e) {
+        if (!Utils.nullCheck() || mc.isPaused()) {
+            return;
+        }
 
-                        if (this.silentAim.isToggled() || !(mc.player.pitch < 80.0F)) {
-                            this.lastPlace = now;
-                            this.useCurrentItem();
-                            if (!(this.shouldPickup = this.pickupWater.isToggled())) {
-                                this.lastSlot = -1;
-                            }
-
-                            if (Feral.DEBUG) {
-                                Utils.sendModuleMessage(
-                                        this,
-                                        "&7Placed with motionY &d"
-                                                + Utils.round(mc.player.velocityY, 2)
-                                                + " &7and fall distance &d"
-                                                + Utils.round(mc.player.fallDistance, 2));
-                            }
-                        }
-                    }
-                }
+        boolean pickingUp = this.shouldPickup();
+        if (!pickingUp) {
+            this.pickupSlot = -1;
+            this.lastSlot = -1;
+            if (!this.fallCheck()) {
+                return;
             }
         }
-    }
 
-    @ForgeEvents.SubscribeEvent
-    public void onPreUpdate(PreUpdateEvent e) {
-        if (!mc.isPaused()) {
-            if (this.shouldPickup
-                    && Utils.timeBetween(this.lastPlace, System.currentTimeMillis()) > 150L
-                    && this.isItem(mc.player.getDisplayItemInHand(), Items.BUCKET)) {
-                this.shouldPickup = false;
-                this.useCurrentItem();
-                if (this.lastSlot != -1) {
-                    Utils.switchSlot(this.lastSlot, true);
-                    this.lastSlot = -1;
-                }
-            }
+        IAccessorMinecraft input = (IAccessorMinecraft) mc;
+        if (input.getRightClickDelayTimer() != 0
+                || mc.player.hasItemInUse()
+                || mc.interactionManager.isMiningBlock()
+                || mc.player.abilities.flying
+                || mc.player.abilities.creativeMode) {
+            return;
+        }
+
+        // Use the last sent angles: this tick's movement packet comes after the click.
+        boolean silent = this.silentAim.isToggled();
+        float yaw = silent ? RotationUtils.serverRotations[0] : mc.player.yaw;
+        float pitch = silent ? RotationUtils.serverRotations[1] : mc.player.pitch;
+        if ((silent && pitch < 89.0F) || (!pickingUp && pitch < 80.0F)) {
+            return;
+        }
+        HitResult target = silent
+                ? RotationUtils.rayTraceCustom(mc.interactionManager.getReach(), yaw, pitch)
+                : mc.crosshairTarget;
+        if (target == null || (!pickingUp && (target.type != Type.BLOCK || target.face != Direction.UP))) {
+            return;
+        }
+
+        if (pickingUp) {
+            this.rightClick(input, target, yaw, pitch);
+            Utils.switchSlot(this.lastSlot, false);
+            this.pickupSlot = -1;
+            this.lastSlot = -1;
+            return;
+        }
+
+        int slot = this.getWaterBucketSlot();
+        if (slot == -1) {
+            return;
+        }
+        int selected = mc.player.inventory.selectedSlot;
+        Utils.switchSlot(slot, false);
+        this.rightClick(input, target, yaw, pitch);
+        if (!this.holding(Items.BUCKET)) {
+            Utils.switchSlot(selected, false);
+            return;
+        }
+        if (this.pickupWater.isToggled()) {
+            this.pickupSlot = slot;
+            this.lastSlot = selected;
+        }
+
+        if (Feral.DEBUG) {
+            Utils.sendModuleMessage(
+                    this,
+                    "&7Placed with motionY &d"
+                            + Utils.round(mc.player.velocityY, 2)
+                            + " &7and fall distance &d"
+                            + Utils.round(mc.player.fallDistance, 2));
         }
     }
 
     @ForgeEvents.SubscribeEvent
     public void onClientRotation(ClientRotationEvent e) {
-        if (ModuleManager.bedAura == null || !ModuleManager.bedAura.shouldOverrideMouseOver()) {
-            if (this.silentAim.isToggled()
-                    && (this.fallCheck() || Utils.timeBetween(this.lastPlace, System.currentTimeMillis()) < 500L)
-                    && this.getWaterBucketSlot() != -1) {
-                e.setYaw(mc.player.yaw);
-                e.setPitch(90.0F);
-            }
+        if (!this.silentAim.isToggled()
+                || (ModuleManager.bedAura != null && ModuleManager.bedAura.shouldOverrideMouseOver())) {
+            return;
+        }
+
+        if (this.shouldPickup() || (this.fallCheck() && this.getWaterBucketSlot() != -1)) {
+            e.setYaw(mc.player.yaw);
+            e.setPitch(90.0F);
         }
     }
 
-    private void attemptSwitch() {
-        int slot = this.getWaterBucketSlot();
-        if (slot != -1) {
-            this.lastSlot = mc.player.inventory.selectedSlot;
-            Utils.switchSlot(slot, true);
-        }
+    private boolean shouldPickup() {
+        return this.pickupSlot == mc.player.inventory.selectedSlot && this.holding(Items.BUCKET);
     }
 
     private int getWaterBucketSlot() {
-        return Utils.findHotbarSlot(stack -> this.isItem(stack, Items.WATER_BUCKET));
+        if (this.holding(Items.WATER_BUCKET)) {
+            return mc.player.inventory.selectedSlot;
+        }
+        return this.switchToItem.isToggled()
+                ? Utils.findHotbarSlot(stack -> stack != null && stack.getItem() == Items.WATER_BUCKET)
+                : -1;
     }
 
-    private void useCurrentItem() {
-        mc.getNetworkHandler().sendPacket(new PlayerUseC2SPacket(mc.player.getDisplayItemInHand()));
+    private void rightClick(IAccessorMinecraft input, HitResult target, float yaw, float pitch) {
+        LocalClientPlayerEntity player = mc.player;
+        float oldYaw = player.yaw;
+        float oldPitch = player.pitch;
+        HitResult oldTarget = mc.crosshairTarget;
+        try {
+            // doUse reads the crosshair, but the bucket also ray-traces from the player's angles.
+            player.yaw = yaw;
+            player.pitch = pitch;
+            mc.crosshairTarget = target;
+            input.callRightClickMouse();
+        } finally {
+            mc.crosshairTarget = oldTarget;
+            player.yaw = oldYaw;
+            player.pitch = oldPitch;
+        }
     }
 
-    private boolean isItem(ItemStack itemStack, Item item) {
-        return itemStack != null && itemStack.getItem() == item;
+    private boolean holding(Item item) {
+        ItemStack held = mc.player.getDisplayItemInHand();
+        return held != null && held.getItem() == item;
     }
 
     private boolean fallCheck() {

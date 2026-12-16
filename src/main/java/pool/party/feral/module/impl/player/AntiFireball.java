@@ -23,10 +23,10 @@ import pool.party.feral.clickgui.IncomingZoneEditor;
 import pool.party.feral.event.ClientRotationEvent;
 import pool.party.feral.event.GameTickEvent;
 import pool.party.feral.event.NoEventPacketEvent;
-import pool.party.feral.event.PostMotionEvent;
 import pool.party.feral.event.PostPlayerInputEvent;
 import pool.party.feral.event.PreAttackEvent;
 import pool.party.feral.event.PreEntityVelocityEvent;
+import pool.party.feral.event.PreMotionEvent;
 import pool.party.feral.event.SendPacketEvent;
 import pool.party.feral.helper.KeyInputTracker;
 import pool.party.feral.helper.RotationHelper;
@@ -376,11 +376,12 @@ public final class AntiFireball extends Module {
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
-    public void onPostMotion(PostMotionEvent event) {
-        float[] facing = this.claimed, sent = RotationUtils.serverRotations;
+    public void onPreMotion(PreMotionEvent event) {
+        // Attack before movement; serverRotations still holds the previous tick here.
+        float[] facing = this.claimed;
         if (facing == null
-                || facing[0] != sent[0]
-                || facing[1] != sent[1]
+                || facing[0] != event.getYaw()
+                || facing[1] != event.getPitch()
                 || !canAct()
                 || busy()
                 || Utils.isLocalPlayerSubUpdate()
@@ -392,13 +393,13 @@ public final class AntiFireball extends Module {
                 || !this.isLive(this.target)) return;
         ProjectileEntity projectile = this.target;
         // Pick at the current movement angles, not at an older frame's crosshair.
-        HitResult hit = pick(projectile, pickBox(projectile), mc.player.getEyePosition(1), sent, this.hitReach());
+        HitResult hit = pick(projectile, pickBox(projectile), mc.player.getEyePosition(1), facing, this.hitReach());
         if (hit == null) return;
         this.actionThisTick = true;
         if (ForgeEvents.MinecraftForge.EVENT_BUS.post(new PreAttackEvent(hit))) return;
         if (projectile != this.lastHit) {
             this.lastHit = projectile;
-            this.hitLook = Utils.getLookVec(sent[0], sent[1]);
+            this.hitLook = Utils.getLookVec(facing[0], facing[1]);
             this.reportedPosition = serverPosition(projectile);
             this.deflected = false;
         }
