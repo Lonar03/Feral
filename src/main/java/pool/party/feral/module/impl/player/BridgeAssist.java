@@ -3,7 +3,6 @@ package pool.party.feral.module.impl.player;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
-import net.minecraft.client.options.KeyBinding;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.packet.c2s.play.PlayerUseC2SPacket;
@@ -30,7 +29,7 @@ import pool.party.feral.utility.SimulatedPlayer;
 import pool.party.feral.utility.Utils;
 
 public class BridgeAssist extends Module {
-    private static final double CORNER_TOLERANCE = 0.06;
+    private static final double CORNER_TOLERANCE = 0.16;
     private static final Direction[] SIDES =
             new Direction[] {Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST};
     private final SliderSetting edgeOffset;
@@ -46,14 +45,12 @@ public class BridgeAssist extends Module {
     private final ButtonSetting disableHotbarScrolling;
     private final ButtonSetting fastPlace;
     private final SliderSetting fastPlaceDelay;
-    private boolean sneakingFromModule;
     private boolean placed;
     private boolean forceRelease;
     private boolean prePlacing;
-    private int sneakJumpDelayTicks = -1;
-    private int sneakJumpStartTick = -1;
-    private int unsneakDelayTicks = -1;
-    private int unsneakStartTick = -1;
+    private boolean jumpSneak;
+    private int releaseTick = -1;
+    private int delayRemainderMs = 25;
 
     public BridgeAssist() {
         super("Bridge Assist", Module.category.player);
@@ -88,31 +85,33 @@ public class BridgeAssist extends Module {
 
     @Override
     public void onDisable() {
-        this.sneakingFromModule = false;
         this.prePlacing = false;
+        this.delayRemainderMs = 25;
+        this.resetUnsneak();
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
         this.resetUnsneak();
     }
 
     @ForgeEvents.SubscribeEvent
     public void onPrePlayerInput(PrePlayerInputEvent e) {
-        if (!Utils.nullCheck() || mc.screen != null || mc.player.abilities.flying) return;
+        if (!Utils.nullCheck() || mc.screen != null || mc.player.abilities.flying) {
+            this.resetUnsneak();
+            return;
+        }
 
         boolean moving = e.getForward() != 0 || e.getStrafe() != 0;
         boolean manualSneak = this.isManualSneak();
         boolean requireSneak = this.onlyWhileSneaking.isToggled();
-        if (manualSneak && !requireSneak) {
+        if (manualSneak != requireSneak || requireSneak && !moving || !this.meetsBridgeChecks(e.getForward())) {
             this.resetUnsneak();
             return;
         }
-        if (requireSneak && (!manualSneak || !moving)) {
-            if (!manualSneak) this.resetUnsneak();
-            this.repressSneak(e);
-            return;
-        }
-        if (!this.meetsBridgeChecks(e.getForward())) {
-            this.clearSneak(e);
-            return;
-        }
+        // While placing, the held key enables the assist; only the edge timer
+        // supplies sneak. Otherwise the approach would count as one long hold.
+        if (requireSneak && (this.forceRelease || placingBlocks())) e.setSneak(false);
 
         boolean silent = !this.prePlacing && (RotationHelper.get().isActive() || hasDetachedAim());
         if (silent && moving && e.isJump() && mc.player.onGround && mc.options.useKey.isPressed()) {
@@ -123,14 +122,15 @@ public class BridgeAssist extends Module {
         }
         boolean sneakOnJump = e.isJump() && moving && this.sneakOnJump.getInput() > 0;
         if (sneakOnJump && mc.player.onGround && (!requireSneak || this.forceRelease)) {
-            this.sneakJumpStartTick = mc.player.ticks;
             double raw = this.sneakOnJump.getInput() / 50.0;
             int base = (int) raw;
-            this.sneakJumpDelayTicks = base + (Math.random() < raw - base ? 1 : 0);
-            this.pressSneak(e, true);
+            this.jumpSneak = true;
+            this.releaseTick = mc.player.ticks + base + (Math.random() < raw - base ? 1 : 0);
+            this.pressSneak(e);
             return;
         }
-        this.updateEdgeSneak(e, sneakOnJump, silent);
+        this.updateEdgeSneak(e, sneakOnJump);
+        if (!silent && this.releaseTick != -1 && !this.jumpSneak) this.centerCorner(e);
     }
 
     @ForgeEvents.SubscribeEvent
@@ -181,44 +181,34 @@ public class BridgeAssist extends Module {
         return false;
     }
 
-    private void updateEdgeSneak(PrePlayerInputEvent e, boolean sneakOnJump, boolean silent) {
+    private void updateEdgeSneak(PrePlayerInputEvent e, boolean sneakOnJump) {
         SimulatedPlayer sim = movementPreview(e);
         sim.tick();
-        Box next = sim.getEntityBoundingBox();
-        double offset = computeEdgeOffset(next);
+        double offset = computeEdgeOffset(sim.getEntityBoundingBox());
         boolean atEdge = Double.isNaN(offset)
                 ? mc.player.onGround && (!e.isJump() || sneakOnJump)
                 : offset > this.edgeOffset.getInput();
 
-        if (!silent && this.isDiagonalBridge(e)) {
-            float yaw = mc.player.yaw * (float) Math.PI / 180;
-            float sin = MathHelper.sin(yaw), cos = MathHelper.cos(yaw);
-            // Stay at walking speed until the whole footprint would leave support.
-            atEdge = Double.isNaN(offset) || offset > 0 && missesBothSides(sin, cos);
-            // The first side may support the next step but leave the diagonal open.
-            if (!atEdge && this.sneakingFromModule) {
-                Box ahead = next.moved(mc.player.width * sin, 0, -mc.player.width * cos);
-                atEdge = Double.isNaN(computeEdgeOffset(ahead));
-            }
-            if (atEdge) centerCorner(e, sin, cos);
+        if (this.releaseTick == -1) {
+            if (!atEdge) return;
+            // Count from the first Shift input. Carry fractional ticks between edges.
+            int ms = (int) this.unsneakDelay.getInput() + this.delayRemainderMs;
+            this.delayRemainderMs = ms % 50;
+            this.releaseTick = mc.player.ticks + ms / 50;
         }
-
-        if (atEdge) this.pressSneak(e, true);
-        else if (this.sneakingFromModule) this.tryReleaseSneak(e);
+        if (atEdge || mc.player.ticks < this.releaseTick) this.pressSneak(e);
+        else this.releaseSneak(e);
     }
 
-    private static boolean missesBothSides(float sin, float cos) {
-        // If even the longer axis of the look ray would pass underneath the
-        // block at full overhang, start sneaking at the center crossing.
-        double reach = (mc.player.getEyeHeight() + 1) / Math.tan(Math.toRadians(mc.player.pitch));
-        return reach * Math.max(Math.abs(sin), Math.abs(cos)) < mc.player.width / 2;
+    private static boolean placingBlocks() {
+        if (!mc.focused || !mc.options.useKey.isPressed()) return false;
+        ItemStack held = mc.player.getDisplayItemInHand();
+        return held != null && held.size > 0 && held.getItem() instanceof BlockItem;
     }
 
-    private boolean isDiagonalBridge(PrePlayerInputEvent e) {
+    private void centerCorner(PrePlayerInputEvent e) {
         if (!this.avoidDoubleSneaking.isToggled()
-                || !mc.focused
                 || !mc.player.onGround
-                || mc.player.pitch <= 0
                 || e.isJump()
                 || e.getForward() >= 0
                 || e.getStrafe() != 0
@@ -226,33 +216,24 @@ public class BridgeAssist extends Module {
                 || mc.options.forwardKey.isPressed()
                 || mc.options.leftKey.isPressed()
                 || mc.options.rightKey.isPressed()
-                || !mc.options.useKey.isPressed()
-                || Math.abs(Math.abs(mc.player.yaw % 90) - 45) > 15) {
-            return false;
-        }
-        ItemStack held = mc.player.getDisplayItemInHand();
-        return held != null && held.size > 0 && held.getItem() instanceof BlockItem;
-    }
+                || mc.player.pitch <= 0
+                || Math.abs(Math.abs(mc.player.yaw % 90) - 45) > 15
+                || !placingBlocks()) return;
 
-    private static void centerCorner(PrePlayerInputEvent e, float sin, float cos) {
-        // Compare progress along both axes in the direction of backward travel.
-        // Correct only during the edge sneak, where strafe is scaled by vanilla.
-        double x = Math.signum(sin) * (mc.player.x + mc.player.velocityX);
-        double z = -Math.signum(cos) * (mc.player.z + mc.player.velocityZ);
-        x -= Math.rint(x);
-        z -= Math.rint(z);
-        // Once the trailing foot is one sneak step from the edge, let it
-        // advance instead of steering into the edge clip.
-        if (Math.max(x, z) > 0.4 && Math.min(x, z) > mc.player.width / 2 - 0.05) return;
-        double drift = x - z + 0.45 * (Math.abs(sin) - Math.abs(cos));
-        if (Math.abs(drift) > CORNER_TOLERANCE) e.setStrafe((float) -Math.signum(drift * sin * cos));
+        // A corner-to-corner line has an integer x + z or x - z. Use actual
+        // position only; yaw selects the diagonal, never predicts a miss.
+        float yaw = mc.player.yaw * (float) Math.PI / 180;
+        float x = Math.signum(MathHelper.sin(yaw)), z = Math.signum(MathHelper.cos(yaw));
+        double drift = x * mc.player.x + z * mc.player.z;
+        drift -= Math.rint(drift);
+        if (Math.abs(drift) > CORNER_TOLERANCE) e.setStrafe((float) -Math.signum(drift) * x * z);
     }
 
     @ForgeEvents.SubscribeEvent
     public void onSendPacket(SendPacketEvent e) {
         if (e.getPacket() instanceof PlayerUseC2SPacket) {
             PlayerUseC2SPacket c08 = (PlayerUseC2SPacket) e.getPacket();
-            if (c08.getFace() != 255 && this.sneakingFromModule && this.onlyWhileSneaking.isToggled()) {
+            if (c08.getFace() != 255 && this.releaseTick != -1 && this.onlyWhileSneaking.isToggled()) {
                 this.placed = true;
             }
         }
@@ -315,74 +296,24 @@ public class BridgeAssist extends Module {
         this.prePlacing = true;
     }
 
-    private void pressSneak(PrePlayerInputEvent e, boolean resetDelay) {
+    private void pressSneak(PrePlayerInputEvent e) {
         e.setSneak(true);
-        this.sneakingFromModule = true;
-        if (resetDelay) {
-            this.unsneakStartTick = -1;
-        }
-
-        this.repressSneak(e);
-    }
-
-    private void tryReleaseSneak(PrePlayerInputEvent e) {
-        int existed = mc.player.ticks;
-        if (this.unsneakStartTick == -1 && this.sneakJumpStartTick == -1) {
-            this.unsneakStartTick = existed;
-            double raw = (this.unsneakDelay.getInput() - 50.0) / 50.0;
-            int base = (int) raw;
-            this.unsneakDelayTicks = base + (Math.random() < raw - base ? 1 : 0);
-        }
-
-        if (this.sneakJumpStartTick != -1 && existed - this.sneakJumpStartTick < this.sneakJumpDelayTicks) {
-            this.pressSneak(e, false);
-        } else if (this.unsneakStartTick != -1 && existed - this.unsneakStartTick < this.unsneakDelayTicks) {
-            this.pressSneak(e, false);
-        } else {
-            this.releaseSneak(e);
-        }
-    }
-
-    private void releaseSneak(PrePlayerInputEvent e) {
-        if (!this.onlyWhileSneaking.isToggled()) {
-            e.setSneak(false);
-        } else if (!this.sneakingFromModule || !this.isManualSneak() || !this.placed && mc.player.onGround) {
-            if (this.forceRelease) {
-                e.setSneak(false);
-            }
-        } else {
-            KeyBinding.set(mc.options.sneakKey.getKeyCode(), false);
-            e.setSneak(false);
-            this.forceRelease = true;
-        }
-
-        this.sneakingFromModule = false;
-        this.placed = false;
-        this.resetUnsneak();
-    }
-
-    private void repressSneak(PrePlayerInputEvent e) {
-        if (this.forceRelease && this.isManualSneak()) {
-            KeyBinding.set(mc.options.sneakKey.getKeyCode(), true);
-            e.setSneak(true);
-        }
-
         this.forceRelease = false;
     }
 
-    private void clearSneak(PrePlayerInputEvent e) {
-        this.sneakingFromModule = false;
+    private void releaseSneak(PrePlayerInputEvent e) {
+        boolean manual = this.onlyWhileSneaking.isToggled();
+        boolean release = manual && (this.placed || !mc.player.onGround || placingBlocks());
         this.resetUnsneak();
-        if (this.onlyWhileSneaking.isToggled()) {
-            this.repressSneak(e);
-        }
+        this.forceRelease = release;
+        if (!manual || release) e.setSneak(false);
     }
 
     private void resetUnsneak() {
-        this.unsneakStartTick = -1;
-        this.sneakJumpStartTick = -1;
-        this.sneakJumpDelayTicks = -1;
-        this.unsneakDelayTicks = -1;
+        this.forceRelease = false;
+        this.placed = false;
+        this.releaseTick = -1;
+        this.jumpSneak = false;
     }
 
     private boolean isManualSneak() {

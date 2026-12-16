@@ -225,15 +225,15 @@ Swap > Swap to tools [on] / Switch back when done [on] / Override swap back [on]
 Render block outline [on] + Outline color: Outlines the block being mined
 Visualise [off]: Shows the aim point","Lizzie's version via Meower (+ Raven bS 17's Only necessary rotations and Ground spoof). Commits to a straight tunnel out from the bed so walking/strafing doesn't restart it, sees through fire/lava/water, only attacks once the silent aim really lands on the block."
 Player,Bridge Assist,Auto-sneaks when your next step is predicted to leave block support,Low-Med,Consistent automatic sneak timing,"Edge offset [0 blocks]: How far the center of your feet can move past an edge before sneaking
-Unsneak delay [50 ms]: Controls when to release sneak after reaching support
+Unsneak delay [50 ms]: Counts from the first Shift tick. Releases when the delay has elapsed and your next step is within Edge offset. Fractional ticks average out over successive edges
 Sneak on jump [0 ms]: How long to sneak when jumping while moving
 Minimum pitch [65 degrees]: Uses your own downward aim. Looking down in Freelook or through a module's server rotation does not qualify
-Avoid double sneaking [off]: Uses the full foot width instead of Edge offset while placing diagonally with Back alone. Centers the corner during sneak without blocking clicks
+Avoid double sneaking [off]: Nudges sideways only when off the diagonal during an edge sneak while placing with Back alone. Uses the same Edge offset and Unsneak delay
 Blocks only [off]: Requires a block in hand
 Disable hotbar scrolling [off]: Prevents scrolling while assistance is active
 Disable on forward [off]: Disables assistance while moving forward
 Only on backward [off]: Requires holding Back
-Only while sneaking [off]: Requires holding Sneak while moving
+Only while sneaking [off]: Hold Sneak while moving to enable assistance. While placing, the edge timer controls when you actually sneak
 Pre place [off]: Silently aims at a nearby placement face. Yields to other modules' aim while edge protection follows your actual movement
 Fast place [off]: Lowers the right-click delay while bridging (same checks as above, block in hand), so Fast Place can stay off otherwise
 Fast place delay [1 tick, 0-3]: Right-click delay while bridging (vanilla = 4)",
