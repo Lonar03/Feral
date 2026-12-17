@@ -78,8 +78,36 @@ final class WaterBuilder {
     private BlockPos mining;
     private boolean started, minedWet;
     private int slowTicks;
+    private Rise rise;
+    /** The way the staircase goes and the look that fits it: the same one for every step. */
+    private Direction lookFor;
+
+    private float[] stairLook;
+    /** The side it's bridging to and how far from straight it looks, the same until it turns to another side. */
+    private float bridgeSide = Float.NaN, bridgeOffset;
+    /** Didn't work out, those are placed the normal way. */
+    private final Set<BlockPos> failedRises = new HashSet<>();
+
     private int savedSlot = -1;
     private boolean jumping;
+
+    /** One step of a staircase: {@code top} goes on {@code base}, which may have to be placed against {@code from} first. */
+    private static final class Rise {
+        final BlockPos from, base, top;
+        /** Where the staircase goes on after this. */
+        final Direction next;
+        /** Ticks in the air before placing the top one. */
+        final int wait = ThreadLocalRandom.current().nextInt(3, 6);
+
+        int ticks;
+
+        Rise(BlockPos from, BlockPos base, Direction next) {
+            this.from = from;
+            this.base = base;
+            this.top = base.add(0, 1, 0);
+            this.next = next;
+        }
+    }
 
     /** What has to happen: one block and from where. */
     private static final class Job {
@@ -88,6 +116,10 @@ final class WaterBuilder {
         final Point stand;
         /** Yaw and pitch that work from the stand, so it already looks the right way while walking there. */
         float[] look;
+        /** Ticks it has been trying to place this one from a spot where it can be seen. */
+        int tries;
+        /** Only walks there, the staircase starts from that spot. */
+        boolean stairs;
 
         Job(int kind, BlockPos pos, Point stand) {
             this.kind = kind;
@@ -101,8 +133,6 @@ final class WaterBuilder {
         final boolean edge, jump;
         /** Half the width to count on: less for a planned spot, the current pushes you around a bit. */
         double half = .2;
-        /** In water with the head just outside of it. */
-        boolean side;
 
         Point(double x, double y, double z, boolean edge, boolean jump) {
             this.x = x;
@@ -155,6 +185,9 @@ final class WaterBuilder {
         }
         this.savedSlot = -1;
         this.failed.clear();
+        this.failedRises.clear();
+        this.rise = null;
+        this.lookFor = null;
         this.forget();
         this.lost = this.failures = this.sneakTicks = this.waterCooldown = 0;
     }
@@ -174,9 +207,10 @@ final class WaterBuilder {
 
     /**
      * @param blocks what to do now
+     * @param stairs the blocks of a staircase, also the ones that can't be placed yet
      * @param home blocks to stay connected to while breaking, so it never cuts off its own way back
      */
-    void tick(int kind, Collection<BlockPos> blocks, Predicate<BlockPos> home, int delay) {
+    void tick(int kind, Collection<BlockPos> blocks, Set<BlockPos> stairs, Predicate<BlockPos> home, int delay) {
         if (this.savedSlot == -1) {
             this.placer.reset();
             this.savedSlot = mc.player.inventory.selectedSlot;
@@ -192,12 +226,16 @@ final class WaterBuilder {
             this.failures = 0;
         }
 
-        if (this.job == null && (mc.player.onGround || mc.player.isInWater())) this.plan(kind, blocks, home);
+        if (kind != PLACE) this.rise = null;
+        else if (this.climb(stairs, delay)) return;
+        if (this.job == null && (mc.player.onGround || mc.player.isInWater())) {
+            if (kind != PLACE || !this.planStairs(stairs, blocks)) this.plan(kind, blocks, home);
+        }
         if (this.job == null) {
             this.stopMining();
             if (!blocks.isEmpty()) this.lost++;
-            BlockPos look = blocks.isEmpty() ? null : blocks.iterator().next();
-            this.placer.pause(look);
+            // Only for a moment, like while dropping down: keep looking the same way.
+            this.placer.pause(this.lost < 20 ? null : blocks.iterator().next());
             // Don't let the current take you along while waiting.
             if (!mc.player.isInWater()) this.rest = null;
             else if (this.rest == null) {
@@ -242,8 +280,6 @@ final class WaterBuilder {
         double x = mc.player.x, z = mc.player.z;
         BlockPos cell = this.standingCell();
         this.wetAnchor = mc.player.isInWater();
-        Point stand = this.job.stand;
-        if (this.wetAnchor && stand.side && Math.hypot(stand.x - x, stand.z - z) < .35) return stand;
         if (this.wetAnchor && cell != null) {
             x = MathHelper.clamp(x, cell.getX() + .3, cell.getX() + .7);
             z = MathHelper.clamp(z, cell.getZ() + .3, cell.getZ() + .7);
@@ -257,20 +293,55 @@ final class WaterBuilder {
         Job job = this.job;
         if (job.look == null) {
             Vec3d eyes = job.stand.eyes();
-            Vec3d point = job.kind == PLACE ? supportPoint(eyes, job.pos, .16) : visiblePoint(eyes, job.pos);
+            Vec3d point = job.kind == PLACE
+                    ? supportPoint(eyes, job.pos, .16)
+                    : job.kind == WATER ? pourPoint(eyes, job.pos) : closestPoint(eyes, job.pos);
             if (point == null && job.kind == PLACE) point = supportPoint(eyes, job.pos);
             if (point == null) {
                 this.placer.pause(job.pos);
                 return;
             }
             job.look = BuilderPlacer.anglesTo(eyes, point);
+            if (job.kind != WATER) job.look = this.offStraight(job, eyes);
         }
         this.placer.turn(job.look[0], job.look[1]);
+    }
+
+    /** Nobody turns to exactly 90 degrees: a few degrees next to it, if that still hits the right block. */
+    private float[] offStraight(Job job, Vec3d eyes) {
+        float[] look = job.look;
+        if (BuilderPlacer.gridOffset(look[0], 0) > 2) return look;
+        float side = MathHelper.wrapDegrees(Math.round(look[0] / 45) * 45F);
+        // The same side can be both 180 and -180.
+        if (side == -180) side = 180;
+        if (side != this.bridgeSide) {
+            this.bridgeSide = side;
+            this.bridgeOffset = fewDegrees();
+        }
+        for (int sign = 1; sign >= -1; sign -= 2) {
+            float yaw = side + sign * this.bridgeOffset;
+            HitResult hit = BuilderPlacer.rayTrace(eyes, yaw, look[1]);
+            if (job.kind == PLACE ? BuilderPlacer.isPlacementHit(hit, job.pos) : hits(hit, job.pos)) {
+                this.bridgeOffset *= sign;
+                return new float[] {yaw, look[1]};
+            }
+        }
+        return look;
+    }
+
+    /** 2 to 4 degrees to the left or right. */
+    private static float fewDegrees() {
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        return (2 + random.nextFloat() * 2) * (random.nextBoolean() ? 1 : -1);
     }
 
     // ---------------------------------------------------------------- the three actions
 
     private boolean place(BlockPos pos, int delay) {
+        if (this.job.stairs) {
+            this.lookAhead();
+            return false;
+        }
         Vec3d eyes = mc.player.getEyePosition(1.0F);
         this.placer.hint = supportPoint(eyes, pos, .16);
         // Only just over the edge the server can see you click the wrong side: move on a little first.
@@ -278,9 +349,166 @@ final class WaterBuilder {
             this.lookAhead();
             return false;
         }
+        // Aimed right at the edge of a block, the last bit can be smaller than one step of the mouse: take the middle.
+        if (++this.job.tries > 10 && this.placer.hint != null) {
+            this.job.look = BuilderPlacer.anglesTo(eyes, this.placer.hint);
+            float[] look = this.job.look = this.offStraight(this.job, eyes);
+            if (Math.abs(MathHelper.wrapDegrees(look[0] - RotationUtils.serverRotations[0])) > 1
+                    || Math.abs(look[1] - RotationUtils.serverRotations[1]) > 1) {
+                this.placer.turn(look[0], look[1]);
+                return true;
+            }
+        }
         boolean placed = this.placer.tick(pos, delay, WaterBuilder::blockSlot, 4.0F, null, () -> true);
         if (placed) this.forget();
+        else if (this.job.tries > 40) {
+            this.fail();
+            return false;
+        }
         return placed || this.placer.current != null;
+    }
+
+    // ---------------------------------------------------------------- stairs
+
+    /**
+     * Goes up a staircase backwards with one look: back to the edge, a block against the side, jump, a block under you.
+     * False when there's none to go up from here.
+     */
+    private boolean climb(Set<BlockPos> stairs, int delay) {
+        if (this.rise != null && solid(this.rise.top)) this.rise = this.findRise(this.rise.top, stairs);
+        if (this.rise != null) {
+            double height = mc.player.y - this.rise.from.getY() - 1;
+            if (!stairs.contains(this.rise.top) || height < -.3 || height > 2.5 || mc.player.isInWater())
+                this.rise = null;
+            else if (++this.rise.ticks > 80) {
+                this.failedRises.add(this.rise.top);
+                this.rise = null;
+            }
+        }
+        if (this.rise == null) {
+            BlockPos cell = mc.player.onGround && !mc.player.isInWater() ? this.standingCell() : null;
+            if (cell != null) this.rise = this.findRise(cell.add(0, -1, 0), stairs);
+            if (this.rise == null) return false;
+            this.stopMining();
+        }
+        if (this.job != null) this.forget();
+        this.anchor = this.rest = null;
+        this.lost = this.stalled = 0;
+
+        Rise rise = this.rise;
+        boolean up = solid(rise.base);
+        Direction way = up ? rise.next : direction(rise.from, rise.base);
+        BlockPos target = up ? rise.top : rise.base;
+        float[] look = this.stairLook(way);
+        Vec3d eyes = mc.player.getEyePosition(1.0F);
+        float[] sent = RotationUtils.serverRotations;
+        boolean aimed = BuilderPlacer.isPlacementHit(BuilderPlacer.rayTrace(eyes, sent[0], sent[1]), target);
+        // Only just over the edge the server can see you click the wrong side.
+        boolean ready = up
+                ? this.airTicks >= rise.wait && mc.player.y >= rise.top.getY() + 1
+                : (eyes.x - rise.from.getX() - .5) * way.getOffsetX()
+                                + (eyes.z - rise.from.getZ() - .5) * way.getOffsetZ()
+                        > .66;
+        if (!aimed || !ready) this.placer.turn(look[0], look[1]);
+        else if (this.placer.tick(target, delay, WaterBuilder::blockSlot, 4.0F, null, () -> true)) {
+            this.sneakTicks = 0;
+            if (up) {
+                // On to the next one while still in the air.
+                this.rise = this.findRise(rise.top, stairs);
+                if (this.rise != null) rise = this.rise;
+            }
+            up = solid(rise.base);
+            way = up ? rise.next : direction(rise.from, rise.base);
+        }
+
+        BlockPos on = up ? rise.base : rise.from;
+        double out = up ? mc.player.onGround ? 0 : .15 : mc.player.onGround ? OVERHANG : .3;
+        double x = on.getX() + .5 + out * way.getOffsetX(), z = on.getZ() + .5 + out * way.getOffsetZ();
+        this.steer(new Point(x, on.getY() + 1, z, !up && mc.player.onGround, false));
+        double past =
+                (mc.player.x - on.getX() - .5) * way.getOffsetX() + (mc.player.z - on.getZ() - .5) * way.getOffsetZ();
+        // At the edge: keep walking back while sneaking, until the block is there.
+        if (!up && mc.player.onGround && past > .5)
+            this.keys = this.best(x + .3 * way.getOffsetX(), z + .3 * way.getOffsetZ(), on.getY() + .8, true, 2, 0);
+        boolean turned = Math.abs(MathHelper.wrapDegrees(look[0] - sent[0])) < 20 && Math.abs(look[1] - sent[1]) < 10;
+        if (up
+                && mc.player.onGround
+                && turned
+                && Math.abs(mc.player.y - on.getY() - 1) < .1
+                && Math.abs(x - mc.player.x) < .3
+                && Math.abs(z - mc.player.z) < .3) this.keys = this.keys & ~SNEAK | JUMP;
+        return true;
+    }
+
+    /** Walks to the closest block the staircase goes up from. */
+    private boolean planStairs(Set<BlockPos> stairs, Collection<BlockPos> blocks) {
+        BlockPos start = this.standingCell();
+        if (stairs.isEmpty() || start == null) return false;
+        for (Node node : explore(start, null, false)) {
+            Rise first = this.findRise(node.feet.add(0, -1, 0), stairs);
+            if (first == null) continue;
+            BlockPos pos = solid(first.base) ? first.top : first.base;
+            Point stand = center(node);
+            if (!blocks.contains(pos) || this.hasFailed(pos, stand)) continue;
+            this.job = new Job(PLACE, pos, stand);
+            this.job.stairs = true;
+            this.job.look = this.stairLook(solid(first.base) ? first.next : direction(first.from, first.base));
+            this.follow(node, stand);
+            return true;
+        }
+        return false;
+    }
+
+    private Rise findRise(BlockPos from, Set<BlockPos> stairs) {
+        if (stairs.isEmpty()) return null;
+        if (this.goesUp(from, stairs)) return new Rise(from, from, this.nextWay(from, stairs, null));
+        for (Direction side : SIDES) {
+            BlockPos base = from.offset(side);
+            if (this.goesUp(base, stairs) && (solid(base) || stairs.contains(base) && free(base, null)))
+                return new Rise(from, base, this.nextWay(base, stairs, side));
+        }
+        return null;
+    }
+
+    private boolean goesUp(BlockPos base, Set<BlockPos> stairs) {
+        BlockPos top = base.add(0, 1, 0);
+        return stairs.contains(top)
+                && !this.failedRises.contains(top)
+                && !solid(top)
+                && free(top, null)
+                && free(top.add(0, 1, 0), null)
+                && free(top.add(0, 2, 0), null);
+    }
+
+    /** Where it goes from the top of this one, so it's already looking right when it lands. */
+    private Direction nextWay(BlockPos base, Set<BlockPos> stairs, Direction way) {
+        BlockPos top = base.add(0, 1, 0);
+        for (Direction side : SIDES) {
+            BlockPos next = top.offset(side);
+            if (stairs.contains(next) && !solid(next)) return side;
+        }
+        if (way != null) return way;
+        return this.lookFor != null ? this.lookFor : Direction.NORTH;
+    }
+
+    private static Direction direction(BlockPos from, BlockPos to) {
+        for (Direction side : SIDES) if (from.offset(side).equals(to)) return side;
+        return Direction.NORTH;
+    }
+
+    /** Backwards or diagonally backwards, whichever is closest, and down far enough to hit the side and the top. */
+    private float[] stairLook(Direction way) {
+        if (way == this.lookFor) return this.stairLook;
+        this.lookFor = way;
+        float back = (float) Math.toDegrees(Math.atan2(-way.getOffsetZ(), -way.getOffsetX())) - 90;
+        float current = RotationUtils.serverRotations[0], best = back;
+        for (int turn = -45; turn <= 45; turn += 45) {
+            if (Math.abs(MathHelper.wrapDegrees(back + turn - current))
+                    < Math.abs(MathHelper.wrapDegrees(best - current))) best = back + turn;
+        }
+        float yaw = best + fewDegrees();
+        double slope = (.12 + ThreadLocalRandom.current().nextDouble() * .006) / Math.cos(Math.toRadians(yaw - back));
+        return this.stairLook = new float[] {yaw, 90 - (float) Math.toDegrees(Math.atan(slope))};
     }
 
     /** The softest blocks, they go away quickest later. Sponges are for enemy water. */
@@ -305,13 +533,6 @@ final class WaterBuilder {
             // Reachable already, but breaking it from here can cut off the way out.
             BlockPos cell = this.standingCell();
             safe = cell != null && this.wayHome(now, pos, cell, home) < 1.5;
-            // Worth walking on when that's out of the water.
-            Point stand = this.job.stand;
-            // Only just out of it still counts as under water for the server.
-            if (this.dryTicks < 3
-                    && !underWater(stand.eyes())
-                    && (stand.side || Math.hypot(stand.x - now.x, stand.z - now.z) > .3)
-                    && this.stalled < (stand.side ? 7 : 12)) safe = false;
         }
         if (point == null || !safe) {
             this.stopMining();
@@ -330,7 +551,7 @@ final class WaterBuilder {
     private Vec3d plannedPoint(Vec3d eyes, BlockPos pos) {
         float[] look = this.job.look;
         HitResult hit = look == null ? null : BuilderPlacer.rayTrace(eyes, look[0], look[1]);
-        return hits(hit, pos) ? hit.facePos : visiblePoint(eyes, pos);
+        return hits(hit, pos) ? hit.facePos : closestPoint(eyes, pos);
     }
 
     /** Runs where Minecraft handles the attack button. True: the button shouldn't do anything itself. */
@@ -384,9 +605,22 @@ final class WaterBuilder {
         return facePoint(eyes, source.offset(side), side.getOpposite());
     }
 
+    /** Looking almost flat over the blocks, the water easily ends up one short. */
+    private static boolean tooFlat(Vec3d eyes, BlockPos source) {
+        double away = Math.hypot(eyes.x - source.getX() - .5, eyes.z - source.getZ() - .5);
+        return away > 2 * (eyes.y - source.getY());
+    }
+
     /** Empties the bucket on top of the block under {@code source}, or against the one next to it. */
     private boolean pour(BlockPos source) {
         Vec3d eyes = mc.player.getEyePosition(1.0F);
+        // Halfway a jump it may look fine, but you still have to land.
+        boolean jumping = !mc.player.onGround && !mc.player.isInWater();
+        if (jumping || tooFlat(eyes, source) && !tooFlat(this.job.stand.eyes(), source)) {
+            this.steadyTicks = 0;
+            this.lookAhead();
+            return false;
+        }
         Direction side = pourSide(eyes, source), face = side.getOpposite();
         BlockPos floor = source.offset(side);
         HitResult hit =
@@ -468,16 +702,20 @@ final class WaterBuilder {
         }
         if (best == null) return false;
         this.job = best;
+        this.follow(bestNode, best.stand);
+        return true;
+    }
+
+    private void follow(Node end, Point stand) {
         List<Point> route = new ArrayList<>();
-        route.add(best.stand);
+        route.add(stand);
         // The last cell itself is replaced by the exact spot in it, except after a jump: land in the middle first.
-        if (bestNode.jump) route.add(center(bestNode));
-        for (Node node = bestNode.previous; node != null && node.previous != null; node = node.previous)
+        if (end.jump) route.add(center(end));
+        for (Node node = end.previous; node != null && node.previous != null; node = node.previous)
             route.add(center(node));
         Collections.reverse(route);
         this.path = route;
         this.startStep(0);
-        return true;
     }
 
     private boolean hasFailed(BlockPos pos, Point point) {
@@ -506,12 +744,10 @@ final class WaterBuilder {
         if (kind == WATER) {
             double away = Math.hypot(point.x - pos.getX() - .5, point.z - pos.getZ() - .5);
             if (away < .95 || pourPoint(eyes, pos) == null) return Double.MAX_VALUE;
-            return point.edge ? 5 : 0;
+            return (point.edge ? 5 : 0) + (tooFlat(eyes, pos) ? 10 : 0);
         }
         if (!this.staysUp(point, pos) || visiblePoint(eyes, pos) == null) return Double.MAX_VALUE;
         double extra = this.wayHome(point, pos, node.feet, home);
-        // Digging with your head under water takes five times as long.
-        if (extra < DROP_COST && underWater(eyes)) extra += 4;
         return supported(point, pos) ? extra : extra + DROP_COST;
     }
 
@@ -690,13 +926,8 @@ final class WaterBuilder {
             result.add(new Point(x + .25 * side.getOffsetX(), y, z + .25 * side.getOffsetZ(), false, false));
             BlockPos next = feet.offset(side);
             if (solid(next.add(0, -1, 0)) || !free(next, null) || !free(next.add(0, 1, 0), null)) continue;
-            if (isWater(feet)) {
-                // The current pushes you on and sneaking is too weak to come back, so stay well on the block.
-                Point point = new Point(x + .6 * side.getOffsetX(), y, z + .6 * side.getOffsetZ(), false, false);
-                point.side = true;
-                result.add(point);
-                continue;
-            }
+            // The current pushes you on and sneaking is too weak to come back, so stay well on the block.
+            if (isWater(feet)) continue;
             result.add(new Point(x + OVERHANG * side.getOffsetX(), y, z + OVERHANG * side.getOffsetZ(), true, false));
         }
         return result;
@@ -731,6 +962,24 @@ final class WaterBuilder {
             if (point != null) return point;
         }
         return null;
+    }
+
+    /** On the side that takes the least turning. */
+    private static Vec3d closestPoint(Vec3d eyes, BlockPos pos) {
+        Vec3d best = null;
+        double bestTurn = Double.MAX_VALUE;
+        for (Direction face : Direction.values()) {
+            Vec3d point = facePoint(eyes, pos, face);
+            if (point == null) continue;
+            float[] look = BuilderPlacer.anglesTo(eyes, point);
+            double turn = Math.hypot(
+                    MathHelper.wrapDegrees(look[0] - RotationUtils.serverRotations[0]),
+                    look[1] - RotationUtils.serverRotations[1]);
+            if (turn >= bestTurn) continue;
+            bestTurn = turn;
+            best = point;
+        }
+        return best;
     }
 
     /** A spot on a neighbour that places a block at {@code pos}. */
@@ -862,6 +1111,14 @@ final class WaterBuilder {
         }
         double x = target == null ? mc.player.x : target.x, z = target == null ? mc.player.z : target.z;
         double floor = Math.min(mc.player.y, target == null ? mc.player.y : target.y) - .2;
+        if (mc.player.onGround && target != null && !target.jump && target.y < mc.player.y - .5) {
+            // One down: walk on past the edge, the middle of the next block can be right under your heels.
+            double distance = Math.hypot(x - mc.player.x, z - mc.player.z);
+            if (distance > .02 && distance < .6) {
+                x += (x - mc.player.x) / distance * .3;
+                z += (z - mc.player.z) / distance * .3;
+            }
+        }
         if (!mc.player.onGround && this.jumping && target != null && mc.player.isInWater()) {
             int leap = this.leap(target);
             if (leap != 0) this.leapKeys = leap;
@@ -894,10 +1151,14 @@ final class WaterBuilder {
                 && (edge || away < 1.2 || this.sneakTicks > HOLD_SNEAK);
         if (held && edge) this.sneakTicks = Math.max(this.sneakTicks, 2);
         // Close enough: don't correct every little push, as long as it's safe to just stand there.
-        // At the side of a block that's only true with your head out of the water: breaking is a lot slower in it.
-        boolean side = target != null && target.side;
-        boolean close = away < (side ? underWater(mc.player.getEyePosition(1.0F)) ? .02 : .08 : .2);
-        if (!held && !edge && close && this.staysWithout(floor)) {
+        // On top of the block it's breaking: near its side the current pushes you off and it has to start again.
+        boolean onIt = this.wetAnchor
+                && target != null
+                && target == this.anchor
+                && this.job != null
+                && above(new Point(x, target.y, z, false, false), this.job.pos)
+                && this.job.pos.getY() < target.y;
+        if (!held && !edge && away < (onIt ? .06 : .2) && this.staysWithout(floor)) {
             this.keys = 0;
             return;
         }

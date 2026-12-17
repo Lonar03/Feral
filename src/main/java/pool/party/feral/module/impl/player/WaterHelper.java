@@ -142,6 +142,9 @@ public final class WaterHelper extends Module {
     private final Set<BlockPos> finished = new HashSet<>();
 
     private final List<Mark> marks = new ArrayList<>();
+    /** Everything in this step, when it's one to go up by. */
+    private Set<BlockPos> stairs = Collections.emptySet();
+
     private ClientWorld world;
     private BlockPos[] bed;
     private int defenseTop;
@@ -183,11 +186,10 @@ public final class WaterHelper extends Module {
         this.registerSetting(new ButtonSetting("Manage layouts", () -> BedDefensePopup.open(this.layouts)));
         this.registerSetting(this.size);
         this.registerSetting(this.supports);
-        // Hidden until Automatic is finished, together with placeDelay and rushRange.
-        // this.registerSetting(this.automatic);
+        this.registerSetting(this.automatic);
         this.registerSetting(this.takeOverKey);
-        // this.registerSetting(this.placeDelay);
-        // this.registerSetting(this.rushRange);
+        this.registerSetting(this.placeDelay);
+        this.registerSetting(this.rushRange);
         this.registerSetting(this.unknownHeight);
         this.registerSetting(this.autoUpdate);
         this.registerSetting(this.updateKey);
@@ -254,6 +256,7 @@ public final class WaterHelper extends Module {
 
     private void clearMarks() {
         this.marks.clear();
+        this.stairs = Collections.emptySet();
         this.step = this.stepInfo = "";
     }
 
@@ -371,6 +374,7 @@ public final class WaterHelper extends Module {
         this.builder.tick(
                 kind,
                 kind == WaterBuilder.BREAK ? red : kind == WaterBuilder.WATER ? blue : place,
+                this.stairs,
                 // What stays of a recorded layout isn't a way out: the bridge is.
                 this.removing
                         ? pos -> !leaving.contains(pos) && !(this.plan.custom && this.plan.floors.containsKey(pos))
@@ -979,7 +983,9 @@ public final class WaterHelper extends Module {
                 stairs.addAll(part);
                 continue;
             }
-            result.steps.add(new Step(result.steps.isEmpty() ? "Build the lowest part" : "Build the next part", part));
+            Step step = new Step(result.steps.isEmpty() ? "Build the lowest part" : "Build the next part", part);
+            step.stairs = small;
+            result.steps.add(step);
             stairs = small ? part : null;
         }
         double x = 0, z = 0;
@@ -1037,10 +1043,14 @@ public final class WaterHelper extends Module {
         score -= Math.min(30, Math.max(0, candidate.floors.size() - this.blockCount));
         // Coming from the side the line is on your way, standing at the bed it isn't.
         double away = Math.hypot(source.getX() + .5 - mc.player.x, source.getZ() + .5 - mc.player.z);
+        double toCenter =
+                Math.hypot(candidate.center.getX() + .5 - mc.player.x, candidate.center.getZ() + .5 - mc.player.z);
         if (candidate.stairs) {
             // You get to the platform first here, and the water coming off the stairs shouldn't be in your way back.
-            BlockPos center = candidate.center;
-            score += .2 * away - .5 * Math.hypot(center.getX() + .5 - mc.player.x, center.getZ() + .5 - mc.player.z);
+            score += .2 * away - .5 * toCenter;
+        } else if (candidate.custom) {
+            // Turned so that the part you start with is on your side.
+            score -= .5 * toCenter;
         } else {
             score -= .5 * away;
         }
@@ -1396,7 +1406,10 @@ public final class WaterHelper extends Module {
             int next = plan.climb.size();
             while (next > 0 && !solid(plan.climb.get(next - 1))) next--;
             if (next < plan.climb.size()) {
+                // Gone again, or you wouldn't have to climb.
+                plan.built = false;
                 this.step(1, "Climb", "Build up to the water spot");
+                this.stairs = new HashSet<>(plan.climb);
                 for (int i = next; i < plan.climb.size(); i++) this.mark(plan.climb.get(i), GREEN, i == next);
                 return;
             }
@@ -1412,6 +1425,8 @@ public final class WaterHelper extends Module {
                 }
                 if (missing) {
                     this.step(i + offset, "Build", step.text);
+                    // The lowest part is flat. A wide part further up isn't a way up either.
+                    if (i > 0 && (!plan.custom || step.stairs && !hasWall(step.blocks))) this.stairs = step.blocks;
                     return;
                 }
                 // Right after the platform, you're still standing on it then.
@@ -1444,6 +1459,23 @@ public final class WaterHelper extends Module {
         }
         this.step(plan.steps.size() + offset, "Water", "Place the water");
         this.mark(plan.source, BLUE, true);
+    }
+
+    /** Has a column that isn't a step of a staircase: going up on that only gets you stuck on top of it. */
+    private static boolean hasWall(Set<BlockPos> blocks) {
+        for (BlockPos top : blocks) {
+            BlockPos base = top.add(0, -1, 0);
+            if (!blocks.contains(base)) continue;
+            if (blocks.contains(top.add(0, 1, 0))) return true;
+            boolean alone = true;
+            for (Direction side : SIDES) {
+                BlockPos next = top.offset(side);
+                if (blocks.contains(next) && blocks.contains(next.add(0, -1, 0))) return true;
+                alone &= !blocks.contains(next) && !blocks.contains(base.offset(side));
+            }
+            if (alone) return true;
+        }
+        return false;
     }
 
     /** True once the water is everywhere it should be. */
@@ -1790,6 +1822,8 @@ public final class WaterHelper extends Module {
     private static final class Step {
         final String text;
         final Set<BlockPos> blocks;
+        /** Goes up a few blocks at a time. */
+        boolean stairs;
 
         Step(String text, Set<BlockPos> blocks) {
             this.text = text;
