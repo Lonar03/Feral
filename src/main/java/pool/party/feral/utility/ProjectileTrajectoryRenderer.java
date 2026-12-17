@@ -20,7 +20,11 @@ import net.minecraft.entity.projectile.FireballEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.network.packet.Packet;
+import net.minecraft.network.packet.s2c.play.AddEntityS2CPacket;
+import net.minecraft.network.packet.s2c.play.EntityTeleportS2CPacket;
 import net.minecraft.network.packet.s2c.play.EntityVelocityS2CPacket;
+import net.minecraft.network.packet.s2c.play.RemoveEntitiesS2CPacket;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.BlockPos.Mutable;
 import net.minecraft.util.math.Box;
@@ -62,7 +66,16 @@ public final class ProjectileTrajectoryRenderer {
     private static final double ARROW_TRAJECTORY_MARKER_SPIN_SPEED = 0.35;
     private static final double ARROW_TRAJECTORY_MARKER_INNER_BACK_SWEEP = 0.01;
     private static final double ARROW_TRAJECTORY_MARKER_OUTER_BACK_SWEEP = 0.05;
+    private static final int ENDER_PEARL_SPAWN_TYPE = 65;
+    private static final int PEARL_LAUNCH_FIX_TICKS = 12;
     private final Map<FireballEntity, Vec3d> fireballAccelerationOverrides = new ConcurrentHashMap<>();
+    /**
+     * Thrown pearls by entity id, until the server's first position update. Hypixel sends a new pearl's launch velocity
+     * and then its velocity one tick later; the client keeps the second, so its pearl is a tick off the real path until
+     * the server corrects it (about 10 ticks in). Checked against 100 pearls in a replay.
+     */
+    private final Map<Integer, PearlLaunch> pearlLaunches = new ConcurrentHashMap<>();
+
     private World world;
     private ArrowEntity arrowPreview;
     private EnderPearlEntity pearlPreview;
@@ -71,6 +84,10 @@ public final class ProjectileTrajectoryRenderer {
     private boolean autoScale;
     private boolean bowDepth;
     private float targetLineWidth = 2.0F;
+    /** Filled while rendering: where the drawn fireballs explode and where the drawn pearls teleport their thrower. */
+    public final List<Vec3d> fireballExplosions = new ArrayList<>();
+
+    public final List<Vec3d> pearlLandings = new ArrayList<>();
 
     public void configureTarget(boolean crossTarget, boolean autoScale, float targetLineWidth, boolean bowDepth) {
         this.crossTarget = crossTarget;
@@ -81,6 +98,7 @@ public final class ProjectileTrajectoryRenderer {
 
     public void clear() {
         this.fireballAccelerationOverrides.clear();
+        this.pearlLaunches.clear();
         this.arrowPreview = null;
         this.pearlPreview = null;
         this.fireballPreview = null;
@@ -101,6 +119,51 @@ public final class ProjectileTrajectoryRenderer {
                         || this.world.getEntity(fireball.getNetworkId()) != fireball);
     }
 
+    /** Network thread: remembers each new pearl's launch velocity (see {@link #pearlLaunches}). */
+    public void onPacket(Packet<?> packet) {
+        if (packet instanceof AddEntityS2CPacket) {
+            AddEntityS2CPacket spawn = (AddEntityS2CPacket) packet;
+            if (spawn.getType() == ENDER_PEARL_SPAWN_TYPE) {
+                if (this.pearlLaunches.size() > 64) {
+                    this.pearlLaunches.clear();
+                }
+
+                this.pearlLaunches.put(spawn.getId(), new PearlLaunch());
+            }
+        } else if (packet instanceof EntityVelocityS2CPacket) {
+            EntityVelocityS2CPacket velocity = (EntityVelocityS2CPacket) packet;
+            PearlLaunch launch = this.pearlLaunches.get(velocity.getId());
+            if (launch != null) {
+                launch.onVelocity(new Vec3d(
+                        velocity.getVelocityX() / 8000.0,
+                        velocity.getVelocityY() / 8000.0,
+                        velocity.getVelocityZ() / 8000.0));
+            }
+        } else if (packet instanceof EntityTeleportS2CPacket) {
+            this.pearlLaunches.remove(((EntityTeleportS2CPacket) packet).getId());
+        } else if (packet instanceof RemoveEntitiesS2CPacket) {
+            for (int id : ((RemoveEntitiesS2CPacket) packet).getIds()) {
+                this.pearlLaunches.remove(id);
+            }
+        }
+    }
+
+    private static final class PearlLaunch {
+        private volatile Vec3d launch;
+        private volatile boolean secondReceived;
+
+        void onVelocity(Vec3d velocity) {
+            if (this.launch == null) {
+                this.launch = velocity;
+            } else if (!this.secondReceived) {
+                Vec3d launch = this.launch;
+                this.secondReceived = Math.abs(launch.x * PROJECTILE_DRAG - velocity.x) < 0.003
+                        && Math.abs(launch.y * PROJECTILE_DRAG - THROWABLE_GRAVITY - velocity.y) < 0.003
+                        && Math.abs(launch.z * PROJECTILE_DRAG - velocity.z) < 0.003;
+            }
+        }
+    }
+
     public void onVelocityPacket(EntityVelocityS2CPacket packet) {
         if (mc.world != null) {
             Entity entity = mc.world.getEntity(packet.getId());
@@ -115,6 +178,60 @@ public final class ProjectileTrajectoryRenderer {
                 }
             }
         }
+    }
+
+    /** The flight direction the server last gave this fireball (scaled to its acceleration), or null. */
+    public Vec3d fireballAcceleration(FireballEntity fireball) {
+        return this.fireballAccelerationOverrides.get(fireball);
+    }
+
+    /**
+     * Where a pearl puts you on Hypixel, from where it was at the start of the tick it hit something (checked against
+     * 90 teleports in a replay): the centre of that block, feet one block above its bottom, or on top of a slab or snow
+     * in it. Nothing in the way moves you, not even a ceiling.
+     */
+    public static Vec3d pearlTeleport(Vec3d preImpact) {
+        if (preImpact == null) {
+            return null;
+        }
+
+        int x = MathHelper.floor(preImpact.x);
+        int z = MathHelper.floor(preImpact.z);
+        BlockPos pos = new BlockPos(x, MathHelper.floor(preImpact.y), z);
+        double feet = pos.getY() + 1.0;
+        Box own = collisionBox(pos);
+        if (own != null && own.maxY > pos.getY() && own.maxY < feet) {
+            feet = own.maxY;
+        }
+
+        return new Vec3d(x + 0.5, feet, z + 0.5);
+    }
+
+    private static Box collisionBox(BlockPos pos) {
+        BlockState state = mc.world.getBlockState(pos);
+        return state.getBlock().getCollisionShape(mc.world, pos, state);
+    }
+
+    /** Where this thrown pearl puts you, or null if it doesn't land within the predicted ticks. */
+    public Vec3d predictPearlLanding(EnderPearlEntity pearl) {
+        ProjectileTrajectoryRenderer.ProjectileTrajectoryProps props =
+                new ProjectileTrajectoryRenderer.ProjectileTrajectoryProps(
+                        0.03, 0.99, 0.8, Math.max(pearl.width * 0.5, 0.125), pearl.width, pearl.height, false, 5);
+        return this.predictProjectileTrajectory(pearl, props, mc.player).landingOrigin;
+    }
+
+    /**
+     * TEMPORARY (Trajectories debug log): the predicted teleport, the pearl's position the tick it hits, and the block
+     * and face it hits (null when none).
+     */
+    public Object[] predictPearlDebug(EnderPearlEntity pearl, Entity owner) {
+        ProjectileTrajectoryRenderer.ProjectileTrajectoryProps props =
+                new ProjectileTrajectoryRenderer.ProjectileTrajectoryProps(
+                        0.03, 0.99, 0.8, Math.max(pearl.width * 0.5, 0.125), pearl.width, pearl.height, false, 5);
+        ProjectileTrajectoryRenderer.TrajectoryPrediction prediction =
+                this.predictProjectileTrajectory(pearl, props, owner);
+        return new Object[] {prediction.landingOrigin, prediction.preImpact, prediction.hitBlockPos, prediction.hitFace
+        };
     }
 
     public void renderThrown(Entity entity, float partialTicks) {
@@ -218,6 +335,10 @@ public final class ProjectileTrajectoryRenderer {
                 ? FireballSImulator.simulateCenterLine(fireball, accelerationOverride)
                 : FireballSImulator.simulate(fireball, accelerationOverride);
         Vec3d impactPosition = result.getImpactPosition();
+        if (result.getExplosionPosition() != null) {
+            this.fireballExplosions.add(result.getExplosionPosition());
+        }
+
         if (impactPosition != null) {
             double viewerX = mc.getEntityRenderDispatcher().cameraX;
             double viewerY = mc.getEntityRenderDispatcher().cameraY;
@@ -317,8 +438,13 @@ public final class ProjectileTrajectoryRenderer {
                         false,
                         5);
         Color pearlColor = PEARL_COLOR;
-        this.renderPredictedTrajectory(
-                pearlEntity, partialTicks, this.predictProjectileTrajectory(pearlEntity, props, owner), pearlColor);
+        ProjectileTrajectoryRenderer.TrajectoryPrediction prediction =
+                this.predictProjectileTrajectory(pearlEntity, props, owner);
+        if (prediction.landingOrigin != null) {
+            this.pearlLandings.add(prediction.landingOrigin);
+        }
+
+        this.renderPredictedTrajectory(pearlEntity, partialTicks, prediction, pearlColor);
     }
 
     private ProjectileTrajectoryRenderer.TrajectoryPrediction predictProjectileTrajectory(
@@ -330,6 +456,24 @@ public final class ProjectileTrajectoryRenderer {
         double motionY = projectile.velocityY;
         double motionZ = projectile.velocityZ;
         int ticksInAir = Math.max(0, projectile.ticks);
+        PearlLaunch launch = this.pearlLaunches.get(projectile.getNetworkId());
+        if (launch != null
+                && launch.secondReceived
+                && projectile instanceof EnderPearlEntity
+                && projectile.ticks < PEARL_LAUNCH_FIX_TICKS) {
+            // The client moved the pearl with each velocity one tick early: step the velocity back one tick, and shift
+            // the position by what that skipped (the launch velocity minus the current one).
+            double realX = motionX / PROJECTILE_DRAG;
+            double realY = (motionY + THROWABLE_GRAVITY) / PROJECTILE_DRAG;
+            double realZ = motionZ / PROJECTILE_DRAG;
+            posX += launch.launch.x - realX;
+            posY += launch.launch.y - realY;
+            posZ += launch.launch.z - realZ;
+            motionX = realX;
+            motionY = realY;
+            motionZ = realZ;
+        }
+
         List<Vec3d> points = new ArrayList<>();
         points.add(new Vec3d(posX, posY, posZ));
 
@@ -386,13 +530,27 @@ public final class ProjectileTrajectoryRenderer {
             if (bestEntityHit != null) {
                 this.addHitSegmentPoints(points, posX, posY, posZ, motionX, motionY, motionZ, bestEntityHit);
                 return new ProjectileTrajectoryRenderer.TrajectoryPrediction(
-                        points, bestEntityHit, null, bestEntityHitFace, props.width, props.height);
+                        points,
+                        bestEntityHit,
+                        null,
+                        bestEntityHitFace,
+                        props.width,
+                        props.height,
+                        pearlTeleport(start),
+                        start);
             }
 
             if (blockHit != null) {
                 this.addHitSegmentPoints(points, posX, posY, posZ, motionX, motionY, motionZ, blockHit.facePos);
                 return new ProjectileTrajectoryRenderer.TrajectoryPrediction(
-                        points, blockHit.facePos, blockHit.getPos(), blockHit.face, props.width, props.height);
+                        points,
+                        blockHit.facePos,
+                        blockHit.getPos(),
+                        blockHit.face,
+                        props.width,
+                        props.height,
+                        pearlTeleport(start),
+                        start);
             }
 
             this.addFullSegmentPoints(points, posX, posY, posZ, motionX, motionY, motionZ);
@@ -410,7 +568,7 @@ public final class ProjectileTrajectoryRenderer {
         }
 
         return new ProjectileTrajectoryRenderer.TrajectoryPrediction(
-                points, null, null, null, props.width, props.height);
+                points, null, null, null, props.width, props.height, null, null);
     }
 
     private void addFullSegmentPoints(
@@ -954,6 +1112,10 @@ public final class ProjectileTrajectoryRenderer {
         final Direction hitFace;
         final double width;
         final double height;
+        /** The projectile's position at the start of the tick it hits something (where a pearl teleports to). */
+        final Vec3d landingOrigin;
+
+        final Vec3d preImpact;
 
         private TrajectoryPrediction(
                 List<Vec3d> points,
@@ -961,13 +1123,17 @@ public final class ProjectileTrajectoryRenderer {
                 BlockPos hitBlockPos,
                 Direction hitFace,
                 double width,
-                double height) {
+                double height,
+                Vec3d landingOrigin,
+                Vec3d preImpact) {
             this.points = points;
+            this.preImpact = preImpact;
             this.impactPosition = impactPosition;
             this.hitBlockPos = hitBlockPos;
             this.hitFace = hitFace;
             this.width = width;
             this.height = height;
+            this.landingOrigin = landingOrigin;
         }
     }
 }

@@ -574,13 +574,21 @@ Line Width [1] / Color [green] / Rainbow [off]",Zombies boss tracers are in Boss
 Render,Trajectories,Shows where your (or enemies') projectile will fly and land,OK,Client-side,"Line thickness [2] / Max ticks [100] (how far the path is simulated)
 Target [Cross]: Landing marker shape (Cross or Box); Auto-scale [on]; Show landing [on]
 Default / Enemy Hit / Wall Hit / Ground Hit colors: Line color by what it'll hit; Highlight on entity [on] marks the entity it would hit
+Risky pearl color [on] / Risky color: The held pearl line turns this color when the throw's random spread could make it miss or land elsewhere
+Pearl miss warning [on]: Right after you throw, a subtitle and sound if the pearl won't land or lands far from where the line showed
 Disable uncharged bow [on]: Hides the line for a bow that isn't drawn yet
 Shorten line [off]: Starts the line a bit in front of you
 Only when holding [on]: Only while holding a projectile
 Add player velocity [off]: Adds your own movement to the arrow (like 1.9+; 1.8 doesn't, so keep off)
 Items > Splash potions / Fishing rod / Snowballs / Eggs / Ender pearl [on]: Which held items get a path (bows and XP bottles always do)
 Items > Fireball / Fireball (Thrown) / Pearl (Thrown) / Arrow (Thrown) [on], Fireball (Enemy) / Pearl (Enemy) / Arrow (Enemy) [off]: Which projectiles get a path (thrown = already flying)
-Enable depth (bow) [off] (Arrow (Enemy)): Enemy bow lines are hidden behind blocks","Uses Auto Aim's silent rotations, and hides its own bow line while Auto Aim draws one"
+Enable depth (bow) [off] (Arrow (Enemy)): Enemy bow lines are hidden behind blocks
+Show result [off]: Shows what the projectile does where it lands
+Result > Fireball explosion / Held TNT / Lit TNT / Pearl landing [on]: Blocks the explosion breaks (red = always, orange = only on a good roll), for drawn fireballs, the TNT you'd place on the block you look at and lit TNT; your hitbox where a drawn pearl teleports you
+Result > Rules [Auto]: Bed Wars rules (glass blast-proof, end stone safe from fireballs, beds never break, only placed blocks break), Vanilla, or Auto (Bed Wars rules in Bed Wars)
+Result > Placed blocks only [on]: With Bed Wars rules, only blocks placed after you loaded the area count as breakable (map blocks don't break on Hypixel)
+Result > Fireball power [2] / TNT power [4]: Explosion strength used for the prediction (Hypixel fireballs are 2)
+Result > Breaks / Might break / Landing colors","Uses Auto Aim's silent rotations, and hides its own bow line while Auto Aim draws one. Throws have vanilla's random spread (also on Hypixel), so the held pearl line can't be exact on close calls; the thrown pearl's landing is. Result uses vanilla 1.8's explosion rays; bridge egg line stops after ~39 blocks of flight in Bed Wars (Hypixel removes the egg then)"
 Render,Xray,Highlights chosen ores/blocks near you through walls,Low,Client-side; only suspicious mining paths show. Hypixel obfuscates ores in many modes (fake ores),"Range [20] / Rate [0.5 s]: Scan radius and how often it rescans
 Coal / Diamond / Emerald / Gold / Iron / Lapis / Obsidian / Redstone / Spawner [all on]",
 World,Anti Bot,Marks Watchdog bots and NPCs as bots so combat/render modules ignore them,OK,Not a cheat,"Delay (spawn) [off, 0.5-15 s]: Players that just joined the world count as bots for this long

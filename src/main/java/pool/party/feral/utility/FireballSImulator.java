@@ -7,7 +7,8 @@ import net.minecraft.block.LiquidBlock;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.entity.Entity;
-import net.minecraft.entity.living.LivingEntity;
+import net.minecraft.entity.living.ArmorStandEntity;
+import net.minecraft.entity.living.player.PlayerEntity;
 import net.minecraft.entity.projectile.FireballEntity;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.BlockPos.Mutable;
@@ -17,6 +18,7 @@ import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.HitResult;
 import net.minecraft.world.World;
+import pool.party.feral.module.impl.world.AntiBot;
 
 public final class FireballSImulator {
     private static final int DEFAULT_MAX_TICKS = 300;
@@ -57,7 +59,7 @@ public final class FireballSImulator {
         World world = fireball.world;
         if (world == null) {
             Vec3d pos = new Vec3d(fireball.x, fireball.y, fireball.z);
-            return new FireballSImulator.Result(FireballSImulator.HitType.NONE, null, null, null, pos, 0);
+            return new FireballSImulator.Result(FireballSImulator.HitType.NONE, null, null, null, pos, 0, null);
         }
 
         double posX = fireball.x;
@@ -74,8 +76,21 @@ public final class FireballSImulator {
         double halfWidth = traceCenterLine ? 0.0 : width * 0.5;
         double collisionHeight = traceCenterLine ? 0.0 : height;
         double collisionOffsetY = traceCenterLine ? height * 0.5 : 0.0;
-        LivingEntity shooter = fireball.shooter;
         int ticksInAir = Math.max(0, fireball.ticks);
+        // The client doesn't know who shot a fireball it received from the server: take the closest player, so a
+        // fresh fireball isn't predicted to hit its own thrower.
+        Entity shooter = fireball.shooter;
+        if (shooter == null && ticksInAir < IGNORE_SHOOTER_TICKS) {
+            double closest = 16.0;
+            for (PlayerEntity player : world.players) {
+                double distanceSq = player.squaredDistanceTo(posX, posY + height * 0.5, posZ);
+                if (distanceSq < closest) {
+                    closest = distanceSq;
+                    shooter = player;
+                }
+            }
+        }
+
         int simulatedTicks = 0;
         Vec3d finalPosition = new Vec3d(posX, posY, posZ);
 
@@ -106,7 +121,11 @@ public final class FireballSImulator {
             Box searchBox = sweepBounds.grown(1.0, 1.0, 1.0);
 
             for (Entity candidate : world.getEntities(fireball, searchBox)) {
-                if (candidate.hasCollision() && (!candidate.is(shooter) || ticksInAir >= 25)) {
+                // Hypixel's holograms and NPCs aren't on the server, real fireballs fly through them.
+                if (candidate.hasCollision()
+                        && !(candidate instanceof ArmorStandEntity)
+                        && !(candidate instanceof PlayerEntity && AntiBot.isBot(candidate))
+                        && (shooter == null || !candidate.is(shooter) || ticksInAir >= IGNORE_SHOOTER_TICKS)) {
                     Box expandedBox = expandTargetForProjectile(candidate.getShape(), halfWidth, collisionHeight, 0.3);
                     HitResult entityHit = expandedBox.clip(start, searchEnd);
                     if (entityHit == null && expandedBox.contains(start)) {
@@ -132,7 +151,8 @@ public final class FireballSImulator {
                         bestEntityHit.facePos,
                         bestEntityImpact,
                         bestEntityImpact,
-                        simulatedTicks);
+                        simulatedTicks,
+                        new Vec3d(posX, posY, posZ));
             }
 
             if (blockHit != null) {
@@ -143,7 +163,8 @@ public final class FireballSImulator {
                         blockHit.facePos,
                         impactPosition,
                         impactPosition,
-                        simulatedTicks);
+                        simulatedTicks,
+                        new Vec3d(posX, posY, posZ));
             }
 
             posX += motionX;
@@ -164,7 +185,7 @@ public final class FireballSImulator {
         }
 
         return new FireballSImulator.Result(
-                FireballSImulator.HitType.NONE, null, null, finalPosition, finalPosition, simulatedTicks);
+                FireballSImulator.HitType.NONE, null, null, finalPosition, finalPosition, simulatedTicks, null);
     }
 
     private static Box getBoundingBox(double posX, double posY, double posZ, float width, float height) {
@@ -328,6 +349,7 @@ public final class FireballSImulator {
         private final Vec3d impactPosition;
         private final Vec3d finalPosition;
         private final int simulatedTicks;
+        private final Vec3d explosionPosition;
 
         private Result(
                 FireballSImulator.HitType hitType,
@@ -335,13 +357,20 @@ public final class FireballSImulator {
                 Vec3d hitPosition,
                 Vec3d impactPosition,
                 Vec3d finalPosition,
-                int simulatedTicks) {
+                int simulatedTicks,
+                Vec3d explosionPosition) {
             this.hitType = hitType;
             this.collision = collision;
             this.hitPosition = hitPosition;
             this.impactPosition = impactPosition;
             this.finalPosition = finalPosition;
             this.simulatedTicks = simulatedTicks;
+            this.explosionPosition = explosionPosition;
+        }
+
+        /** Where the fireball explodes: its position at the start of the tick it hits something, null if it doesn't. */
+        public Vec3d getExplosionPosition() {
+            return this.explosionPosition;
         }
 
         public FireballSImulator.HitType getHitType() {
