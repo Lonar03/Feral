@@ -101,6 +101,7 @@ import pool.party.feral.module.impl.player.FastMine;
 import pool.party.feral.module.impl.player.FastPlace;
 import pool.party.feral.module.impl.player.Freecam;
 import pool.party.feral.module.impl.player.GhostHand;
+import pool.party.feral.module.impl.player.GodBridge;
 import pool.party.feral.module.impl.player.HeadHitter;
 import pool.party.feral.module.impl.player.HideWindow;
 import pool.party.feral.module.impl.player.IgnoreBlock;
@@ -184,6 +185,7 @@ public class ModuleManager {
     public static BedAura bedAura;
     public static BedDefense bedDefense;
     public static WaterHelper waterHelper;
+    public static GodBridge godBridge;
     public static ScaffoldAdjust scaffoldAdjust;
     public static FastMine fastMine;
     public static Unscramble unscramble;
@@ -346,6 +348,7 @@ public class ModuleManager {
         this.addModule(new AutoLadder());
         this.addModule(autoSwap = new AutoSwap());
         this.addModule(new BridgeAssist());
+        this.addModule(godBridge = new GodBridge());
         this.addModule(new Clutch());
         this.addModule(autoTool = new AutoTool());
         this.addModule(bedAura = new BedAura());

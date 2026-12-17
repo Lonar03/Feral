@@ -134,6 +134,7 @@ public class BridgeAssist extends Module {
         if (!this.isEnabled()
                 || !Utils.nullCheck()
                 || mc.screen != null
+                || ModuleManager.godBridge.isBridging()
                 || this.directionCheck.isToggled() && mc.options.forwardKey.isPressed()
                 || this.pitchCheck.isToggled() && mc.player.pitch < 69.0F
                 || this.whileSneaking.isToggled() && !Utils.isBindDown(mc.options.sneakKey)) return false;
@@ -202,6 +203,7 @@ public class BridgeAssist extends Module {
                 || !Utils.nullCheck()
                 || mc.screen != null
                 || mc.player.abilities.flying
+                || ModuleManager.godBridge.isBridging()
                 || mc.player.pitch < 65.0F
                 || ModuleManager.bedAura != null && ModuleManager.bedAura.shouldOverrideMouseOver()) return;
         ItemStack held = mc.player.getDisplayItemInHand();

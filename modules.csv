@@ -280,6 +280,15 @@ Interact through > Non-player entities [on] / Bots [off] / Friendlies [off] / En
 Preferred targets > Everything [on]: Any block behind an allowed entity. Bed [off] / Next to bed [off]: Always target a bed / the blocks around it along your ray, even behind other blocks
 Allow while using > Sword [off] / Tool / Fists / Bucket / Flint and steel / Cobweb / Other [on]: Which held items it works with
 Conditions > Require Left mouse [off] / Require right mouse [off] / Not holding a sword [off]",
+Player,God Bridge,"Helps you bridge backwards without sneaking. Hold right click and S with blocks in hand and it picks the method from where you look: 45 degrees + S = diagonal, straight back + S = breezily (switches A/D every block), 45 degrees + S and A or D = moonwalk (keeps tapping S and A/D in turn) or jump. Turns your real camera to the right angle, clicks on time and looks ahead so you don't fall",Med,"Very consistent placement timing and a nearly fixed angle for long bridges, no missed clicks. Uses your real camera and normal key presses, so no rotation or movement checks. Same key rhythm and speed as real players (breezily 3.2, moonwalk 3.8, jump 4.2, diagonal 4.3 blocks/s)","Diagonal [on] / Breezily [on]: Turn these methods on or off
+Breezily jump [off] (with Breezily): jump whenever you want while breezily bridging. Holds the jump back a tick or more until it can land on the bridge again, then steers with S and A/D (and the pitch) in the air so blocks keep coming. Needs Auto keys
+45 degrees [Moonwalk]: Off / Moonwalk / Jump = never lets go of a key, jumps every few blocks (the bridge goes up 1 each time), makes small aim corrections and lines up its steps on the island before the first block
+Jump every [7]: 4-12 blocks between jumps (sooner by itself with Speed II)
+Aim assist [on]: Moves your camera to the angle of the method. Aim speed [8°]: degrees per tick
+Aim range [15°]: How close you have to look to the right angle before it helps
+Auto place [on]: Clicks exactly when the side of the last block is under your crosshair (hold right click). Off = click yourself
+Auto keys [on]: Taps S/A/D (and jump) for you. Off = only aims, clicks and sneaks
+Safety sneak [on]: Sneaks when you'd fall otherwise, and catches you when you let go of the keys","Only helps within 2.5 blocks of an edge, on full blocks. Sneaking, jumping (unless Breezily jump) or W hands control back to you. Bridge Assist and SafeWalk wait while it's bridging. Jump only rarely taps sneak for a moment"
 Player,Head Hitter,"While sprint jumping forward it places a block 2 above where you land (built from the nearest wall/floor), so the next jump hits your head and you go faster",Med,Silent rotations + block placing while sprinting mid-air,"Hold key [none]: Only builds while held (none = always while sprint jumping forward)
 Clientside swing [on]: Shows the swing
 Render [on]: Highlights the planned block

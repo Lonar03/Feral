@@ -326,6 +326,7 @@ public final class SafeWalk extends Module {
                 || this.player.abilities.flying
                 || this.player.noClip
                 || this.disableBind.isPressed()
+                || ModuleManager.godBridge.isBridging()
                 || this.context.antiVoidTrackerIgnore()
                 || enabled(ModuleManager.fly)
                 || enabled(ModuleManager.longJump)
