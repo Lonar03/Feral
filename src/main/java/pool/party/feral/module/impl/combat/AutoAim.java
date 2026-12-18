@@ -44,6 +44,7 @@ import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.mixin.impl.accessor.IAccessorKeyBinding;
 import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.module.Module;
+import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.setting.Setting;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.GroupSetting;
@@ -773,15 +774,14 @@ public final class AutoAim extends Module {
     }
 
     private void restoreSlot() {
-        if (this.swappedToRod
-                && this.currentContext()
+        if (!this.swappedToRod) return;
+        if (this.swordSlot >= 0
+                && this.canControlItems()
                 && this.holdingRod()
-                && this.swordSlot >= 0
-                && this.swordSlot != this.player.inventory.selectedSlot
-                && mc.interactionManager != null) {
+                && this.swordSlot != this.player.inventory.selectedSlot) {
             Utils.switchSlot(this.swordSlot, true);
         }
-        if (this.swappedToRod) this.swordSlot = -1;
+        this.swordSlot = -1;
         this.swappedToRod = false;
     }
 
@@ -933,8 +933,12 @@ public final class AutoAim extends Module {
         return this.player != null && this.player == mc.player && this.world != null && this.world == mc.world;
     }
 
+    private boolean canControlItems() {
+        return this.currentContext() && mc.interactionManager != null && !ModuleManager.antiVoidUsingItems();
+    }
+
     private boolean canOperate() {
-        return this.currentContext() && Utils.tabbedIn() && !this.player.removed && mc.interactionManager != null;
+        return this.canControlItems() && Utils.tabbedIn() && !this.player.removed;
     }
 
     private boolean usingBow() {

@@ -1,10 +1,17 @@
 package pool.party.feral.helper;
 
+import static pool.party.feral.Feral.mc;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.util.Locale;
+import java.util.Objects;
 import net.minecraft.text.Text;
+import pool.party.feral.Feral;
+import pool.party.feral.event.PreUpdateEvent;
 import pool.party.feral.mixin.impl.accessor.IAccessorGuiPlayerTabOverlay;
+import pool.party.feral.module.ModuleManager;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.HypixelMaps;
 import pool.party.feral.utility.Utils;
@@ -29,6 +36,12 @@ public class LocrawHelper {
     private static String map;
     private static String lobbyName;
     private static String mapFromCommand;
+
+    private static String buildMap;
+    private static int buildRevision = -1, minBuild, maxBuild, spawnY;
+    private static boolean finished, announced, rising;
+    private static double lastY = Double.POSITIVE_INFINITY;
+    private static long sampleAt;
 
     private static boolean waitingForJoin;
     private static long joinTime;
@@ -93,12 +106,62 @@ public class LocrawHelper {
         return HypixelMaps.get(getMap(), gameType);
     }
 
+    /** Bed Wars limits, including manual overrides. Zero means unknown. */
+    public static int getMinBuild() {
+        return finished ? 0 : minBuild;
+    }
+
+    public static int getMaxBuild() {
+        return maxBuild;
+    }
+
+    /** Sampled separately so an estimate can never trigger Auto Toss. */
+    public static int getSpawnY() {
+        return !finished && buildMap != null && isGameType("BEDWARS") ? spawnY : 0;
+    }
+
+    public static boolean isRising() {
+        return rising;
+    }
+
     /** True while /locraw or the /map fallback is still waiting for an answer. */
     public static boolean isPending() {
         return waitingForJoin || locrawPending || mapPending;
     }
 
     // ---- events -----------------------------------------------------------
+
+    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.FIRST)
+    public void onPlayerTick(PreUpdateEvent event) {
+        boolean notify = trackingFalls();
+        if (!notify && (ModuleManager.bedwars == null || !ModuleManager.bedwars.isEnabled())) return;
+        String current =
+                hypixel && !isLobby() && !isLimbo() && (gameType == null || isGameType("BEDWARS")) ? getMap() : null;
+        if (!Objects.equals(buildMap, current)) {
+            // The start message may arrive before the first location response.
+            if (buildMap != null) resetBuildLimits();
+            buildMap = current;
+            if (current != null && antiVoidEnabled()) ModuleManager.antiVoid.resetFallbackDrop();
+        }
+        if (mc.player == null) return;
+        // A pearl can raise the player even while velocity still points down.
+        if (mc.player.onGround || mc.player.y != lastY) rising = !mc.player.onGround && mc.player.y > lastY;
+        lastY = mc.player.y;
+        if (sampleAt != 0 && System.currentTimeMillis() >= sampleAt) {
+            spawnY = (int) Math.floor(lastY);
+            sampleAt = 0;
+        }
+        if (current == null) return;
+        int revision = HypixelMaps.getRevision();
+        if (revision != buildRevision) {
+            buildRevision = revision;
+            minBuild = Math.max(0, HypixelMaps.getLimit(current, false));
+            maxBuild = Math.max(0, HypixelMaps.getLimit(current, true));
+        }
+        if (notify && !announced && !finished && (gameType != null || minBuild > 0 || maxBuild > 0)) {
+            announceLimits();
+        }
+    }
 
     @ForgeEvents.SubscribeEvent
     public void onWorldLoad(ForgeEvents.WorldEvent.Load e) {
@@ -169,6 +232,7 @@ public class LocrawHelper {
             }
             return;
         }
+        if ((hypixel || isPending()) && !finished && trackingFalls()) readGameMessage(plain);
         if (mapPending && !e.isCanceled()) {
             HypixelMaps.MapInfo info = HypixelMaps.findInText(plain, null);
             if (info != null) {
@@ -180,6 +244,54 @@ public class LocrawHelper {
     }
 
     // ---- internals --------------------------------------------------------
+
+    private static boolean antiVoidEnabled() {
+        return ModuleManager.antiVoid != null && ModuleManager.antiVoid.isEnabled();
+    }
+
+    private static boolean trackingFalls() {
+        return antiVoidEnabled() || ModuleManager.autoToss != null && ModuleManager.autoToss.automatic();
+    }
+
+    private static void announceLimits() {
+        announced = true;
+        int custom = HypixelMaps.getCustomLimit(buildMap, false);
+        String status = "map in data";
+        if (custom > 0) {
+            status = "[map manually set] Y " + custom;
+        } else if (minBuild == 0) {
+            String prefix = Feral.commandManager == null ? "." : Feral.commandManager.getPrefix();
+            status = "map unknown" + (antiVoidEnabled() ? " (going for fallback)" : "") + " or set with " + prefix
+                    + "setminbuild [y]";
+        }
+        Utils.sendRawMessage("&b" + buildMap + " &7| " + status);
+    }
+
+    private static void readGameMessage(String plain) {
+        String text = plain.toLowerCase(Locale.ROOT);
+        if (text.contains("you have won")
+                || text.contains("won the game")
+                || text.contains("you are the winner")
+                || text.contains("victory!")) {
+            finished = true;
+            sampleAt = 0;
+        } else if (antiVoidEnabled()
+                && spawnY == 0
+                && sampleAt == 0
+                && (text.contains("protect your bed and destroy the enemy beds")
+                        || text.contains("you have respawned!"))) {
+            sampleAt = System.currentTimeMillis() + 2000;
+        }
+    }
+
+    private static void resetBuildLimits() {
+        buildMap = null;
+        buildRevision = -1;
+        minBuild = maxBuild = spawnY = 0;
+        finished = announced = rising = false;
+        lastY = Double.POSITIVE_INFINITY;
+        sampleAt = 0;
+    }
 
     private static void sendLocraw(long now) {
         locrawTries++;
@@ -237,6 +349,7 @@ public class LocrawHelper {
     }
 
     private static void resetLocation() {
+        resetBuildLimits();
         received = false;
         server = null;
         gameType = null;

@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -86,7 +85,6 @@ import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockUtils;
 import pool.party.feral.utility.CombatTargeting;
 import pool.party.feral.utility.DragonDivePrediction;
-import pool.party.feral.utility.HypixelMaps;
 import pool.party.feral.utility.OverlayEntityScans;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.SharedBlockHighlightCache;
@@ -192,8 +190,6 @@ public class BedWars extends Module {
     private final ButtonSetting heightHud;
     private final ButtonSetting woolOverlay;
     private final SliderSetting woolColor, hudFont;
-    private String heightMap;
-    private int heightRevision;
     private int mapHeight = -1;
     private float heightPosX = Float.NaN;
     private float heightPosY = Float.NaN;
@@ -254,18 +250,6 @@ public class BedWars extends Module {
         if (this.bedTracker.teamsDirty) return;
         if (packet.getAction() != 2 || this.bedTracker.playerTeams.contains(packet.getName())) {
             this.bedTracker.teamsDirty = true;
-        }
-    }
-
-    /** Looks the limit up again whenever LocrawHelper's map (null in lobbies and other games) or the map data changes. */
-    private void updateMapHeight() {
-        String gameType = LocrawHelper.getGameType();
-        String map = gameType == null || gameType.equalsIgnoreCase("BEDWARS") ? LocrawHelper.getMap() : null;
-        int revision = HypixelMaps.getRevision();
-        if (!Objects.equals(map, this.heightMap) || revision != this.heightRevision) {
-            this.heightMap = map;
-            this.heightRevision = revision;
-            this.mapHeight = map != null ? HypixelMaps.maxBuild(map, "BEDWARS") : -1;
         }
     }
 
@@ -339,7 +323,6 @@ public class BedWars extends Module {
         this.resetDragonHud();
         this.resetClosestEnemyHud();
         this.armorCheckTicks = -1;
-        this.heightMap = null;
         this.mapHeight = -1;
         this.updateWoolOverlay(false);
     }
@@ -973,7 +956,7 @@ public class BedWars extends Module {
     @Override
     public void onUpdate() {
         if (Utils.nullCheck()) {
-            this.updateMapHeight();
+            this.mapHeight = LocrawHelper.getMaxBuild();
             this.updateWoolOverlay(true);
             boolean tracking = this.bedTracker.enabled.isToggled();
             int bedWarsStatus = tracking ? this.bedTracker.readSidebar() : Utils.getBedwarsStatus();

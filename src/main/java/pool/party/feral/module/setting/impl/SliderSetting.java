@@ -11,6 +11,7 @@ public class SliderSetting extends Setting {
     private String settingName;
     private String[] options = null;
     private double defaultValue;
+    private volatile double input;
     private double max;
     private double min;
     private double intervals;
@@ -33,7 +34,7 @@ public class SliderSetting extends Setting {
         super(settingName);
         this.groupSetting = groupSetting;
         this.settingName = settingName;
-        this.defaultValue = defaultValue;
+        store(defaultValue);
         this.min = min;
         this.max = max;
         this.intervals = intervals;
@@ -192,7 +193,7 @@ public class SliderSetting extends Setting {
         this.groupSetting = groupSetting;
         this.settingName = settingName;
         this.options = sanitizeOptions(options);
-        this.defaultValue = correctValue(defaultValue, 0.0, this.options.length - 1);
+        store(correctValue(defaultValue, 0.0, this.options.length - 1));
         this.min = 0.0;
         this.max = this.options.length - 1;
         this.intervals = 1.0;
@@ -318,7 +319,15 @@ public class SliderSetting extends Setting {
     }
 
     public double getInput() {
-        return roundToInterval(this.defaultValue, 4);
+        double value = input;
+        return Double.isFinite(value) ? value : roundToInterval(value, 4);
+    }
+
+    // Keep the raw value for profiles and change events. Round once per change, not per tick or frame.
+    private double store(double value) {
+        this.defaultValue = value;
+        this.input = Double.isFinite(value) ? roundToInterval(value, 4) : value;
+        return value;
     }
 
     public double getMin() {
@@ -340,7 +349,7 @@ public class SliderSetting extends Setting {
 
         newValue = correctValue(newValue, this.min, this.max);
         newValue = Math.round(newValue * (1.0 / this.intervals)) / (1.0 / this.intervals);
-        return this.defaultValue = newValue;
+        return store(newValue);
     }
 
     public void setValueWithEvent(double newValue) {
@@ -351,7 +360,7 @@ public class SliderSetting extends Setting {
     public void setValueRaw(double n) {
         if (Double.isFinite(n)) {
             if (!this.isString || this.canBeDisabled && n == -1.0) {
-                this.defaultValue = n;
+                store(n);
             } else {
                 this.setValue(n);
             }

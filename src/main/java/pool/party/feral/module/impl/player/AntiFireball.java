@@ -27,6 +27,7 @@ import pool.party.feral.event.PostPlayerInputEvent;
 import pool.party.feral.event.PreAttackEvent;
 import pool.party.feral.event.PreEntityVelocityEvent;
 import pool.party.feral.event.PreMotionEvent;
+import pool.party.feral.event.RightClickMouseEvent;
 import pool.party.feral.event.SendPacketEvent;
 import pool.party.feral.helper.KeyInputTracker;
 import pool.party.feral.helper.RotationHelper;
@@ -81,6 +82,13 @@ public final class AntiFireball extends Module {
     private volatile boolean actionThisTick;
     private float[] aim, claimed, previousView;
     private boolean tracking;
+
+    // Let AntiVoid distinguish a deflection from a competing click, including nested events.
+    static final class Deflection extends PreAttackEvent {
+        private Deflection(HitResult hit) {
+            super(hit);
+        }
+    }
 
     public AntiFireball() {
         super("Anti Fireball", category.player);
@@ -375,28 +383,44 @@ public final class AntiFireball extends Module {
         }
     }
 
+    ProjectileEntity aimedFireball() {
+        if (!isEnabled() || claimed == null || !tracking || deflected && target == lastHit) return null;
+        return isLive(target) ? target : null;
+    }
+
+    // Clicks run before PreMotion. Pause them before the client predicts a placement.
+    private boolean reservingHit() {
+        return aimedFireball() != null && canAct() && !busy();
+    }
+
+    @SubscribeEvent(priority = EventPriority.FIRST)
+    public void onRightClick(RightClickMouseEvent event) {
+        if (this.reservingHit()) event.setCanceled(true);
+    }
+
+    @SubscribeEvent(priority = EventPriority.FIRST)
+    public void onPreAttack(PreAttackEvent event) {
+        // Our own PreAttackEvent is posted after marking the action below.
+        if (!this.actionThisTick && this.reservingHit()) event.setCanceled(true);
+    }
+
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onPreMotion(PreMotionEvent event) {
         // Attack before movement; serverRotations still holds the previous tick here.
         float[] facing = this.claimed;
-        if (facing == null
+        if (!this.reservingHit()
                 || facing[0] != event.getYaw()
                 || facing[1] != event.getPitch()
-                || !canAct()
-                || busy()
                 || Utils.isLocalPlayerSubUpdate()
                 || this.actionThisTick
-                || !this.tracking
                 || mc.interactionManager == null
-                || mc.getNetworkHandler() == null
-                || this.deflected && this.target == this.lastHit
-                || !this.isLive(this.target)) return;
+                || mc.getNetworkHandler() == null) return;
         ProjectileEntity projectile = this.target;
         // Pick at the current movement angles, not at an older frame's crosshair.
         HitResult hit = pick(projectile, pickBox(projectile), mc.player.getEyePosition(1), facing, this.hitReach());
         if (hit == null) return;
         this.actionThisTick = true;
-        if (ForgeEvents.MinecraftForge.EVENT_BUS.post(new PreAttackEvent(hit))) return;
+        if (ForgeEvents.MinecraftForge.EVENT_BUS.post(new Deflection(hit))) return;
         if (projectile != this.lastHit) {
             this.lastHit = projectile;
             this.hitLook = Utils.getLookVec(facing[0], facing[1]);
@@ -405,6 +429,7 @@ public final class AntiFireball extends Module {
         }
         boolean animate = this.swing.isToggled();
         Utils.attackEntity(projectile, animate, !animate);
+        if (ModuleManager.antiVoid != null) ModuleManager.antiVoid.onFireballHit(projectile);
     }
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
@@ -466,8 +491,9 @@ public final class AntiFireball extends Module {
                 && mc.player.isAlive();
     }
 
-    private static boolean busy() {
-        return ModuleManager.bedAura != null && ModuleManager.bedAura.shouldOverrideMouseOver()
+    private boolean busy() {
+        return ModuleManager.antiVoidUsingItems() && !ModuleManager.antiVoid.allowsFireball(target)
+                || ModuleManager.bedAura != null && ModuleManager.bedAura.shouldOverrideMouseOver()
                 || ModuleManager.killAura != null && ModuleManager.killAura.isEnabled() && KillAura.target != null;
     }
 

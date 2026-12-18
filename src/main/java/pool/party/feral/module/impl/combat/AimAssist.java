@@ -379,7 +379,7 @@ public class AimAssist extends Module {
     }
 
     private boolean conditionsMet() {
-        if (mc.screen != null || !mc.focused) {
+        if (mc.screen != null || !mc.focused || ModuleManager.antiVoidUsingItems()) {
             return false;
         }
 

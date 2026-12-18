@@ -141,7 +141,7 @@ public final class WaterDrain extends Module {
         this.visibleSources.clear();
         if (this.world == null || this.player == null || mc.interactionManager == null) return;
         RotationHelper rotations = RotationHelper.get();
-        boolean canAct = this.ready() && !rotations.isActive();
+        boolean canAct = !ModuleManager.antiVoidUsingItems() && this.ready() && !rotations.isActive();
         boolean show = this.visualize.isToggled();
         int selected = this.player.inventory.selectedSlot;
         ItemStack held = this.player.getDisplayItemInHand();

@@ -178,13 +178,14 @@ public class Clutch extends Module {
     // rotations, drops stale queued placements and re-raycasts with the server rotation before placing.
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onClientRotation(ClientRotationEvent e) {
+        this.placeQueued = false;
+        if (ModuleManager.antiVoidUsingItems()) return;
         this.discardStaleVoidRescue();
         boolean rescue = this.hasVoidRescueRequest();
         if (!rescue && !this.voidRescueAim) {
             this.releaseVoidRescue();
             if (!this.isEnabled()) return;
         }
-        this.placeQueued = false;
         if (Utils.nullCheck()) {
             if (rescue
                     || this.voidRescueAim
@@ -244,7 +245,7 @@ public class Clutch extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onPreUpdate(PreUpdateEvent e) {
-        if (Utils.nullCheck() && this.placeQueued) {
+        if (Utils.nullCheck() && this.placeQueued && !ModuleManager.antiVoidUsingItems()) {
             this.placeQueued = false;
             if (this.voidRescueAim ? this.hasVoidRescueRequest() && mc.screen == null : this.canClutchHere()) {
                 Float yaw = RotationHelper.get().getServerYaw();

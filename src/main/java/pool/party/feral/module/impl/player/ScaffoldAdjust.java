@@ -346,6 +346,11 @@ public class ScaffoldAdjust extends Module {
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void onPreUpdate(PreUpdateEvent e) {
+        if (ModuleManager.antiVoidUsingItems()) {
+            this.nextRotation = null;
+            this.validSlotTicks = 0;
+            return;
+        }
         if (!Utils.nullCheck()) {
             return;
         }
@@ -548,7 +553,7 @@ public class ScaffoldAdjust extends Module {
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onClientRotation(ClientRotationEvent e) {
-        if (this.nextRotation != null && Utils.nullCheck()) {
+        if (this.nextRotation != null && Utils.nullCheck() && !ModuleManager.antiVoidUsingItems()) {
             e.claimExactRotations(this.nextRotation[0], this.nextRotation[1], false);
         }
     }
@@ -1052,7 +1057,7 @@ public class ScaffoldAdjust extends Module {
 
     @SubscribeEvent(priority = EventPriority.LOW)
     public void onPlayerInput(PrePlayerInputEvent e) {
-        if (!Utils.nullCheck()) {
+        if (!Utils.nullCheck() || ModuleManager.antiVoidUsingItems()) {
             return;
         }
         LocalClientPlayerEntity player = mc.player;

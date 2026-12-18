@@ -100,9 +100,7 @@ public class InvManager extends Module {
     public void onPreUpdate(PreUpdateEvent event) {
         this.freezeInput = false;
         SurvivalInventoryScreen screen = openInventory();
-        if (screen == null
-                || AutoToss.ownsInventory()
-                || ModuleManager.noReload != null && ModuleManager.noReload.ownsInventory()) {
+        if (screen == null || ModuleManager.automationOwnsInventory()) {
             this.outsideInventory();
             return;
         }
