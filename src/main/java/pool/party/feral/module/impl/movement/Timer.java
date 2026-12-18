@@ -31,6 +31,7 @@ public class Timer extends Module {
     private final ButtonSetting onlyWhileScaffolding = new ButtonSetting("Only while scaffolding", false);
     private final ButtonSetting onlyWhileBhopping = new ButtonSetting("Only while bhopping", false);
     private float appliedSpeed;
+    private SliderSetting temporarySpeed;
     private boolean resetByInput;
     private long lastPoll;
 
@@ -55,7 +56,18 @@ public class Timer extends Module {
     }
 
     public double getSpeed() {
-        return this.activeSlider().getInput();
+        return (this.temporarySpeed == null ? this.activeSlider() : this.temporarySpeed).getInput();
+    }
+
+    /** A temporary owner can drive Timer without editing the user's saved multipliers. */
+    public void enableWithSpeed(SliderSetting speed) {
+        if (this.isEnabled()) return;
+        this.enable();
+        if (this.isEnabled()) this.temporarySpeed = speed;
+    }
+
+    public void releaseSpeed(SliderSetting speed) {
+        if (this.temporarySpeed == speed) this.disable();
     }
 
     public void setSpeed(double value) {
@@ -77,6 +89,7 @@ public class Timer extends Module {
 
     @Override
     public void onDisable() {
+        this.temporarySpeed = null;
         this.releaseSpeed();
         this.resetByInput = false;
         this.lastPoll = 0L;

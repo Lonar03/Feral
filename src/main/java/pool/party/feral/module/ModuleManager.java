@@ -6,7 +6,13 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import pool.party.feral.Feral;
+import pool.party.feral.event.ClientRotationEvent;
+import pool.party.feral.event.PostPlayerInputEvent;
+import pool.party.feral.event.PreMotionEvent;
+import pool.party.feral.event.PrePlayerInteractEvent;
+import pool.party.feral.event.PreUpdateEvent;
 import pool.party.feral.module.impl.client.ChatCommands;
 import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.impl.client.Gui;
@@ -14,6 +20,7 @@ import pool.party.feral.module.impl.client.Relationships;
 import pool.party.feral.module.impl.client.Settings;
 import pool.party.feral.module.impl.combat.AimAssist;
 import pool.party.feral.module.impl.combat.AntiKnockback;
+import pool.party.feral.module.impl.combat.AutoAim;
 import pool.party.feral.module.impl.combat.AutoBlockAdjust;
 import pool.party.feral.module.impl.combat.AutoClicker;
 import pool.party.feral.module.impl.combat.Autoblock;
@@ -84,7 +91,7 @@ import pool.party.feral.module.impl.other.Unscramble;
 import pool.party.feral.module.impl.other.ViewPackets;
 import pool.party.feral.module.impl.player.AntiAFK;
 import pool.party.feral.module.impl.player.AntiFireball;
-import pool.party.feral.module.impl.player.AutoAim;
+import pool.party.feral.module.impl.player.AntiVoid;
 import pool.party.feral.module.impl.player.AutoBlockin;
 import pool.party.feral.module.impl.player.AutoJump;
 import pool.party.feral.module.impl.player.AutoLadder;
@@ -94,6 +101,7 @@ import pool.party.feral.module.impl.player.AutoToss;
 import pool.party.feral.module.impl.player.BedAura;
 import pool.party.feral.module.impl.player.BedDefense;
 import pool.party.feral.module.impl.player.BridgeAssist;
+import pool.party.feral.module.impl.player.ChestManager;
 import pool.party.feral.module.impl.player.Clutch;
 import pool.party.feral.module.impl.player.Cobweb;
 import pool.party.feral.module.impl.player.DelayRemover;
@@ -181,6 +189,8 @@ public class ModuleManager {
     public static InvWalk invWalk;
     public static SkyWars skyWars;
     public static AntiFireball antiFireball;
+    public static AntiVoid antiVoid;
+    public static AutoToss autoToss;
     public static AutoAim autoAim;
     public static BedAura bedAura;
     public static BedDefense bedDefense;
@@ -272,6 +282,7 @@ public class ModuleManager {
         }
 
         this.addModule(aimAssist = new AimAssist());
+        this.addModule(autoAim = new AutoAim());
         this.addModule(antiKnockback = new AntiKnockback());
         this.addModule(autoClicker = new AutoClicker());
         this.addModule(new Autoblock());
@@ -341,7 +352,7 @@ public class ModuleManager {
         this.addModule(new ViewPackets());
         this.addModule(new AntiAFK());
         this.addModule(antiFireball = new AntiFireball());
-        this.addModule(autoAim = new AutoAim());
+        this.addModule(antiVoid = new AntiVoid());
         this.addModule(new WaterDrain());
         this.addModule(waterHelper = new WaterHelper());
         this.addModule(new AutoJump());
@@ -349,6 +360,7 @@ public class ModuleManager {
         this.addModule(autoSwap = new AutoSwap());
         this.addModule(new BridgeAssist());
         this.addModule(godBridge = new GodBridge());
+        this.addModule(new ChestManager());
         this.addModule(new Clutch());
         this.addModule(autoTool = new AutoTool());
         this.addModule(bedAura = new BedAura());
@@ -362,7 +374,7 @@ public class ModuleManager {
         this.addModule(hideWindow = new HideWindow());
         this.addModule(inventory = new InvManager());
         this.addModule(noFall = new NoFall());
-        this.addModule(new AutoToss());
+        this.addModule(autoToss = new AutoToss());
         this.addModule(noRotate = new NoRotate());
         this.addModule(new Jump45());
         this.addModule(safeWalk = new SafeWalk());
@@ -454,6 +466,35 @@ public class ModuleManager {
         }
 
         return categoryModules;
+    }
+
+    public static boolean antiVoidUsingItems() {
+        return antiVoid != null && antiVoid.usingItems();
+    }
+
+    // Resolve once at registration. Only pause actions that can skip a whole callback;
+    // modules that need to release a target or reset a queued placement still run.
+    public static BooleanSupplier pauseCondition(Object owner, Class<?> event) {
+        boolean competes;
+        if (event == PrePlayerInteractEvent.class) {
+            // AutoSwap still handles cleanup while disabled.
+            if (owner instanceof AutoSwap) return () -> antiVoidUsingItems() && ((AutoSwap) owner).isEnabled();
+            competes = owner instanceof AutoTool;
+        } else if (event == PreUpdateEvent.class) {
+            competes = owner instanceof AntiAFK || owner instanceof WaterBucket || owner instanceof Scaffold;
+        } else if (event == ClientRotationEvent.class) {
+            competes = owner instanceof BedAura || owner instanceof WaterBucket;
+        } else {
+            competes =
+                    owner instanceof Scaffold && (event == PostPlayerInputEvent.class || event == PreMotionEvent.class);
+        }
+        return competes ? ModuleManager::antiVoidUsingItems : null;
+    }
+
+    public static boolean automationOwnsInventory() {
+        return autoToss != null && autoToss.ownsInventory()
+                || antiVoid != null && antiVoid.ownsInventory()
+                || noReload != null && noReload.ownsInventory();
     }
 
     public static Module getModule(String moduleName) {

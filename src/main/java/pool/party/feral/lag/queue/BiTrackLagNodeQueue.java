@@ -38,6 +38,10 @@ public final class BiTrackLagNodeQueue {
         return this.incomingState.isBuffering() || this.outgoingState.isBuffering();
     }
 
+    public boolean isBufferingOutbound() {
+        return this.outgoingState.isBuffering();
+    }
+
     public boolean tick(@Nullable Packet<?> packet, @Nullable EnumLagDirection direction) {
         return this.tick(packet, direction, false);
     }

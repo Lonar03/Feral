@@ -141,26 +141,30 @@ public final class WaterDrain extends Module {
         if (!this.declined.isEmpty()) this.declined.removeIf(face -> --face.ticks == 0);
         this.visibleSources.clear();
         if (this.world == null || this.player == null || mc.interactionManager == null) return;
+        RotationHelper rotations = RotationHelper.get();
+        boolean canAct = !ModuleManager.antiVoidUsingItems() && this.ready() && !rotations.isActive();
+        boolean show = this.visualize.isToggled();
         int selected = this.player.inventory.selectedSlot;
         ItemStack held = this.player.getDisplayItemInHand();
-        int drySlot = drySponge(held) ? selected : Utils.findHotbarSlot(WaterDrain::drySponge);
-        Vec3d eyes = this.player.getEyePosition(1.0F);
-        double reach = mc.interactionManager.getReach();
-        RotationHelper rotations = RotationHelper.get();
-        boolean canAct = this.ready() && !rotations.isActive();
+        int drySlot = drySponge(held) ? selected : -1;
+        if (drySlot < 0 && (show || canAct && this.autoSwap.isToggled())) {
+            drySlot = Utils.findHotbarSlot(WaterDrain::drySponge);
+        }
         boolean ready = drySlot >= 0
                 && canAct
                 && (drySlot == selected || this.autoSwap.isToggled())
                 && (!this.pauseOnException.isToggled() || !this.exceptions.matches(held));
-        List<BlockPos> sources = drySlot >= 0 && (ready || this.visualize.isToggled())
-                ? this.readSources(eyes, reach, ready)
-                : java.util.Collections.emptyList();
         if (!ready) {
+            if (show && drySlot >= 0)
+                this.readSources(this.player.getEyePosition(1.0F), mc.interactionManager.getReach(), false);
             this.aim = null;
             if (canAct) this.returnAim(RotationUtils.serverRotations);
             else this.returning = false;
             return;
         }
+        Vec3d eyes = this.player.getEyePosition(1.0F);
+        double reach = mc.interactionManager.getReach();
+        List<BlockPos> sources = this.readSources(eyes, reach, true);
         int slot = drySlot;
         float[] from = RotationUtils.serverRotations;
         ItemStack sponge = this.player.inventory.getItem(slot);
@@ -419,17 +423,10 @@ public final class WaterDrain extends Module {
         Clutch clutch = (Clutch) ModuleManager.getModule(Clutch.class);
         if (clutch == null) return;
         boolean bedwars = Utils.getBedwarsStatus() == 2;
-        ItemListSetting blacklist = null;
-        for (Setting setting : clutch.getSettings()) {
-            if (setting instanceof ItemListSetting && "Item blacklist".equals(setting.getName())) {
-                blacklist = (ItemListSetting) setting;
-                break;
-            }
-        }
         int slot = -1, bestRank = -1, available = 0;
         for (int i = 8; i >= 0; i--) {
             ItemStack stack = this.player.inventory.getItem(i);
-            if (!supportBlock(stack) || stack.size <= 0 || blacklist != null && blacklist.matches(stack)) continue;
+            if (!supportBlock(stack) || stack.size <= 0 || clutch.isBlacklisted(stack)) continue;
             Identifier id = (Identifier) Block.REGISTRY.getKey(((BlockItem) stack.getItem()).getBlock());
             int rank = bedwars
                     ? (id == null ? -1 : bedwarsScore(id.getPath()))

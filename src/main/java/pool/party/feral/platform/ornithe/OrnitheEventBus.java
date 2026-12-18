@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.BooleanSupplier;
+import pool.party.feral.module.ModuleManager;
 
 public final class OrnitheEventBus {
     private volatile List<OrnitheEventBus.Listener> listeners = Collections.emptyList();
@@ -59,15 +61,18 @@ public final class OrnitheEventBus {
         private final Method method;
         private final Class<?> eventType;
         private final ForgeEvents.SubscribeEvent subscription;
+        private final BooleanSupplier paused;
 
         private Listener(Object target, Method method, ForgeEvents.SubscribeEvent subscription) {
             this.target = target;
             this.method = method;
             this.eventType = method.getParameterTypes()[0];
             this.subscription = subscription;
+            this.paused = ModuleManager.pauseCondition(target, eventType);
         }
 
         private void invoke(ForgeEvents.Event event) {
+            if (paused != null && paused.getAsBoolean()) return;
             try {
                 this.method.invoke(this.target, event);
             } catch (IllegalAccessException exception) {

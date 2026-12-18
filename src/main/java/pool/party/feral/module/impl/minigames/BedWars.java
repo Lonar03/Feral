@@ -14,7 +14,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -59,6 +58,7 @@ import net.minecraft.item.SpawnEggItem;
 import net.minecraft.network.packet.c2s.play.PlayerUseC2SPacket;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.EntityPickupS2CPacket;
+import net.minecraft.network.packet.s2c.play.TeamS2CPacket;
 import net.minecraft.scoreboard.team.Team;
 import net.minecraft.text.StringUtils;
 import net.minecraft.util.math.BlockPos;
@@ -90,7 +90,6 @@ import pool.party.feral.utility.CombatTargeting;
 import pool.party.feral.utility.DiamondGenTracker;
 import pool.party.feral.utility.DragonDivePrediction;
 import pool.party.feral.utility.HudPosition;
-import pool.party.feral.utility.HypixelMaps;
 import pool.party.feral.utility.OverlayEntityScans;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.SharedBlockHighlightCache;
@@ -212,8 +211,6 @@ public class BedWars extends Module {
     private final ButtonSetting heightHud;
     private final ButtonSetting woolOverlay;
     private final SliderSetting woolColor, hudFont;
-    private String heightMap;
-    private int heightRevision;
     private int mapHeight = -1;
     private float heightPosX = Float.NaN;
     private float heightPosY = Float.NaN;
@@ -284,15 +281,11 @@ public class BedWars extends Module {
         return this.isEnabled() && this.bedTracker.isActive() ? this.bedTracker : null;
     }
 
-    /** Looks the limit up again whenever LocrawHelper's map (null in lobbies and other games) or the map data changes. */
-    private void updateMapHeight() {
-        String gameType = LocrawHelper.getGameType();
-        String map = gameType == null || gameType.equalsIgnoreCase("BEDWARS") ? LocrawHelper.getMap() : null;
-        int revision = HypixelMaps.getRevision();
-        if (!Objects.equals(map, this.heightMap) || revision != this.heightRevision) {
-            this.heightMap = map;
-            this.heightRevision = revision;
-            this.mapHeight = map != null ? HypixelMaps.maxBuild(map, "BEDWARS") : -1;
+    public void onTeamUpdate(TeamS2CPacket packet) {
+        // Action 2 also updates sidebar timers. Only player team prefixes affect classification.
+        if (this.bedTracker.teamsDirty) return;
+        if (packet.getAction() != 2 || this.bedTracker.playerTeams.contains(packet.getName())) {
+            this.bedTracker.teamsDirty = true;
         }
     }
 
@@ -371,7 +364,6 @@ public class BedWars extends Module {
         this.resetDragonHud();
         this.resetClosestEnemyHud();
         this.armorCheckTicks = -1;
-        this.heightMap = null;
         this.mapHeight = -1;
         this.resetDiamondGens();
         this.updateWoolOverlay(false);
@@ -1084,19 +1076,20 @@ public class BedWars extends Module {
     @Override
     public void onUpdate() {
         if (Utils.nullCheck()) {
-            this.updateMapHeight();
+            this.mapHeight = LocrawHelper.getMaxBuild();
             this.updateWoolOverlay(true);
-            List<String> sidebar = this.bedTracker.enabled.isToggled() ? Utils.getSidebarLines() : null;
-            int bedWarsStatus = sidebar == null ? Utils.getBedwarsStatus() : Utils.getBedwarsStatus(sidebar);
+            boolean tracking = this.bedTracker.enabled.isToggled();
+            int bedWarsStatus = tracking ? this.bedTracker.readSidebar() : Utils.getBedwarsStatus();
             if (this.pendingSpawnAnchorCapture && bedWarsStatus == 2 && !BedTracker.spectating()) {
                 this.spawnAnchor = mc.player.getCommandSourceBlockPos();
                 this.ownBedCenter = findOwnBedCenter(this.spawnAnchor);
                 this.pendingSpawnAnchorCapture = false;
             }
-            if (sidebar != null) this.bedTracker.update(this, bedWarsStatus, sidebar);
+            if (tracking) this.bedTracker.update(this, bedWarsStatus);
 
             if (this.ownDiamondGen.isToggled() && bedWarsStatus == 2) {
-                List<String> lines = sidebar == null ? Utils.getSidebarLines() : sidebar;
+                // readSidebar() already cached this tick's lines while Bed Tracker is on.
+                List<String> lines = tracking ? this.bedTracker.sidebar : Utils.getSidebarLines();
                 this.diamondGens.tick(
                         this.getOwnBase(), this.isEightTeams(lines), BedWarsGenTimer.elapsedSeconds(lines));
                 if (this.diamondStealWarning.isToggled()) {
@@ -2311,6 +2304,16 @@ public class BedWars extends Module {
         private final ButtonSetting enabled, alerts, prefix, ranked, showHud, onlyAlertedDistance, afterBedGone;
         private final SliderSetting range, sound, frequency, callouts, opacity;
         private final Map<UUID, PlayerEntity> players = new LinkedHashMap<>();
+        private final Map<PlayerInfo, Side> sides = new HashMap<>();
+        private final Set<String> playerTeams = new HashSet<>();
+        private boolean teamsDirty = true, wasSpectating;
+        private String serverName, sidebarTeam = "", sidebarKey;
+        private List<String> sidebar;
+        private int sidebarStatus;
+        private boolean bedWars;
+        private Boolean ownBed;
+        private PlayerInfo ownInfo;
+        private Team ownTeam;
         private final Map<UUID, Alert> alertsByPlayer = new HashMap<>();
         private final Map<String, TeamEntries> teamEntries = new HashMap<>();
         private final List<Threat> threats = new ArrayList<>();
@@ -2359,12 +2362,18 @@ public class BedWars extends Module {
 
         private void reset() {
             this.resetRound();
+            this.sidebar = null;
             this.world = null;
             this.lastMatch = null;
         }
 
         private void resetRound() {
             this.match = new Match();
+            this.teamsDirty = true;
+            this.sides.clear();
+            this.playerTeams.clear();
+            this.ownInfo = null;
+            this.ownTeam = null;
             this.searchAt = this.startedAt = 0;
             this.searchMisses = 0;
             this.active = false;
@@ -2403,7 +2412,24 @@ public class BedWars extends Module {
                     || mc.getCamera() != mc.player;
         }
 
-        private void update(BedWars module, int status, List<String> sidebar) {
+        private int readSidebar() {
+            List<String> lines = Utils.getSidebarLines();
+            if (lines.equals(this.sidebar)) return this.sidebarStatus;
+            this.sidebar = lines;
+            this.sidebarStatus = Utils.getBedwarsStatus(lines);
+            this.bedWars = !lines.isEmpty()
+                    && Utils.stripString(lines.get(0)).replace(" ", "").equalsIgnoreCase("BEDWARS");
+            Matcher row = this.bedWars ? sidebarMatch(lines, BED_ROW) : null;
+            String team = row == null ? "" : row.group(1);
+            if (!team.equals(this.sidebarTeam)) this.teamsDirty = true;
+            this.sidebarTeam = team;
+            this.ownBed = row == null ? null : bedStatus(row.group(2).replace("\uFE0F", ""));
+            Matcher found = this.bedWars ? sidebarMatch(lines, MATCH_KEY) : null;
+            this.sidebarKey = found == null ? null : found.group().toLowerCase(Locale.ROOT);
+            return this.sidebarStatus;
+        }
+
+        private void update(BedWars module, int status) {
             boolean rankedMode = this.ranked.isToggled();
             if (this.world != mc.world || this.rankedLastTick != rankedMode) {
                 this.resetRound();
@@ -2417,40 +2443,39 @@ public class BedWars extends Module {
                 if (this.active || this.match.key != null) this.resetRound();
                 return;
             }
-            boolean bedWars = !sidebar.isEmpty()
-                    && Utils.stripString(sidebar.get(0)).replace(" ", "").equalsIgnoreCase("BEDWARS");
-            Matcher row = bedWars ? sidebarMatch(sidebar, BED_ROW) : null;
-            Boolean ownBed = row == null ? null : bedStatus(row.group(2).replace("\uFE0F", ""));
             this.active = status == 2
                     || starting
-                    || bedWars && (ownBed != null || this.match.bed != null || this.match.destroyed());
+                    || this.bedWars && (this.ownBed != null || this.match.bed != null || this.match.destroyed());
             if (!this.active) {
                 this.clearPlayers();
                 return;
             }
 
-            if (!rankedMode && bedWars) {
-                Matcher found = sidebarMatch(sidebar, MATCH_KEY);
-                String key = found == null ? null : found.group().toLowerCase(Locale.ROOT);
-                if (key != null && !key.equals(this.match.key)) {
-                    if (this.match.key != null) {
-                        this.resetRound();
-                        // The scoreboard can switch rounds before the start banner.
-                        module.resetSpawnTracking();
-                    }
-                    if (this.lastMatch != null && key.equals(this.lastMatch.key)) this.match = this.lastMatch;
-                    this.match.key = key;
-                    this.lastMatch = this.match;
-                    this.active = true;
-                }
+            // The start banner can arrive while the scoreboard still lists the lobby teams.
+            if (!rankedMode && starting && status != 2 && this.sidebarTeam.isEmpty()) {
+                this.clearPlayers();
+                return;
             }
-            if (!this.match.destroyed() && (module.ownBedDestroyed || Boolean.FALSE.equals(ownBed))) {
+            String key = this.sidebarKey;
+            if (!rankedMode && key != null && !key.equals(this.match.key)) {
+                if (this.match.key != null) {
+                    this.resetRound();
+                    // The scoreboard can switch rounds before the start banner.
+                    module.resetSpawnTracking();
+                }
+                if (this.lastMatch != null && key.equals(this.lastMatch.key)) this.match = this.lastMatch;
+                this.teamsDirty = true;
+                this.match.key = key;
+                this.lastMatch = this.match;
+                this.active = true;
+            }
+            if (!this.match.destroyed() && (module.ownBedDestroyed || Boolean.FALSE.equals(this.ownBed))) {
                 this.match.destroyedUntil = now + 3000L;
                 this.alertsByPlayer.clear();
                 this.teamEntries.clear();
             }
             this.bedLoaded = !this.match.destroyed() && this.updateBed(module, rankedMode, now);
-            this.updatePlayers(this.bedLoaded ? this.match.bed : null, now, rankedMode, row);
+            this.updatePlayers(this.bedLoaded ? this.match.bed : null, now, rankedMode);
         }
 
         private boolean updateBed(BedWars module, boolean rankedMode, long now) {
@@ -2508,7 +2533,7 @@ public class BedWars extends Module {
             return null;
         }
 
-        private void updatePlayers(Vec3d bed, long now, boolean rankedMode, Matcher ownRow) {
+        private void updatePlayers(Vec3d bed, long now, boolean rankedMode) {
             this.clearPlayers();
             if (mc.getNetworkHandler() == null) return;
             int mode = (int) this.callouts.getInput();
@@ -2519,20 +2544,15 @@ public class BedWars extends Module {
             }
             String self = Utils.getServerName();
             PlayerInfo ownInfo = Utils.info(mc.player);
-            String profileName =
-                    ownInfo == null ? mc.player.getName() : ownInfo.getProfile().getName();
-            Team ownTeam = mc.world.getScoreboard().getTeamOfMember(self);
-            if (ownTeam == null) ownTeam = playerTeam(mc.player, ownInfo);
             boolean spectator = spectating();
-            String color = teamColor(ownTeam);
-            if (!spectator && !color.isEmpty()) this.match.teamColor = color;
-            String ownColor = this.match.teamColor;
-            String sidebarColor = ownColor.isEmpty() && ownRow != null ? ownRow.group(1) : "";
-            boolean hasTeammates = ownTeam != null
-                    && ownTeam.getMembers().stream()
-                            .anyMatch(name -> !name.equalsIgnoreCase(self)
-                                    && !name.equalsIgnoreCase(profileName)
-                                    && !name.equalsIgnoreCase(mc.player.getName()));
+            if (this.teamsDirty
+                    || spectator != this.wasSpectating
+                    || ownInfo != this.ownInfo
+                    || !self.equals(this.serverName)) {
+                this.refreshTeams(self, ownInfo, spectator);
+            }
+            if (!rankedMode && this.match.teamColor.isEmpty() && this.sidebarTeam.isEmpty()) return;
+            boolean hasTeammates = !this.match.teammates.isEmpty();
             // Keep teammates and friends until after deduplication: they count as defenders.
             CombatTargeting.collectLivingPlayers(
                     this.players,
@@ -2549,30 +2569,84 @@ public class BedWars extends Module {
                 if (info == null
                         || info == ownInfo
                         || info.getProfile().getName().equalsIgnoreCase(self)) continue;
-                Team team = playerTeam(player, info);
-                String teamCode = teamColor(team);
-                boolean sameColor = sidebarColor.isEmpty()
-                        ? !ownColor.isEmpty() && ownColor.equalsIgnoreCase(teamCode)
-                        : sidebarColor.equalsIgnoreCase(teamName(teamCode, ""));
-                boolean teammate = !(rankedMode && Utils.isEnemy(player))
-                        && (sameColor
-                                || Utils.isFriended(player)
-                                || !spectator && (team != null && team == ownTeam || Utils.isTeammate(player)));
-                if (!rankedMode && !teammate && team == null) continue;
+                Side side = this.sides.get(info);
+                if (side == null) {
+                    side = this.resolveSide(player, info);
+                    this.sides.put(info, side);
+                }
+                boolean teammate =
+                        !(rankedMode && Utils.isEnemy(player)) && (side.teammate || Utils.isFriended(player));
+                if (!rankedMode && !teammate && side == Side.UNKNOWN) continue;
                 double distance = bed == null ? Double.POSITIVE_INFINITY : distanceToReference(player, bed, mc.player);
                 if (teammate) {
+                    this.alertsByPlayer.remove(player.getUuid());
                     hasTeammates = true;
                     if (distance <= 30) this.defenders++;
                     continue;
                 }
-                Threat threat = new Threat(player, distance, distance < radius, teamCode);
+                Threat threat = new Threat(player, distance, distance < radius, side.color);
                 this.threats.add(threat);
                 if (threat.incoming) this.incoming.add(threat);
                 if (bed != null && (this.closest == null || distance < this.closest.distance)) this.closest = threat;
             }
-            if (bed != null && !spectator && (rankedMode || !ownColor.isEmpty() || !sidebarColor.isEmpty())) {
-                this.updateAlerts(now, radius, hasTeammates);
+            if (bed != null && !spectator) this.updateAlerts(now, radius, hasTeammates);
+        }
+
+        private void refreshTeams(String self, PlayerInfo info, boolean spectator) {
+            this.sides.clear();
+            this.playerTeams.clear();
+            this.teamsDirty = false;
+            this.wasSpectating = spectator;
+            this.serverName = self;
+            this.ownInfo = info;
+            this.ownTeam = mc.world.getScoreboard().getTeamOfMember(self);
+            if (this.ownTeam == null) this.ownTeam = playerTeam(mc.player, info);
+            if (this.ownTeam == null) return;
+            this.playerTeams.add(this.ownTeam.getName());
+            if (spectator) return;
+
+            // A respawn can temporarily move a player to a spectator team. Keep the playing roster
+            // for the match, but let a confirmed YOU row correct a provisional color from startup.
+            String color = teamColor(this.ownTeam);
+            String sidebarTeam = this.sidebarTeam;
+            if (color.isEmpty() || !sidebarTeam.isEmpty() && !sidebarTeam.equalsIgnoreCase(teamName(color, ""))) return;
+            if (!this.match.teamColor.isEmpty() && !this.match.teamColor.equalsIgnoreCase(color)) {
+                if (sidebarTeam.isEmpty() || sidebarTeam.equalsIgnoreCase(teamName(this.match.teamColor, ""))) return;
+                this.match.teammates.clear();
             }
+            this.match.teamColor = color;
+            String profileName =
+                    info == null ? mc.player.getName() : info.getProfile().getName();
+            for (String member : this.ownTeam.getMembers()) {
+                if (!member.equalsIgnoreCase(self)
+                        && !member.equalsIgnoreCase(profileName)
+                        && !member.equalsIgnoreCase(mc.player.getName())) {
+                    this.match.teammates.add(member.toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+
+        private Side resolveSide(PlayerEntity player, PlayerInfo info) {
+            Team team = playerTeam(player, info);
+            if (team != null) this.playerTeams.add(team.getName());
+            String color = teamColor(team);
+            String name = info.getProfile().getName().toLowerCase(Locale.ROOT);
+            String ownColor = this.match.teamColor;
+            boolean sameColor = ownColor.isEmpty()
+                    ? !this.sidebarTeam.isEmpty() && this.sidebarTeam.equalsIgnoreCase(teamName(color, ""))
+                    : ownColor.equalsIgnoreCase(color);
+            // Split team entries share a playing prefix. A color alone (e.g. gray spectators)
+            // or a friend override is not enough to add someone to the permanent roster.
+            if (sameColor
+                    && !this.wasSpectating
+                    && this.ownTeam != null
+                    && team.getPrefix().equals(this.ownTeam.getPrefix())) {
+                this.match.teammates.add(name);
+            }
+            boolean teammate = sameColor
+                    || this.match.teammates.contains(name)
+                    || !this.wasSpectating && (team != null && team == this.ownTeam || Utils.isTeammate(player));
+            return team == null && !teammate ? Side.UNKNOWN : new Side(color, teammate);
         }
 
         private static Team playerTeam(PlayerEntity player, PlayerInfo info) {
@@ -2709,7 +2783,19 @@ public class BedWars extends Module {
             }
         }
 
+        private static final class Side {
+            static final Side UNKNOWN = new Side("", false);
+            final String color;
+            final boolean teammate;
+
+            Side(String color, boolean teammate) {
+                this.color = color;
+                this.teammate = teammate;
+            }
+        }
+
         private static final class Match {
+            final Set<String> teammates = new HashSet<>();
             String key, teamColor = "";
             Vec3d bed;
             long destroyedUntil;

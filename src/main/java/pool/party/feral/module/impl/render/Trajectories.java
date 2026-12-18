@@ -31,7 +31,7 @@ import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.mixin.impl.accessor.IAccessorEntityPlayerSP;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
-import pool.party.feral.module.impl.player.AutoAim;
+import pool.party.feral.module.impl.combat.AutoAim;
 import pool.party.feral.module.impl.world.AntiBot;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.ColorSetting;

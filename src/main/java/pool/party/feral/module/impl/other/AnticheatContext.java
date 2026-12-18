@@ -13,7 +13,6 @@ import net.minecraft.block.SlabBlock;
 import net.minecraft.block.StairsBlock;
 import net.minecraft.block.TrapdoorBlock;
 import net.minecraft.block.WallBlock;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.overlay.PlayerTabOverlay;
 import net.minecraft.client.gui.screen.game.ChatScreen;
 import net.minecraft.client.network.PlayerInfo;
@@ -55,14 +54,21 @@ final class AnticheatContext implements IMinecraftInstance {
         }
     }
 
-    public static boolean skywars() {
-        AnticheatContext.State state = detect();
-        return state == AnticheatContext.State.SKYWARS_QUEUE
-                || state == AnticheatContext.State.SKYWARS_GAME_SOLO
-                || state == AnticheatContext.State.SKYWARS_GAME_TEAM;
+    public static boolean allowsNoFallCheck() {
+        switch (detect()) {
+            case LOBBY:
+            case PIT:
+            case REPLAY:
+            case SKYWARS_QUEUE:
+            case SKYWARS_GAME_SOLO:
+            case SKYWARS_GAME_TEAM:
+                return false;
+            default:
+                return true;
+        }
     }
 
-    public static int buildBattle() {
+    public static boolean buildBattle() {
         List<String> list;
         if (onHypixel()
                 && (list = sidebar()) != null
@@ -75,7 +81,7 @@ final class AnticheatContext implements IMinecraftInstance {
 
             for (String s : list) {
                 if (s.contains("Mode:") && s.contains("Speed Bu")) {
-                    return 1;
+                    return true;
                 }
 
                 if (s.contains("Starts In:")) {
@@ -86,36 +92,14 @@ final class AnticheatContext implements IMinecraftInstance {
                     judging = true;
                 } else if (s.contains("Theme:")) {
                     theme = true;
-                } else if (s.contains("Perfect Builds:")) {
-                    if (!theme) {
-                        return 2;
-                    }
-
-                    if (startsIn) {
-                        boolean items = false;
-
-                        for (int i = 0; i < 9; i++) {
-                            if (Minecraft.getInstance().player.inventory.getItem(i) != null) {
-                                items = true;
-                                break;
-                            }
-                        }
-
-                        return items ? 4 : 3;
-                    }
-
-                    if (timeLeft) {
-                        return 4;
-                    }
-
-                    if (judging) {
-                        return 5;
-                    }
+                } else if (s.contains("Perfect Builds:") && (!theme || startsIn || timeLeft || judging)) {
+                    // The checks exclude all Build Battle phases, regardless of held items.
+                    return true;
                 }
             }
         }
 
-        return 0;
+        return false;
     }
 
     public static String tabHeader() {

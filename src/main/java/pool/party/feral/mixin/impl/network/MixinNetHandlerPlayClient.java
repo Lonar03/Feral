@@ -7,12 +7,15 @@ import net.minecraft.client.world.ClientWorld;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.BlocksUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.BlocksUpdateS2CPacket.BlockUpdate;
+import net.minecraft.network.packet.s2c.play.EntityEquipmentS2CPacket;
+import net.minecraft.network.packet.s2c.play.EntityEventS2CPacket;
 import net.minecraft.network.packet.s2c.play.EntityVelocityS2CPacket;
 import net.minecraft.network.packet.s2c.play.ExplosionS2CPacket;
 import net.minecraft.network.packet.s2c.play.InventoryMenuConfirmS2CPacket;
 import net.minecraft.network.packet.s2c.play.InventoryMenuContentS2CPacket;
 import net.minecraft.network.packet.s2c.play.InventoryMenuSlotContentS2CPacket;
 import net.minecraft.network.packet.s2c.play.PlayerMoveS2CPacket;
+import net.minecraft.network.packet.s2c.play.TeamS2CPacket;
 import net.minecraft.network.packet.s2c.play.WorldChunkS2CPacket;
 import net.minecraft.network.packet.s2c.play.WorldChunksS2CPacket;
 import net.minecraft.world.explosion.Explosion;
@@ -32,6 +35,7 @@ import pool.party.feral.mixin.interfaces.IMixinExplosion;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.platform.ornithe.ForgeEvents.LivingEvent.LivingKnockbackEvent;
+import pool.party.feral.utility.RenderInventory;
 import pool.party.feral.utility.SharedBlockHighlightCache;
 
 @Mixin(ClientPlayNetworkHandler.class)
@@ -41,6 +45,11 @@ public class MixinNetHandlerPlayClient {
 
     @Shadow
     private ClientWorld world;
+
+    @Inject(method = "handleTeam", at = @At("RETURN"))
+    private void feral$teamApplied(TeamS2CPacket packet, CallbackInfo ci) {
+        if (ModuleManager.bedwars != null) ModuleManager.bedwars.onTeamUpdate(packet);
+    }
 
     @Inject(method = "handleWorldChunk", at = @At("RETURN"))
     private void feral$worldChunkApplied(WorldChunkS2CPacket packet, CallbackInfo ci) {
@@ -79,6 +88,7 @@ public class MixinNetHandlerPlayClient {
 
     @Inject(method = "handleInventoryMenuSlotContent", at = @At("RETURN"))
     private void feral$cursorApplied(InventoryMenuSlotContentS2CPacket packet, CallbackInfo ci) {
+        RenderInventory.invalidate();
         if (packet.getMenuId() == -1 && ModuleManager.inventory != null) {
             ModuleManager.inventory.onCursorApplied();
         }
@@ -100,10 +110,23 @@ public class MixinNetHandlerPlayClient {
 
     @Inject(method = "handleInventoryMenuContent", at = @At("RETURN"))
     private void feral$inventoryContentsApplied(InventoryMenuContentS2CPacket packet, CallbackInfo ci) {
+        RenderInventory.invalidate();
         if (ModuleManager.inventory != null) {
             ModuleManager.inventory.onMenuContents(packet.getMenuId());
         }
         ForgeEvents.MinecraftForge.EVENT_BUS.post(new ReceivePacketEvent.InventoryApplied(packet));
+    }
+
+    @Inject(method = "handleEntityEquipment", at = @At("RETURN"))
+    private void feral$equipmentApplied(EntityEquipmentS2CPacket packet, CallbackInfo ci) {
+        LocalClientPlayerEntity player = Minecraft.getInstance().player;
+        if (player != null && packet.getId() == player.getNetworkId()) RenderInventory.invalidate();
+    }
+
+    @Inject(method = "handleEntityEvent", at = @At("RETURN"))
+    private void feral$itemConsumed(EntityEventS2CPacket packet, CallbackInfo ci) {
+        // Finishing item use can replace the selected stack without a slot packet.
+        if (packet.getEvent() == 9) RenderInventory.invalidate();
     }
 
     @Inject(method = "handleInventoryMenuConfirm", at = @At("RETURN"))

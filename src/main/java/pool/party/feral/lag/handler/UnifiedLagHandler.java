@@ -123,6 +123,10 @@ public final class UnifiedLagHandler extends AbstractFastTrackProvider {
         return this.queue.isBuffering();
     }
 
+    public boolean isBufferingOutbound() {
+        return this.queue.isBufferingOutbound();
+    }
+
     public void releaseExpiredPackets(@NotNull EnumLagDirection direction, long maxAgeMs) {
         this.queue.releaseExpiredPackets(direction, maxAgeMs);
     }

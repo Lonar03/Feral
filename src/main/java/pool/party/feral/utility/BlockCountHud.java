@@ -1,5 +1,6 @@
 package pool.party.feral.utility;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screen.Screen;
@@ -11,11 +12,22 @@ import pool.party.feral.clickgui.HudPositionEditor;
 public final class BlockCountHud {
     private final Minecraft mc;
     private final IntSupplier count;
+    private final BooleanSupplier syncEnabled;
     private final HudPosition position;
+    private long revision = -1;
+    private boolean synced;
+    private int blocks;
+    private int textCount = -1;
+    private String text;
 
     public BlockCountHud(Minecraft mc, IntSupplier count) {
+        this(mc, count, () -> false);
+    }
+
+    public BlockCountHud(Minecraft mc, IntSupplier count, BooleanSupplier syncEnabled) {
         this.mc = mc;
         this.count = count;
+        this.syncEnabled = syncEnabled;
         this.position = new HudPosition((width, height) ->
                 new float[] {width / 2.0F + 9.0F, height / 2.0F - mc.textRenderer.fontHeight / 2.0F + 1.0F});
     }
@@ -48,11 +60,20 @@ public final class BlockCountHud {
         render(alpha, false);
     }
 
-    private void render(int alpha, boolean editing) {
-        int blocks = count.getAsInt();
-        if (editing && blocks == 0) {
-            blocks = 64;
+    private int displayedCount(boolean editing) {
+        if (mc.player == null || mc.player.inventory == null) return editing ? 64 : 0;
+        long current = RenderInventory.revision();
+        // Changing Auto Swap or creative mode can switch the count source without changing slots.
+        boolean sync = syncEnabled.getAsBoolean();
+        if (revision != current || synced != sync) {
+            blocks = count.getAsInt();
+            revision = current;
+            synced = sync;
         }
+        return editing && blocks == 0 ? 64 : blocks;
+    }
+
+    private static String label(int blocks) {
         String color = "§";
         if (blocks <= 5) {
             color = color + "c";
@@ -63,14 +84,22 @@ public final class BlockCountHud {
         } else {
             color = "";
         }
+        return color + blocks + " §rblock" + (blocks == 1 ? "" : "s");
+    }
+
+    private void render(int alpha, boolean editing) {
+        int shown = displayedCount(editing);
+        if (shown != textCount || text == null) {
+            text = label(shown);
+            textCount = shown;
+        }
         int colorAlpha = Utils.mergeAlpha(-1, alpha);
         Window scaledResolution = new Window(mc);
         position.sync(scaledResolution);
         GlStateManager.pushMatrix();
         GlStateManager.enableBlend();
         GlStateManager.blendFunc(770, 771);
-        mc.textRenderer.drawWithShadow(
-                color + blocks + " §rblock" + (blocks == 1 ? "" : "s"), position.getX(), position.getY(), colorAlpha);
+        mc.textRenderer.drawWithShadow(text, position.getX(), position.getY(), colorAlpha);
         GlStateManager.disableBlend();
         GlStateManager.popMatrix();
     }
@@ -107,10 +136,7 @@ public final class BlockCountHud {
 
         @Override
         protected boolean hitsPreview(int mouseX, int mouseY) {
-            int blocks = count.getAsInt();
-            if (blocks == 0) {
-                blocks = 64;
-            }
+            int blocks = displayedCount(true);
             String text = blocks + " block" + (blocks == 1 ? "" : "s");
             int textWidth = this.textRenderer.getWidth(text);
             int textHeight = this.textRenderer.fontHeight;

@@ -22,6 +22,7 @@ import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockUtils;
+import pool.party.feral.utility.RenderInventory;
 import pool.party.feral.utility.Utils;
 import pool.party.feral.utility.scaffold.ScaffoldSupport;
 
@@ -45,6 +46,7 @@ public class AutoSwap extends Module {
     private final long[] lastBlockUse = new long[9];
     private final boolean[] sizeUpdateWhitelist = new boolean[9];
     private final Map<BlockPos, AutoSwap.PendingPlacement> pendingPlacements = new HashMap<>();
+    private boolean trackingSizes;
     private long lastSwapTime;
 
     public AutoSwap() {
@@ -113,6 +115,7 @@ public class AutoSwap extends Module {
                     ? real.size
                     : previousSize;
             this.realStacks[slot] = stack.copy();
+            this.trackingSizes = true;
             this.realStacks[slot].size = Math.max(0, size - (previousSize - stack.size));
             this.lastBlockUse[slot] = now;
             this.pendingPlacements.values().removeIf(placement -> now - placement.time > timeout);
@@ -135,6 +138,7 @@ public class AutoSwap extends Module {
                             || !this.isSameStack(incoming, current)
                             || Math.abs(incoming.size - current.size) > 8) {
                         this.realStacks[slot] = incoming.copy();
+                        this.trackingSizes = true;
                     }
                 } else {
                     this.realStacks[slot] = null;
@@ -155,6 +159,7 @@ public class AutoSwap extends Module {
                 ItemStack stack = stacks[slot + 36];
                 if (stack != null && stack.getItem() instanceof BlockItem) {
                     this.realStacks[slot] = stack.copy();
+                    this.trackingSizes = true;
                 }
             }
         }
@@ -179,10 +184,14 @@ public class AutoSwap extends Module {
     }
 
     private void resetStackSizes() {
+        // Called even for unrelated block updates while Auto Swap is disabled.
+        if (!this.trackingSizes) return;
+        this.trackingSizes = false;
         Arrays.fill(this.realStacks, null);
         Arrays.fill(this.lastBlockUse, 0L);
         Arrays.fill(this.sizeUpdateWhitelist, false);
         this.pendingPlacements.clear();
+        RenderInventory.invalidate();
     }
 
     @Override
@@ -222,9 +231,10 @@ public class AutoSwap extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onPrePlayerInteract(PrePlayerInteractEvent e) {
-        if (this.isEnabled() && !this.scaffoldSwapEnabled()) {
+        if (this.scaffoldSwapEnabled()) return;
+        if (this.isEnabled()) {
             this.trySwap(false);
-        } else if (!this.scaffoldSwapEnabled()) {
+        } else {
             this.resetState();
         }
     }
@@ -267,12 +277,13 @@ public class AutoSwap extends Module {
         if (mc.focused && mc.screen == null && (!this.swapOnRmb.isToggled() || this.isRightClicking())) {
             int currentSlot = mc.player.inventory.selectedSlot;
             ItemStack held = mc.player.getDisplayItemInHand();
+            boolean usable = !scaffold || ScaffoldSupport.ItemUtils.isScaffoldBlock(held);
             ItemStack reference;
             if (scaffold) {
                 reference = held != null && held.getItem() instanceof BlockItem
                         ? held
                         : (held == null && currentSlot == this.lastPlaceSlot ? this.trackedStack : null);
-                if (ScaffoldSupport.ItemUtils.isScaffoldBlock(held)) {
+                if (usable) {
                     this.trackStack(held, currentSlot);
                 }
             } else {
@@ -290,9 +301,7 @@ public class AutoSwap extends Module {
                     && !mc.interactionManager.hasCreativeInventory()
                     && held != null
                     && this.getBlockCount(currentSlot, held) <= 0;
-            if (!clientStackEmpty
-                    && !serverStackEmpty
-                    && (!scaffold || ScaffoldSupport.ItemUtils.isScaffoldBlock(held))) {
+            if (!clientStackEmpty && !serverStackEmpty && usable) {
                 return false;
             }
 

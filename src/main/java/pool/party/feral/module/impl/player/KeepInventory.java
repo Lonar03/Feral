@@ -52,15 +52,21 @@ public class KeepInventory extends Module {
         }
 
         int id = this.cachedWindowId;
-        allowCloseWindowId = id; // lets closeMenu() through our own hook and its close packet through onSendPacket
         if (mc.player.menu != null && mc.player.menu.networkId == id) {
-            mc.player.closeMenu();
+            closeCurrentMenu();
         } else {
             this.forceCloseIfNeeded();
+            this.clearCache();
         }
 
-        this.clearCache();
         Utils.sendMessage("&7[KeepInventory] Forgot the saved inventory.");
+    }
+
+    /** An explicit close must release this window before the close hook and packet run. */
+    static void closeCurrentMenu() {
+        KeepInventory keep = ModuleManager.keepInventory;
+        if (keep != null && keep.cachedWindowId == mc.player.menu.networkId) keep.clearCache();
+        mc.player.closeMenu();
     }
 
     @Override

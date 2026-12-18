@@ -8,6 +8,7 @@ import net.ornithemc.osl.networking.api.client.ClientConnectionEvents;
 import net.ornithemc.osl.networking.api.client.ClientConnectionEvents.DisconnectContext;
 import pool.party.feral.Feral;
 import pool.party.feral.FeralFiles;
+import pool.party.feral.utility.RenderInventory;
 
 public final class OrnitheEntrypoint implements ClientModInitializer {
     public void onInitializeClient() {
@@ -23,6 +24,7 @@ public final class OrnitheEntrypoint implements ClientModInitializer {
     }
 
     private static void postTick(ForgeEvents.TickEvent.Phase phase) {
+        if (phase == ForgeEvents.TickEvent.Phase.END) RenderInventory.invalidate();
         ForgeEvents.MinecraftForge.EVENT_BUS.post(new ForgeEvents.TickEvent.ClientTickEvent(phase));
     }
 }

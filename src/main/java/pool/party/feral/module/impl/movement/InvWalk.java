@@ -40,7 +40,6 @@ import pool.party.feral.mixin.impl.accessor.IAccessorCloseInventoryMenuC2S;
 import pool.party.feral.mixin.impl.accessor.IAccessorKeyBinding;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
-import pool.party.feral.module.impl.player.AutoToss;
 import pool.party.feral.module.impl.player.InvManager;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.GroupSetting;
@@ -201,7 +200,7 @@ public class InvWalk extends Module {
                 || !(screen instanceof SurvivalInventoryScreen)
                 || !this.bindPlayer()
                 || screen.menu != this.player.playerMenu
-                || automationOwnsInventory()) return false;
+                || ModuleManager.automationOwnsInventory()) return false;
         if (this.mode.is(HYPIXEL) && this.hypixelBurstActive()) {
             this.requestedCloseScreen = screen;
             return true;
@@ -250,7 +249,7 @@ public class InvWalk extends Module {
 
         this.discardEndedWindow();
         if (this.managedInventoryOpen) this.managedScreen = mc.screen;
-        if (automationOwnsInventory()) this.handOffPlayerMenu();
+        if (ModuleManager.automationOwnsInventory()) this.handOffPlayerMenu();
         this.tickQueue();
         this.closeManagedInventory();
         this.updateKeys();
@@ -324,7 +323,7 @@ public class InvWalk extends Module {
         this.discardEndedWindow();
         if (this.managedInventoryOpen) return true;
         if (this.closeQueued() || this.openStatus == null && this.hypixelBurstActive()) this.finishWindow();
-        if (automationOwnsInventory()) {
+        if (ModuleManager.automationOwnsInventory()) {
             this.handOffPlayerMenu();
             return false;
         }
@@ -360,7 +359,7 @@ public class InvWalk extends Module {
             }
             return false;
         }
-        if (id == PLAYER_MENU && automationOwnsInventory()) {
+        if (id == PLAYER_MENU && ModuleManager.automationOwnsInventory()) {
             this.handOffPlayerMenu();
             return false;
         }
@@ -628,10 +627,6 @@ public class InvWalk extends Module {
                         && !(screen instanceof CreativeInventoryScreen);
     }
 
-    private static boolean automationOwnsInventory() {
-        return AutoToss.ownsInventory() || ModuleManager.noReload != null && ModuleManager.noReload.ownsInventory();
-    }
-
     private boolean walksInMenu() {
         boolean ownInventory = mc.screen instanceof SurvivalInventoryScreen;
         switch (this.activeMode) {
@@ -689,7 +684,7 @@ public class InvWalk extends Module {
             this.walk(false);
         } else if (this.activeMode != NONE
                 && this.supports(screen)
-                && !(screen instanceof SurvivalInventoryScreen && automationOwnsInventory())) {
+                && !(screen instanceof SurvivalInventoryScreen && ModuleManager.automationOwnsInventory())) {
             if (this.walksInMenu()) this.walk(true);
             else this.lockInput();
         } else {
