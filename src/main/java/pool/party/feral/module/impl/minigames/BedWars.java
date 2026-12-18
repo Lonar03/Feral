@@ -2368,6 +2368,7 @@ public class BedWars extends Module {
         }
 
         private void resetRound() {
+            this.bedLoaded = false;
             this.match = new Match();
             this.teamsDirty = true;
             this.sides.clear();
@@ -2505,8 +2506,7 @@ public class BedWars extends Module {
             return mc.world.isChunkLoaded(pos, false) && BlockUtils.getBlock(pos) instanceof BedBlock;
         }
 
-        private boolean bedInRenderDistance() {
-            Vec3d bed = this.match.bed;
+        private static boolean bedInRenderDistance(Vec3d bed) {
             Entity camera = mc.getCamera() == null ? mc.player : mc.getCamera();
             BlockPos origin = camera.getCommandSourceBlockPos();
             int range = mc.options.viewDistance;
@@ -2515,7 +2515,8 @@ public class BedWars extends Module {
         }
 
         private boolean bedRendered() {
-            return this.bedLoaded && this.bedInRenderDistance() && bedPresent(this.match.bed);
+            Vec3d bed = this.match.bed;
+            return this.bedLoaded && bed != null && bedInRenderDistance(bed) && bedPresent(bed);
         }
 
         private static Matcher sidebarMatch(List<String> sidebar, Pattern pattern) {
