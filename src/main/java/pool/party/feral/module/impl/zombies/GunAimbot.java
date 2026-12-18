@@ -78,7 +78,7 @@ import pool.party.feral.utility.zombies.MobType;
 import pool.party.feral.utility.zombies.ZombiesMap;
 import pool.party.feral.utility.zombies.ZombiesMobs;
 
-public class Aimbot extends Module {
+public class GunAimbot extends Module {
     public static ButtonSetting onlyFire;
     public static ButtonSetting pup;
     public static ButtonSetting smartPup;
@@ -151,7 +151,7 @@ public class Aimbot extends Module {
     /** Guns are hitscan; anything a shot line passes through within this range counts. */
     private static final double SHOT_RANGE = 64.0;
 
-    private final List<Aimbot.BadHsBox> badHsBoxes = new ArrayList<>();
+    private final List<GunAimbot.BadHsBox> badHsBoxes = new ArrayList<>();
     private int scanTargetId = -1;
     private boolean avoidBadHs = false;
     private static volatile long instaAutoDisableAtMs = -1L;
@@ -217,8 +217,8 @@ public class Aimbot extends Module {
         }
     }
 
-    public Aimbot() {
-        super("Aimbot", Module.category.zombies);
+    public GunAimbot() {
+        super("Gun Aimbot", Module.category.zombies);
         this.registerSetting(onlyFire = new ButtonSetting("Hold RMB", true, "OnlyFire"));
         this.registerSetting(pup = new ButtonSetting("Baby wolf", false, "Pup"));
         this.registerSetting(smartPup = new ButtonSetting("Wolf BB only", false, "SmartPup"));
@@ -233,12 +233,14 @@ public class Aimbot extends Module {
         this.registerSetting(wallshoot = new ButtonSetting("Wallshoot", true));
         this.registerSetting(
                 priority = new SliderSetting(
-                        "Priority", Aimbot.PriorityMode.NONE.ordinal(), Utils.enumNames(Aimbot.PriorityMode.class)));
+                        "Priority",
+                        GunAimbot.PriorityMode.NONE.ordinal(),
+                        Utils.enumNames(GunAimbot.PriorityMode.class)));
         this.registerSetting(
                 powerupPriority = new SliderSetting(
                         "Powerup mobs",
-                        Aimbot.PowerupMode.NORMAL.ordinal(),
-                        Utils.enumNames(Aimbot.PowerupMode.class)));
+                        GunAimbot.PowerupMode.NORMAL.ordinal(),
+                        Utils.enumNames(GunAimbot.PowerupMode.class)));
         this.registerSetting(aimSpeed = new SliderSetting("Aim speed", 10.0, 1.0, 20.0, 1.0));
         this.registerSetting(predict = new SliderSetting("Predict", " tick", 4.0, 0.0, 10.0, 0.1));
         this.registerSetting(yPredict = new SliderSetting("YPredict", " tick", 4.0, 0.0, 10.0, 0.1));
@@ -249,7 +251,7 @@ public class Aimbot extends Module {
         lastGuiPredictValue = predict.getInput();
         lastGuiYPredictValue = yPredict.getInput();
         if (!CHAT_HOOK_REGISTERED) {
-            MinecraftForge.EVENT_BUS.register(new Aimbot.GlobalChatHookIncoming());
+            MinecraftForge.EVENT_BUS.register(new GunAimbot.GlobalChatHookIncoming());
             CHAT_HOOK_REGISTERED = true;
         }
     }
@@ -414,7 +416,7 @@ public class Aimbot extends Module {
         if (!onlyFire.isToggled() || mc.options.useKey.isPressed()) {
             if (mc.player != null && mc.world != null) {
                 this.pollGunShot();
-                Aimbot.CandidateList cands = this.collectCandidates(e.partialTicks);
+                GunAimbot.CandidateList cands = this.collectCandidates(e.partialTicks);
                 if (cands.isEmpty()) {
                     this.currentTargetId = null;
                     this.smoothAim.reset();
@@ -492,7 +494,7 @@ public class Aimbot extends Module {
         mc.player.lastPitch += newPitch - oldPitch;
     }
 
-    private Integer chooseTargetWithFlick(Aimbot.CandidateList cands) {
+    private Integer chooseTargetWithFlick(GunAimbot.CandidateList cands) {
         if (this.isShotFlickActive()) {
             return this.chooseTargetWithShotFlick(cands);
         }
@@ -502,7 +504,7 @@ public class Aimbot extends Module {
     }
 
     /** Stay on a mob until the gun fires, then presume it dead and snap to the next one. */
-    private Integer chooseTargetWithShotFlick(Aimbot.CandidateList cands) {
+    private Integer chooseTargetWithShotFlick(GunAimbot.CandidateList cands) {
         if (this.shotFired) {
             this.shotFired = false;
             if (this.currentTargetId != null) {
@@ -524,8 +526,8 @@ public class Aimbot extends Module {
         return next;
     }
 
-    private Aimbot.CandidateList collectCandidates(float partialTicks) {
-        Aimbot.CandidateList out = new Aimbot.CandidateList();
+    private GunAimbot.CandidateList collectCandidates(float partialTicks) {
+        GunAimbot.CandidateList out = new GunAimbot.CandidateList();
         List<LivingEntity> candidates = new ArrayList<>();
         this.badHsBoxes.clear();
         boolean pvpMode = pvp.isToggled();
@@ -539,14 +541,14 @@ public class Aimbot extends Module {
                     && ZombiesSpawnHelper.getMobType(entity) == MobType.BAD_HEADSHOT) {
                 LivingEntity bad = (LivingEntity) entity;
                 Vec3d LEAD = getMotionVec(bad, (float) getPredictActive(), (float) getYPredictActive());
-                Aimbot.Dim dim = getDims(bad);
+                GunAimbot.Dim dim = getDims(bad);
                 double cx = bad.x + LEAD.x;
                 double cy = bad.y + LEAD.y;
                 double cz = bad.z + LEAD.z;
                 double critFrac = MathHelper.clamp(
                         HEAD_FRAC_BASE + HEAD_FRAC_SLOPE * getCritsActive(), HEAD_FRAC_MIN, getHeadFracMax());
                 double critY = MathHelper.clamp(cy + dim.h * critFrac, cy + Y_EPS, cy + dim.h - Y_EPS);
-                this.badHsBoxes.add(new Aimbot.BadHsBox(
+                this.badHsBoxes.add(new GunAimbot.BadHsBox(
                         bad.getNetworkId(),
                         new Box(cx - dim.w / 2.0, cy, cz - dim.d / 2.0, cx + dim.w / 2.0, cy + dim.h, cz + dim.d / 2.0),
                         critY));
@@ -556,8 +558,8 @@ public class Aimbot extends Module {
         // A lone bad-headshot-aware mob is treated as bad headshot (see findHighestVisibleAimPoint).
         boolean singleCandidate = candidates.size() <= 1;
         boolean instaActive = insta != null && insta.isToggled();
-        Aimbot.PriorityMode priorityMode = Utils.enumOption(Aimbot.PriorityMode.class, priority);
-        Aimbot.PowerupMode powerupMode = Utils.enumOption(Aimbot.PowerupMode.class, powerupPriority);
+        GunAimbot.PriorityMode priorityMode = Utils.enumOption(GunAimbot.PriorityMode.class, priority);
+        GunAimbot.PowerupMode powerupMode = Utils.enumOption(GunAimbot.PowerupMode.class, powerupPriority);
         Vec3d myEyes = aimEyes();
 
         for (LivingEntity living : candidates) {
@@ -622,7 +624,7 @@ public class Aimbot extends Module {
     /**
      * Mobs: the Predict/YPredict tick lead. PvP: where the server will have the player when our shot
      * arrives (round-trip ping + 1 tick, since the click is sent before this tick's rotation), from
-     * AutoAim's packet-based predictor, plus the "PvP extra lead" tweak.
+     * ProjectileAimbot's packet-based predictor, plus the "PvP extra lead" tweak.
      */
     private Vec3d leadFor(LivingEntity living) {
         if (pvp.isToggled() && living instanceof PlayerEntity) {
@@ -652,7 +654,7 @@ public class Aimbot extends Module {
         Vec3d dir = point.subtract(eyes).normalize();
         Vec3d far = eyes.add(dir.x * SHOT_RANGE, dir.y * SHOT_RANGE, dir.z * SHOT_RANGE);
         double pointDistSq = eyes.squaredDistanceTo(point);
-        for (Aimbot.BadHsBox bad : this.badHsBoxes) {
+        for (GunAimbot.BadHsBox bad : this.badHsBoxes) {
             if (bad.id == this.scanTargetId) {
                 continue;
             }
@@ -675,14 +677,14 @@ public class Aimbot extends Module {
     private Vec3d aimThroughBadHsHead(LivingEntity target, Vec3d LEAD, Vec3d eyes, Vec3d plain) {
         Vec3d plainDir = plain.subtract(eyes).normalize();
         Vec3d plainFar = eyes.add(plainDir.x * SHOT_RANGE, plainDir.y * SHOT_RANGE, plainDir.z * SHOT_RANGE);
-        Aimbot.Dim td = getDims(target);
+        GunAimbot.Dim td = getDims(target);
         double tx = target.x + LEAD.x;
         double ty = target.y + LEAD.y;
         double tz = target.z + LEAD.z;
         Box tBox = new Box(tx - td.w / 2.0, ty, tz - td.d / 2.0, tx + td.w / 2.0, ty + td.h, tz + td.d / 2.0);
         double plainDistSq = eyes.squaredDistanceTo(plain);
 
-        for (Aimbot.BadHsBox bad : this.badHsBoxes) {
+        for (GunAimbot.BadHsBox bad : this.badHsBoxes) {
             if (bad.id == this.scanTargetId) {
                 continue;
             }
@@ -731,8 +733,8 @@ public class Aimbot extends Module {
         return aimY;
     }
 
-    private static Aimbot.Dim getDims(LivingEntity e) {
-        Aimbot.Dim mapped = mappedDimsOrNull(e);
+    private static GunAimbot.Dim getDims(LivingEntity e) {
+        GunAimbot.Dim mapped = mappedDimsOrNull(e);
         if (mapped != null) {
             return mapped;
         } else if (e instanceof SlimeEntity) {
@@ -740,12 +742,12 @@ public class Aimbot extends Module {
             int size = slime.getSize();
             double baseSize = 0.51;
             double scale = baseSize * size;
-            return new Aimbot.Dim(scale, scale, scale);
+            return new GunAimbot.Dim(scale, scale, scale);
         } else {
             double w = aabbW(e);
             double d = aabbD(e);
             double h = aabbH(e);
-            return new Aimbot.Dim(w, h, d);
+            return new GunAimbot.Dim(w, h, d);
         }
     }
 
@@ -813,7 +815,7 @@ public class Aimbot extends Module {
         if (pvp.isToggled() && e instanceof PlayerEntity) {
             return this.findPlayerAimPoint(e, LEAD, eyes);
         }
-        Aimbot.Dim dim = getDims(e);
+        GunAimbot.Dim dim = getDims(e);
         double halfX = dim.w * 0.5;
         double halfZ = dim.d * 0.5;
         double baseY = e.y + Y_EPS;
@@ -992,7 +994,7 @@ public class Aimbot extends Module {
      * player is still hit as close to it as possible.
      */
     private Vec3d findPlayerAimPoint(LivingEntity e, Vec3d LEAD, Vec3d eyes) {
-        Aimbot.Dim dim = getDims(e);
+        GunAimbot.Dim dim = getDims(e);
         double baseY = e.y + Y_EPS;
         double topY = e.y + dim.h - Y_EPS;
         double frac = attemptHeadshots.isToggled() ? HEAD_FRAC_BASE + HEAD_FRAC_SLOPE * getCritsActive() : 0.5;
@@ -1076,36 +1078,36 @@ public class Aimbot extends Module {
         out.add(new double[] {cx - rx, cz - rz});
     }
 
-    private static Aimbot.Dim mappedDimsOrNull(LivingEntity e) {
+    private static GunAimbot.Dim mappedDimsOrNull(LivingEntity e) {
         if (e instanceof SkeletonEntity) {
             SkeletonEntity sk = (SkeletonEntity) e;
-            return sk.getType() == 1 ? new Aimbot.Dim(1.0, 2.6, 1.0) : new Aimbot.Dim(0.9, 2.0, 0.9);
+            return sk.getType() == 1 ? new GunAimbot.Dim(1.0, 2.6, 1.0) : new GunAimbot.Dim(0.9, 2.0, 0.9);
         } else if (e instanceof ZombieEntity) {
             ZombieEntity z = (ZombieEntity) e;
-            return z.isBaby() ? new Aimbot.Dim(1.2, 0.8, 1.2) : new Aimbot.Dim(0.9, 2.0, 0.9);
+            return z.isBaby() ? new GunAimbot.Dim(1.2, 0.8, 1.2) : new GunAimbot.Dim(0.9, 2.0, 0.9);
         } else if (e instanceof WolfEntity) {
             WolfEntity w = (WolfEntity) e;
-            return w.isBaby() ? new Aimbot.Dim(0.5, 0.3, 0.5) : new Aimbot.Dim(1.5, 0.7, 1.5);
+            return w.isBaby() ? new GunAimbot.Dim(0.5, 0.3, 0.5) : new GunAimbot.Dim(1.5, 0.7, 1.5);
         } else if (e instanceof ZombiePigmanEntity) {
-            return new Aimbot.Dim(0.9, 2.0, 0.9);
+            return new GunAimbot.Dim(0.9, 2.0, 0.9);
         } else if (e instanceof BlazeEntity) {
-            return new Aimbot.Dim(0.9, 2.0, 0.9);
+            return new GunAimbot.Dim(0.9, 2.0, 0.9);
         } else if (e instanceof SilverfishEntity) {
-            return new Aimbot.Dim(0.2, 0.4, 0.2);
+            return new GunAimbot.Dim(0.2, 0.4, 0.2);
         } else if (e instanceof EndermiteEntity) {
-            return new Aimbot.Dim(0.2, 0.4, 0.2);
+            return new GunAimbot.Dim(0.2, 0.4, 0.2);
         } else if (e instanceof WitchEntity) {
-            return new Aimbot.Dim(0.9, 1.75, 0.9);
+            return new GunAimbot.Dim(0.9, 1.75, 0.9);
         } else if (e instanceof CreeperEntity) {
-            return new Aimbot.Dim(0.9, 1.1, 0.9);
+            return new GunAimbot.Dim(0.9, 1.1, 0.9);
         } else if (e instanceof CaveSpiderEntity) {
-            return new Aimbot.Dim(0.5, 0.7, 0.5);
+            return new GunAimbot.Dim(0.5, 0.7, 0.5);
         } else if (e instanceof GiantEntity) {
-            return new Aimbot.Dim(3.9, 12.0, 3.9);
+            return new GunAimbot.Dim(3.9, 12.0, 3.9);
         } else if (e instanceof GhastEntity) {
-            return new Aimbot.Dim(4.4, 4.4, 4.4);
+            return new GunAimbot.Dim(4.4, 4.4, 4.4);
         } else {
-            return e instanceof IronGolemEntity ? new Aimbot.Dim(1.8, 2.7, 1.8) : null;
+            return e instanceof IronGolemEntity ? new GunAimbot.Dim(1.8, 2.7, 1.8) : null;
         }
     }
 
@@ -1174,7 +1176,7 @@ public class Aimbot extends Module {
      * Score reduction for the selected priority mob type. Scores are FOV angles (lower wins), so a
      * bonus this large makes a visible priority mob win over anything else regardless of angle.
      */
-    private double priorityBonus(Aimbot.PriorityMode mode, Entity entity) {
+    private double priorityBonus(GunAimbot.PriorityMode mode, Entity entity) {
         switch (mode) {
             case GHAST:
                 return this.isGhastPriority(entity) ? 3000.0 : 0.0;
@@ -1197,15 +1199,15 @@ public class Aimbot extends Module {
      * First: beats the Priority list but not "Bosses first". Last: only picked when nothing else is
      * shootable. Normal: no change, so the Priority list and cursor distance decide.
      */
-    private static double powerupScoreShift(Aimbot.PowerupMode mode, Entity entity) {
-        if (mode == Aimbot.PowerupMode.NORMAL) {
+    private static double powerupScoreShift(GunAimbot.PowerupMode mode, Entity entity) {
+        if (mode == GunAimbot.PowerupMode.NORMAL) {
             return 0.0;
         }
         MobType type = ZombiesSpawnHelper.getMobType(entity);
         if (type != MobType.POWERUP_PREDICT && type != MobType.POWERUP_ENSURED) {
             return 0.0;
         }
-        return mode == Aimbot.PowerupMode.FIRST ? -POWERUP_PRIORITY_BONUS : POWERUP_LAST_PENALTY;
+        return mode == GunAimbot.PowerupMode.FIRST ? -POWERUP_PRIORITY_BONUS : POWERUP_LAST_PENALTY;
     }
 
     private boolean isZombiePriority(Entity entity) {
@@ -1397,12 +1399,12 @@ public class Aimbot extends Module {
         }
     }
 
-    /** The Aimbot's chat commands (.crits, .predict, .ypredict), registered by CommandManager. */
+    /** Gun Aimbot's chat commands (.crits, .predict, .ypredict), registered by CommandManager. */
     public static List<Command> createCommands() {
         List<Command> list = new ArrayList<>();
-        list.add(new Aimbot.CritsCommand());
-        list.add(new Aimbot.PredictCommand());
-        list.add(new Aimbot.YPredictCommand());
+        list.add(new GunAimbot.CritsCommand());
+        list.add(new GunAimbot.PredictCommand());
+        list.add(new GunAimbot.YPredictCommand());
         return list;
     }
 
@@ -1432,7 +1434,7 @@ public class Aimbot extends Module {
             dY = 0.0;
         }
 
-        Aimbot.Dim dim = getDims((LivingEntity) entity);
+        GunAimbot.Dim dim = getDims((LivingEntity) entity);
         Box customBB = new Box(
                 entity.x - dim.w / 2.0,
                 entity.y,
@@ -1565,25 +1567,25 @@ public class Aimbot extends Module {
         public void execute(CommandInput input) {
             String[] args = input.getArguments();
             if (args.length == 0) {
-                double cur = Aimbot.getCritsActive();
-                Utils.sendRawMessage("§a[Aimbot] Crits is §e" + Aimbot.fmt3(cur));
+                double cur = GunAimbot.getCritsActive();
+                Utils.sendRawMessage("§a[Gun Aimbot] Crits is §e" + GunAimbot.fmt3(cur));
             } else {
                 try {
                     double v = MathHelper.clamp(Double.parseDouble(args[0]), CRITS_EXT_MIN, CRITS_EXT_MAX);
                     if (v >= CRITS_MIN && v <= CRITS_MAX) {
-                        Aimbot.setGuiCritsSlider(v);
-                        Aimbot.critsOverrideActive = false;
-                        Aimbot.critsOverrideValue = 0.0;
+                        GunAimbot.setGuiCritsSlider(v);
+                        GunAimbot.critsOverrideActive = false;
+                        GunAimbot.critsOverrideValue = 0.0;
                     } else {
                         double nearestGui = v < CRITS_MIN ? CRITS_MIN : CRITS_MAX;
-                        Aimbot.setGuiCritsSlider(nearestGui);
-                        Aimbot.critsOverrideActive = true;
-                        Aimbot.critsOverrideValue = v;
+                        GunAimbot.setGuiCritsSlider(nearestGui);
+                        GunAimbot.critsOverrideActive = true;
+                        GunAimbot.critsOverrideValue = v;
                     }
 
-                    Utils.sendRawMessage("§a[Aimbot] Crits set to §e" + Aimbot.fmt3(v));
+                    Utils.sendRawMessage("§a[Gun Aimbot] Crits set to §e" + GunAimbot.fmt3(v));
                 } catch (NumberFormatException ex) {
-                    Utils.sendRawMessage("§c[Aimbot] Invalid number. Usage: §f" + this.usage());
+                    Utils.sendRawMessage("§c[Gun Aimbot] Invalid number. Usage: §f" + this.usage());
                 }
             }
         }
@@ -1607,27 +1609,27 @@ public class Aimbot extends Module {
         @SubscribeEvent
         public void onChat(ClientChatReceivedEvent e) {
             if (e != null && e.message != null) {
-                String norm = Aimbot.normalizeChat(e.message.getString());
+                String norm = GunAimbot.normalizeChat(e.message.getString());
                 boolean isRed = this.isRedColored(e.message);
-                if (Aimbot.autoInsta != null
-                        && Aimbot.autoInsta.isToggled()
+                if (GunAimbot.autoInsta != null
+                        && GunAimbot.autoInsta.isToggled()
                         && (norm.contains("activated insta kill") || norm.contains("insta kill activated"))
                         && isRed) {
-                    Aimbot.independentInstaState = true;
-                    Aimbot.independentInstaDisableTime = System.currentTimeMillis() + CHAT_INSTA_AUTO_DISABLE_MS;
-                    if (Aimbot.this.isEnabled()) {
-                        Aimbot.trySetBoolean(Aimbot.insta, true);
-                        Utils.sendRawMessage("§a[Aimbot] Insta Enabled");
+                    GunAimbot.independentInstaState = true;
+                    GunAimbot.independentInstaDisableTime = System.currentTimeMillis() + CHAT_INSTA_AUTO_DISABLE_MS;
+                    if (GunAimbot.this.isEnabled()) {
+                        GunAimbot.trySetBoolean(GunAimbot.insta, true);
+                        Utils.sendRawMessage("§a[Gun Aimbot] Insta Enabled");
                     }
                 }
 
-                if (Aimbot.bbr1 != null
-                        && Aimbot.bbr1.isToggled()
+                if (GunAimbot.bbr1 != null
+                        && GunAimbot.bbr1.isToggled()
                         && norm.contains("fight with your teammates")
                         && isRed) {
                     long now = System.currentTimeMillis();
-                    Aimbot.bbr1EnableAtMs = now + BBR1_DELAY_MS;
-                    Aimbot.bbr1DisableAtMs = Aimbot.bbr1EnableAtMs + BBR1_WINDOW_MS;
+                    GunAimbot.bbr1EnableAtMs = now + BBR1_DELAY_MS;
+                    GunAimbot.bbr1DisableAtMs = GunAimbot.bbr1EnableAtMs + BBR1_WINDOW_MS;
                 }
             }
         }
@@ -1666,40 +1668,40 @@ public class Aimbot extends Module {
         @SubscribeEvent
         public void onClientTick(ClientTickEvent e) {
             long now = System.currentTimeMillis();
-            if (Aimbot.independentInstaState
-                    && Aimbot.independentInstaDisableTime >= 0L
-                    && now >= Aimbot.independentInstaDisableTime) {
-                Aimbot.independentInstaState = false;
-                Aimbot.independentInstaDisableTime = -1L;
-                if (Aimbot.this.isEnabled()) {
-                    Aimbot.trySetBoolean(Aimbot.insta, false);
-                    Utils.sendRawMessage("§c[Aimbot] Insta Disabled");
+            if (GunAimbot.independentInstaState
+                    && GunAimbot.independentInstaDisableTime >= 0L
+                    && now >= GunAimbot.independentInstaDisableTime) {
+                GunAimbot.independentInstaState = false;
+                GunAimbot.independentInstaDisableTime = -1L;
+                if (GunAimbot.this.isEnabled()) {
+                    GunAimbot.trySetBoolean(GunAimbot.insta, false);
+                    Utils.sendRawMessage("§c[Gun Aimbot] Insta Disabled");
                 }
             }
 
-            if (Aimbot.bbr1EnableAtMs > 0L && now >= Aimbot.bbr1EnableAtMs) {
-                Aimbot.independentInstaState = true;
-                Aimbot.bbr1EnableAtMs = -1L;
-                if (Aimbot.this.isEnabled()) {
-                    Aimbot.trySetBoolean(Aimbot.insta, true);
-                    Utils.sendRawMessage("§a[Aimbot] Insta Enabled");
+            if (GunAimbot.bbr1EnableAtMs > 0L && now >= GunAimbot.bbr1EnableAtMs) {
+                GunAimbot.independentInstaState = true;
+                GunAimbot.bbr1EnableAtMs = -1L;
+                if (GunAimbot.this.isEnabled()) {
+                    GunAimbot.trySetBoolean(GunAimbot.insta, true);
+                    Utils.sendRawMessage("§a[Gun Aimbot] Insta Enabled");
                 }
             }
 
-            if (Aimbot.bbr1DisableAtMs > 0L && now >= Aimbot.bbr1DisableAtMs) {
-                Aimbot.independentInstaState = false;
-                Aimbot.bbr1DisableAtMs = -1L;
-                if (Aimbot.this.isEnabled()) {
-                    Aimbot.trySetBoolean(Aimbot.insta, false);
-                    Utils.sendRawMessage("§c[Aimbot] Insta Disabled");
+            if (GunAimbot.bbr1DisableAtMs > 0L && now >= GunAimbot.bbr1DisableAtMs) {
+                GunAimbot.independentInstaState = false;
+                GunAimbot.bbr1DisableAtMs = -1L;
+                if (GunAimbot.this.isEnabled()) {
+                    GunAimbot.trySetBoolean(GunAimbot.insta, false);
+                    Utils.sendRawMessage("§c[Gun Aimbot] Insta Disabled");
                 }
             }
 
-            if (Aimbot.this.isEnabled()) {
-                if (Aimbot.independentInstaState && Aimbot.insta != null && !Aimbot.insta.isToggled()) {
-                    Aimbot.trySetBoolean(Aimbot.insta, true);
-                } else if (!Aimbot.independentInstaState && Aimbot.insta != null && Aimbot.insta.isToggled()) {
-                    Aimbot.trySetBoolean(Aimbot.insta, false);
+            if (GunAimbot.this.isEnabled()) {
+                if (GunAimbot.independentInstaState && GunAimbot.insta != null && !GunAimbot.insta.isToggled()) {
+                    GunAimbot.trySetBoolean(GunAimbot.insta, true);
+                } else if (!GunAimbot.independentInstaState && GunAimbot.insta != null && GunAimbot.insta.isToggled()) {
+                    GunAimbot.trySetBoolean(GunAimbot.insta, false);
                 }
             }
         }
@@ -1717,20 +1719,20 @@ public class Aimbot extends Module {
         @Override
         public void execute(CommandInput input) {
             String[] args = input.getArguments();
-            if (Aimbot.predict != null) {
+            if (GunAimbot.predict != null) {
                 if (args.length == 0) {
-                    Utils.sendRawMessage("§a[Aimbot] Predict is §e" + Aimbot.fmt3(Aimbot.getPredictActive()));
+                    Utils.sendRawMessage("§a[Gun Aimbot] Predict is §e" + GunAimbot.fmt3(GunAimbot.getPredictActive()));
                 } else {
                     try {
                         double v = MathHelper.clamp(Double.parseDouble(args[0]), 0.0, 10.0);
-                        Aimbot.trySetSlider(Aimbot.predict, v);
-                        Aimbot.guiPredictLockTicks = 2;
-                        Aimbot.lastGuiPredictValue = Aimbot.predict.getInput();
-                        Aimbot.predictOverrideActive = true;
-                        Aimbot.predictOverrideValue = v;
-                        Utils.sendRawMessage("§a[Aimbot] Predict set to §e" + Aimbot.fmt3(v));
+                        GunAimbot.trySetSlider(GunAimbot.predict, v);
+                        GunAimbot.guiPredictLockTicks = 2;
+                        GunAimbot.lastGuiPredictValue = GunAimbot.predict.getInput();
+                        GunAimbot.predictOverrideActive = true;
+                        GunAimbot.predictOverrideValue = v;
+                        Utils.sendRawMessage("§a[Gun Aimbot] Predict set to §e" + GunAimbot.fmt3(v));
                     } catch (NumberFormatException ex) {
-                        Utils.sendRawMessage("§c[Aimbot] Invalid number. Usage: §f" + this.usage());
+                        Utils.sendRawMessage("§c[Gun Aimbot] Invalid number. Usage: §f" + this.usage());
                     }
                 }
             }
@@ -1787,20 +1789,21 @@ public class Aimbot extends Module {
         @Override
         public void execute(CommandInput input) {
             String[] args = input.getArguments();
-            if (Aimbot.yPredict != null) {
+            if (GunAimbot.yPredict != null) {
                 if (args.length == 0) {
-                    Utils.sendRawMessage("§a[Aimbot] YPredict is §e" + Aimbot.fmt3(Aimbot.getYPredictActive()));
+                    Utils.sendRawMessage(
+                            "§a[Gun Aimbot] YPredict is §e" + GunAimbot.fmt3(GunAimbot.getYPredictActive()));
                 } else {
                     try {
                         double v = MathHelper.clamp(Double.parseDouble(args[0]), 0.0, 10.0);
-                        Aimbot.trySetSlider(Aimbot.yPredict, v);
-                        Aimbot.guiYPredictLockTicks = 2;
-                        Aimbot.lastGuiYPredictValue = Aimbot.yPredict.getInput();
-                        Aimbot.yPredictOverrideActive = true;
-                        Aimbot.yPredictOverrideValue = v;
-                        Utils.sendRawMessage("§a[Aimbot] YPredict set to §e" + Aimbot.fmt3(v));
+                        GunAimbot.trySetSlider(GunAimbot.yPredict, v);
+                        GunAimbot.guiYPredictLockTicks = 2;
+                        GunAimbot.lastGuiYPredictValue = GunAimbot.yPredict.getInput();
+                        GunAimbot.yPredictOverrideActive = true;
+                        GunAimbot.yPredictOverrideValue = v;
+                        Utils.sendRawMessage("§a[Gun Aimbot] YPredict set to §e" + GunAimbot.fmt3(v));
                     } catch (NumberFormatException ex) {
-                        Utils.sendRawMessage("§c[Aimbot] Invalid number. Usage: §f" + this.usage());
+                        Utils.sendRawMessage("§c[Gun Aimbot] Invalid number. Usage: §f" + this.usage());
                     }
                 }
             }

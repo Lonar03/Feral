@@ -84,8 +84,8 @@ public class CommandManager {
         this.register(new SetBuildLimit(true));
         this.register(new SetSpeed());
         this.register(new SetVelocity());
-        // Zombies Aimbot: .crits, .predict, .ypredict
-        for (Command command : pool.party.feral.module.impl.zombies.Aimbot.createCommands()) {
+        // Gun Aimbot: .crits, .predict, .ypredict
+        for (Command command : pool.party.feral.module.impl.zombies.GunAimbot.createCommands()) {
             this.register(command);
         }
         // Five Player Lobby (Quintet): .quintet arm|kick|disarm

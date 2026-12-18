@@ -71,6 +71,10 @@ final class RavenProfileCompat {
         switch (moduleName) {
             case "Auto Drain":
                 return "Water Drain";
+            case "Auto Aim":
+                return "Projectile Aimbot";
+            case "Aimbot":
+                return "Gun Aimbot";
             case "Anti Shuffle":
                 // Renamed to Unscramble (other)
                 return "Unscramble";

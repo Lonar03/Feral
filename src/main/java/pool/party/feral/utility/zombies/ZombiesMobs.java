@@ -35,12 +35,12 @@ public final class ZombiesMobs {
     public static final Color COLOR_POWERUP_ENSURED = new Color(128, 0, 0);
     public static final Color COLOR_POWERUP_PREDICT = new Color(255, 92, 92);
     public static final Color COLOR_BAD_HEADSHOT = new Color(0, 255, 0);
-    /** Mobs the Zombies Aimbot can only shoot through the bad headshot mob (no headshot counts). */
+    /** Mobs Gun Aimbot can only shoot through the bad headshot mob (no headshot counts). */
     public static final Color COLOR_BAD_HEADSHOT_LINE = Color.YELLOW;
 
     private static Set<Integer> badHsLine = Collections.emptySet();
 
-    /** Set by the Zombies Aimbot on each scan; {@code null} clears it. */
+    /** Set by Gun Aimbot on each scan; {@code null} clears it. */
     public static void setBadHsLine(Set<Integer> ids) {
         badHsLine = ids == null ? Collections.<Integer>emptySet() : ids;
     }
@@ -127,7 +127,7 @@ public final class ZombiesMobs {
 
     /**
      * Bosses (nametagged, wither, Herobrine), geared zombies and O1s: the mobs drawn in red and
-     * targeted first by Aimbot's "Bosses first".
+     * targeted first by Gun Aimbot's "Bosses first".
      */
     public static boolean isSpecialRedEntity(Entity entity) {
         if (!(entity instanceof LivingEntity)) {

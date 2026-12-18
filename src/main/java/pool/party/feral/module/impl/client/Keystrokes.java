@@ -154,7 +154,7 @@ public class Keystrokes extends Module {
 
     /**
      * Keys a module holds without touching the key binding: movement it adds to your input (WASD, jump, sneak)
-     * and items it keeps in use (AutoAim drawing a bow, autoblock) for the use key.
+     * and items it keeps in use (ProjectileAimbot drawing a bow, autoblock) for the use key.
      */
     private boolean isModuleHeld(int keyCode) {
         if (mc.player == null) {

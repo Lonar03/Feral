@@ -20,7 +20,6 @@ import pool.party.feral.module.impl.client.Relationships;
 import pool.party.feral.module.impl.client.Settings;
 import pool.party.feral.module.impl.combat.AimAssist;
 import pool.party.feral.module.impl.combat.AntiKnockback;
-import pool.party.feral.module.impl.combat.AutoAim;
 import pool.party.feral.module.impl.combat.AutoBlockAdjust;
 import pool.party.feral.module.impl.combat.AutoClicker;
 import pool.party.feral.module.impl.combat.Autoblock;
@@ -32,6 +31,7 @@ import pool.party.feral.module.impl.combat.JumpReset;
 import pool.party.feral.module.impl.combat.KillAura;
 import pool.party.feral.module.impl.combat.KnockbackDelay;
 import pool.party.feral.module.impl.combat.Piercing;
+import pool.party.feral.module.impl.combat.ProjectileAimbot;
 import pool.party.feral.module.impl.combat.RawInput;
 import pool.party.feral.module.impl.combat.Reach;
 import pool.party.feral.module.impl.combat.Reduce;
@@ -164,13 +164,13 @@ import pool.party.feral.module.impl.render.Xray;
 import pool.party.feral.module.impl.world.AntiBot;
 import pool.party.feral.module.impl.world.GhostBlock;
 import pool.party.feral.module.impl.world.Weather;
-import pool.party.feral.module.impl.zombies.Aimbot;
 import pool.party.feral.module.impl.zombies.AutoWrath;
 import pool.party.feral.module.impl.zombies.BossTracker;
 import pool.party.feral.module.impl.zombies.EasterEggs;
 import pool.party.feral.module.impl.zombies.EasyRevive;
 import pool.party.feral.module.impl.zombies.FivePlayerLobby;
 import pool.party.feral.module.impl.zombies.GBMap;
+import pool.party.feral.module.impl.zombies.GunAimbot;
 import pool.party.feral.module.impl.zombies.NoReload;
 import pool.party.feral.module.impl.zombies.QuickSwitch;
 import pool.party.feral.script.Manager;
@@ -191,7 +191,7 @@ public class ModuleManager {
     public static AntiFireball antiFireball;
     public static AntiVoid antiVoid;
     public static AutoToss autoToss;
-    public static AutoAim autoAim;
+    public static ProjectileAimbot projectileAimbot;
     public static BedAura bedAura;
     public static BedDefense bedDefense;
     public static WaterHelper waterHelper;
@@ -205,7 +205,7 @@ public class ModuleManager {
     public static IgnoreBlock ignoreBlock;
     public static KeepInventory keepInventory;
     public static GhostBlock ghostBlock;
-    public static Aimbot aimbot;
+    public static GunAimbot gunAimbot;
     public static AutoWrath autoWrath;
     public static BossTracker bossTracker;
     public static EasyRevive easyRevive;
@@ -282,7 +282,7 @@ public class ModuleManager {
         }
 
         this.addModule(aimAssist = new AimAssist());
-        this.addModule(autoAim = new AutoAim());
+        this.addModule(projectileAimbot = new ProjectileAimbot());
         this.addModule(antiKnockback = new AntiKnockback());
         this.addModule(autoClicker = new AutoClicker());
         this.addModule(new Autoblock());
@@ -430,7 +430,7 @@ public class ModuleManager {
         this.addModule(keepInventory = new KeepInventory());
         this.addModule(ghostBlock = new GhostBlock());
         this.addModule(new pool.party.feral.module.impl.client.Keystrokes());
-        this.addModule(aimbot = new Aimbot());
+        this.addModule(gunAimbot = new GunAimbot());
         this.addModule(autoWrath = new AutoWrath());
         this.addModule(bossTracker = new BossTracker());
         this.addModule(easyRevive = new EasyRevive());

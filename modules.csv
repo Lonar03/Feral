@@ -14,7 +14,7 @@ Require mouse [on]: Only aims while left mouse is held
 Ignore teammates [on]: Skips players on your team
 Stop when breaking [off]: Pauses while you mine a block, after Hover delay [100 ms]
 Weapon only [off]: Only while holding a sword/axe","Original smoothing is the reference, don't change it. KillAura target takes priority; paused while BedAura mines."
-Combat,Auto Aim,"Aims your bow and fishing rod for you: predicts where the target will be when the projectile lands (movement, jumps, ping, terrain). Hold right click with a bow and it aims silently and releases by itself once the shot should hit, also lobbed over cover. Machine Gun Bow (a bow named that): hold right click and it fires instant shots by itself when they should hit, at most every 0.5 s. Rod: casts when it should hit and reels in on a hit",High,"Silent rotations while your camera looks elsewhere, turning up to 40 degrees per tick (60 in Close Range). Releasing exactly when the shot lines up and unusually high accuracy, also on targets behind cover. Automatic rod: instant swap, cast and swap back every time. Auto Ping sends a chat command to measure your ping when the tab list hides it","Weapons > Bow [on] / Rod [on]: What it aims
+Combat,Projectile Aimbot,"Aims your bow and fishing rod for you: predicts where the target will be when the projectile lands (movement, jumps, ping, terrain). Hold right click with a bow and it aims silently and releases by itself once the shot should hit, also lobbed over cover. Machine Gun Bow (a bow named that): hold right click and it fires instant shots by itself when they should hit, at most every 0.5 s. Rod: casts when it should hit and reels in on a hit",High,"Silent rotations while your camera looks elsewhere, turning up to 40 degrees per tick (60 in Close Range). Releasing exactly when the shot lines up and unusually high accuracy, also on targets behind cover. Automatic rod: instant swap, cast and swap back every time. Auto Ping sends a chat command to measure your ping when the tab list hides it","Weapons > Bow [on] / Rod [on]: What it aims
 FOV [8 degrees, 1-360]: Max angle between your crosshair and the target
 Range [80 blocks]: Max distance to a target
 Auto Ping [on]: When the tab list hides real pings (everyone shows the same value), measures your ping with a chat command
@@ -112,7 +112,7 @@ Rotation mode [Silent]: Silent = only server rotation changes, Lock view = turns
 Speed [10]: Rotation speed toward the target
 Sort mode [Distance]: Distance / Health / Hurt time / Yaw (smallest turn)
 Switch delay [200 ms] / Targets [3]: Cycles between up to N targets, switching every delay
-Target invis [on] / Attack mobs [off]: In a Zombies game every hostile mob (monsters, slimes, ghasts, wither boss, golems, wolves, like Zombies Aimbot). Elsewhere hostile mobs (incl. slimes, magma cubes, ghasts; not withers/snow golems), Bed Wars silverfish and iron golems not on your team, the Ender Dragon during a Bed Wars game (aims at and hits its body part; can't tell your team's dragon apart), and neutral mobs only when angry: pigmen (anger speed modifier + you hit one nearby or it's coming at you), endermen/wolves (synced angry flag), spiders (in the dark, or hit/coming at you in daylight), iron golems outside Bed Wars (you hit it or it's coming at you)
+Target invis [on] / Attack mobs [off]: In a Zombies game every hostile mob (monsters, slimes, ghasts, wither boss, golems, wolves, like Gun Aimbot). Elsewhere hostile mobs (incl. slimes, magma cubes, ghasts; not withers/snow golems), Bed Wars silverfish and iron golems not on your team, the Ender Dragon during a Bed Wars game (aims at and hits its body part; can't tell your team's dragon apart), and neutral mobs only when angry: pigmen (anger speed modifier + you hit one nearby or it's coming at you), endermen/wolves (synced angry flag), spiders (in the dark, or hit/coming at you in daylight), iron golems outside Bed Wars (you hit it or it's coming at you)
 Hit through walls / Hit through entities [off]: Allows attacking with the ray blocked (server raytrace flags through walls)
 Disable in inventory [on] / Disable while mining [off] / Disable while using [on] / Disable while blocking [on] / Weapon only [off] / Require mouse down [off]: Pause conditions
 Ignore teammates [on]
@@ -616,7 +616,7 @@ Result > Fireball explosion / Held TNT / Lit TNT / Pearl landing [on]: Blocks th
 Result > Rules [Auto]: Bed Wars rules (glass blast-proof, end stone safe from fireballs, beds never break, only placed blocks break), Vanilla, or Auto (Bed Wars rules in Bed Wars)
 Result > Placed blocks only [on]: With Bed Wars rules, only blocks placed after you loaded the area count as breakable (map blocks don't break on Hypixel)
 Result > Fireball power [2] / TNT power [4]: Explosion strength used for the prediction (Hypixel fireballs are 2)
-Result > Breaks / Might break / Landing colors","Uses Auto Aim's silent rotations, and hides its own bow line while Auto Aim draws one. Throws have vanilla's random spread (also on Hypixel), so the held pearl line can't be exact on close calls; the thrown pearl's landing is. Result uses vanilla 1.8's explosion rays; bridge egg line stops after ~39 blocks of flight in Bed Wars (Hypixel removes the egg then)"
+Result > Breaks / Might break / Landing colors","Uses Projectile Aimbot's silent rotations, and hides its own bow line while Projectile Aimbot draws one. Throws have vanilla's random spread (also on Hypixel), so the held pearl line can't be exact on close calls; the thrown pearl's landing is. Result uses vanilla 1.8's explosion rays; bridge egg line stops after ~39 blocks of flight in Bed Wars (Hypixel removes the egg then)"
 Render,Xray,Highlights chosen ores/blocks near you through walls,Low,Client-side; only suspicious mining paths show. Hypixel obfuscates ores in many modes (fake ores),"Range [20] / Rate [0.5 s]: Scan radius and how often it rescans
 Coal / Diamond / Emerald / Gold / Iron / Lapis / Obsidian / Redstone / Spawner [all on]",
 World,Anti Bot,Marks Watchdog bots and NPCs as bots so combat/render modules ignore them,OK,Not a cheat,"Delay (spawn) [off, 0.5-15 s]: Players that just joined the world count as bots for this long
@@ -685,7 +685,7 @@ Delay after breaking [3 ticks] / Delay after placing [1 tick]
 Range [5]: Reach to the control point blocks
 Only visible [on]: Only blocks you can see
 Only while middle clicking [on]: Only works while you hold middle mouse",
-Zombies,Aimbot,"Zombies gun aimbot: aims at the best zombie (crit height, movement prediction, wallshots). PvP toggle aims at real players instead with packet-based movement prediction",Med,Rotation checks (snaps/perfect tracking); Zombies is looser than PvP modes. Instant aim (Insta) is a pure snap,"Hold RMB [on]: Only aims while you hold right click (shoot)
+Zombies,Gun Aimbot,"Zombies gun aimbot: aims at the best zombie (crit height, movement prediction, wallshots). PvP toggle aims at real players instead with packet-based movement prediction",Med,Rotation checks (snaps/perfect tracking); Zombies is looser than PvP modes. Instant aim (Insta) is a pure snap,"Hold RMB [on]: Only aims while you hold right click (shoot)
 Baby wolf [off]: Also aims at baby wolves (Bad Blood pups); Wolf BB only [off] = only on Bad Blood
 Insta kill flick [on]: When an Insta Kill powerup activates, aim snaps instantly for its duration
 BBR1 [off]: Bad Blood round 1: switches to instant flick for a short window after the ""fight with your teammates"" message
@@ -834,7 +834,7 @@ Minimum fall distance [3] (Packet A, Packet B)
 Disable adventure [off] / Ignore void [on]",
 Combat,Reduce,Changes how much your own speed drops when you hit someone (vanilla: 40% lost),High,Prediction (Grim Simulation / Hypixel): the server knows how much a sprint hit slows you,"Attack reduction % [60, 60-100]: Percent of your speed you lose on a hit (lower knockback when trading hits)
 Chance [100%]: How often it applies, otherwise vanilla",Overrides Keep Sprint.
-Combat,RodAimbot,"When you throw a fishing rod, silently aims it at a player in range",Med,Rotation checks (silent snap on the throw),"FOV [180] / Distance [6]: Which players it aims at
+Combat,Rod Aimbot,"When you throw a fishing rod, silently aims it at a player in range",Med,Rotation checks (silent snap on the throw),"FOV [180] / Distance [6]: Which players it aims at
 Predicted ticks [5]: Leads moving targets by this much
 Aim invis [off] / Ignore teammates [off]",
 Movement,Speed,Moves you faster on the ground,Dead,Prediction (Grim Simulation / Hypixel): faster than vanilla movement,"Speed [Vanilla]: Vanilla (multiplier) or Float (fixed speeds with a small height offset)

@@ -657,7 +657,7 @@ public class KillAura extends Module {
     }
 
     /**
-     * In a Zombies game every hostile mob is a target, like Zombies Aimbot (which also aims at these). Outside Zombies
+     * In a Zombies game every hostile mob is a target, like Gun Aimbot (which also aims at these). Outside Zombies
      * {@link HostileMobs} decides.
      */
     private static boolean isZombiesTarget(Entity entity) {

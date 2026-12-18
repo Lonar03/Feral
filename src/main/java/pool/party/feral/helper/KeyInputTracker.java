@@ -30,7 +30,7 @@ import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
  * <ul>
  *   <li><b>All</b> (what the server gets): keyboard keys from every {@code KeyBinding.onTick} call (real presses
  *       and modules pressing keys); left/right clicks and hotbar keys from the swing, place/use and slot packets
- *       actually sent, so silent modules (Clutch, AutoAim, KillAura...) show up however they click.</li>
+ *       actually sent, so silent modules (Clutch, ProjectileAimbot, KillAura...) show up however they click.</li>
  *   <li><b>Physical</b>: only real LWJGL key/mouse events (what a normal keystrokes mod sees).</li>
  * </ul>
  * Key codes use the vanilla convention: mouse button {@code b} is {@code b - 100}.

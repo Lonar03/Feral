@@ -62,7 +62,7 @@ import pool.party.feral.utility.Theme;
 import pool.party.feral.utility.Utils;
 
 /** Predictive bow and fishing-rod aim ported from Hard. */
-public final class AutoAim extends Module {
+public final class ProjectileAimbot extends Module {
     private static final int FULL_DRAW = 20;
     private static final int CLOSE_DRAW = 8;
     private static final long MACHINE_GUN_INTERVAL_NANOS = 500_000_000L;
@@ -129,8 +129,8 @@ public final class AutoAim extends Module {
     private long lastRenderNanos;
     private Vec3d previewPosition, previewAim;
 
-    public AutoAim() {
-        super("Auto Aim", category.combat);
+    public ProjectileAimbot() {
+        super("Projectile Aimbot", category.combat);
         for (Setting setting : new Setting[] {
             weapons,
             bow,
@@ -757,7 +757,7 @@ public final class AutoAim extends Module {
     }
 
     private static int findRodSlot() {
-        return Utils.findHotbarSlot(AutoAim::isRod);
+        return Utils.findHotbarSlot(ProjectileAimbot::isRod);
     }
 
     private int findSwordForRod(boolean hasRod) {

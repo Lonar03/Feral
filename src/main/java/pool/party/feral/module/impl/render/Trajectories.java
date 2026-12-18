@@ -31,7 +31,7 @@ import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.mixin.impl.accessor.IAccessorEntityPlayerSP;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
-import pool.party.feral.module.impl.combat.AutoAim;
+import pool.party.feral.module.impl.combat.ProjectileAimbot;
 import pool.party.feral.module.impl.world.AntiBot;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.ColorSetting;
@@ -678,9 +678,11 @@ public class Trajectories extends Module {
             PlayerEntity player = mc.player;
             float partialTicks = e.partialTicks;
             ItemStack heldStack = this.getHeldProjectile(player);
-            AutoAim autoAim = ModuleManager.autoAim;
-            if (heldStack != null && heldStack.getItem() == Items.BOW && autoAim != null && autoAim.hasBowPath())
-                return;
+            ProjectileAimbot projectileAimbot = ModuleManager.projectileAimbot;
+            if (heldStack != null
+                    && heldStack.getItem() == Items.BOW
+                    && projectileAimbot != null
+                    && projectileAimbot.hasBowPath()) return;
             if (!this.onlyWhenHolding.isToggled() || heldStack != null) {
                 if (heldStack != null) {
                     Item item = heldStack.getItem();
@@ -695,7 +697,8 @@ public class Trajectories extends Module {
                                 || !this.disableUnchargedBow.isToggled()
                                 || player.hasItemInUse() && !(velocity < 0.1)) {
                             RotationHelper rotations = RotationHelper.get();
-                            boolean silent = autoAim != null && autoAim.hasSilentAim() && rotations.isActive();
+                            boolean silent =
+                                    projectileAimbot != null && projectileAimbot.hasSilentAim() && rotations.isActive();
                             Float silentYaw = silent ? rotations.getServerYaw() : null;
                             Float silentPitch = silent ? rotations.getServerPitch() : null;
                             // The use packet goes out before the next movement packet, so the server throws from

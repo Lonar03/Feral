@@ -23,7 +23,7 @@ public class RodAimbot extends Module {
     private PlayerEntity entity;
 
     public RodAimbot() {
-        super("RodAimbot", Module.category.combat, 0);
+        super("Rod Aimbot", Module.category.combat, 0);
         this.registerSetting(this.fov = new SliderSetting("FOV", 180.0, 30.0, 360.0, 4.0));
         this.registerSetting(this.predicatedTicks = new SliderSetting("Predicted ticks", 5.0, 0.0, 20.0, 1.0));
         this.registerSetting(this.distance = new SliderSetting("Distance", 6.0, 3.0, 30.0, 0.5));
