@@ -26,7 +26,6 @@ import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.HitResult;
 import org.lwjgl.opengl.GL11;
-import pool.party.feral.event.PreExplosionPacketEvent;
 import pool.party.feral.event.ReceivePacketEvent;
 import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.mixin.impl.accessor.IAccessorEntityPlayerSP;
@@ -41,7 +40,6 @@ import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockUtils;
 import pool.party.feral.utility.ExplosionPredictor;
-import pool.party.feral.utility.FireballSImulator;
 import pool.party.feral.utility.OverlayEntityScans;
 import pool.party.feral.utility.ProjectileTrajectoryRenderer;
 import pool.party.feral.utility.RenderUtils;
@@ -112,9 +110,6 @@ public class Trajectories extends Module {
     private final ColorSetting breaksColor;
     private final ColorSetting mightBreakColor;
     private final ColorSetting pearlLandingColor;
-    // TEMPORARY: remove with TrajectoriesDebug once the Result option is tuned.
-    private final ButtonSetting debugLog;
-    private final TrajectoriesDebug debug = new TrajectoriesDebug(this);
     private final ProjectileTrajectoryRenderer projectileRenderer = new ProjectileTrajectoryRenderer();
     private final ExplosionPredictor explosionPredictor = new ExplosionPredictor();
     private static final int RULES_AUTO = 0;
@@ -199,7 +194,6 @@ public class Trajectories extends Module {
         this.registerSetting(this.breaksColor = new ColorSetting(this.resultGroup, "Breaks", 255, 40, 40));
         this.registerSetting(this.mightBreakColor = new ColorSetting(this.resultGroup, "Might break", 255, 170, 0));
         this.registerSetting(this.pearlLandingColor = new ColorSetting(this.resultGroup, "Landing", 210, 0, 255));
-        this.registerSetting(this.debugLog = new ButtonSetting(this.resultGroup, "Debug log (temporary)", false));
         this.liteModule = true;
     }
 
@@ -213,7 +207,6 @@ public class Trajectories extends Module {
     public void onDisable() {
         this.projectileRenderer.clear();
         this.explosionPredictor.clear();
-        this.debug.clear();
     }
 
     @ForgeEvents.SubscribeEvent
@@ -225,17 +218,6 @@ public class Trajectories extends Module {
         this.projectileRenderer.onPacket(event.getPacket());
 
         this.explosionPredictor.onPacket(event.getPacket());
-        if (this.debugLog.isToggled()) {
-            this.debug.onPacket(event.getPacket());
-        }
-    }
-
-    @ForgeEvents.SubscribeEvent
-    public void onExplosion(PreExplosionPacketEvent event) {
-        // handleExplosion also runs on the network thread first, before it's queued for the main thread.
-        if (this.debugLog.isToggled() && mc.isOnSameThread()) {
-            this.debug.onExplosion(event.packet);
-        }
     }
 
     @ForgeEvents.SubscribeEvent
@@ -245,9 +227,6 @@ public class Trajectories extends Module {
             this.explosionPredictor.tick();
             if (this.pearlMissWarning.isToggled() && Utils.nullCheck() && mc.world != null) {
                 this.checkOwnPearls();
-            }
-            if (this.debugLog.isToggled()) {
-                this.debug.tick();
             }
         }
     }
@@ -1063,63 +1042,6 @@ public class Trajectories extends Module {
         return this.resultRules.is(RULES_AUTO)
                 ? Utils.sidebarTitleContainsBedWars()
                 : this.resultRules.is(RULES_BED_WARS);
-    }
-
-    // TEMPORARY hooks for TrajectoriesDebug.
-    TrajectoriesDebug.Prediction debugFireball(FireballEntity fireball) {
-        FireballSImulator.Result result =
-                FireballSImulator.simulate(fireball, this.projectileRenderer.fireballAcceleration(fireball));
-        if (result.getExplosionPosition() == null) {
-            return null;
-        }
-
-        String hit = result.hitEntity()
-                ? "entity " + result.getHitEntity().getClass().getSimpleName() + " "
-                        + result.getHitEntity().getName()
-                : result.hitBlock()
-                        ? "block " + mc.world.getBlockState(result.getHitBlockPos()) + " at " + result.getHitBlockPos()
-                        : "nothing";
-        return new TrajectoriesDebug.Prediction(
-                this.debugPredictAt(result.getExplosionPosition(), (float) this.fireballPower.getInput(), true),
-                result.getSimulatedTicks(),
-                hit);
-    }
-
-    TrajectoriesDebug.Prediction debugTnt(PrimedTntEntity tnt) {
-        boolean bedWars = Utils.sidebarTitleContainsBedWars();
-        Vec3d center = this.primedTntCenter(tnt, bedWars);
-        if (center == null) {
-            return null;
-        }
-
-        int fuse = bedWars ? tnt.fuseTimer - BEDWARS_TNT_FUSE_OFFSET : tnt.fuseTimer;
-        return new TrajectoriesDebug.Prediction(
-                this.debugPredictAt(center, (float) this.tntPower.getInput(), false), fuse, "fuse " + fuse);
-    }
-
-    Object[] debugPearl(EnderPearlEntity pearl) {
-        return this.projectileRenderer.predictPearlDebug(pearl, pearl.getThrower());
-    }
-
-    ExplosionPredictor.Result debugPredictAt(Vec3d center, float power, boolean fireball) {
-        boolean bedWarsRules = this.bedWarsRules();
-        return this.explosionPredictor.predict(
-                center,
-                power,
-                fireball ? ExplosionPredictor.Source.FIREBALL : ExplosionPredictor.Source.TNT,
-                bedWarsRules,
-                bedWarsRules && this.resultPlacedOnly.isToggled());
-    }
-
-    String debugRules() {
-        boolean bedWarsRules = this.bedWarsRules();
-        return (bedWarsRules ? "BedWars" : "Vanilla")
-                + (bedWarsRules && this.resultPlacedOnly.isToggled() ? "+placedOnly" : "") + " fireballPower="
-                + this.fireballPower.getInput() + " tntPower=" + this.tntPower.getInput();
-    }
-
-    boolean debugIsPlaced(BlockPos pos) {
-        return this.explosionPredictor.isPlaced(pos);
     }
 
     private void renderResults(ForgeEvents.RenderWorldLastEvent event) {

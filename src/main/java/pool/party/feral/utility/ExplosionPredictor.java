@@ -104,11 +104,6 @@ public final class ExplosionPredictor {
         }
     }
 
-    /** Whether a block update put a block here after the world loaded. */
-    public boolean isPlaced(BlockPos pos) {
-        return this.placedBlocks.contains(pos.toLong());
-    }
-
     public Result predict(Vec3d center, float power, Source source, boolean bedWarsRules, boolean placedOnly) {
         String key = source.ordinal() + ":" + power + ":" + bedWarsRules + ":" + placedOnly + ":"
                 + Math.round(center.x * 32.0) + ":" + Math.round(center.y * 32.0) + ":" + Math.round(center.z * 32.0);

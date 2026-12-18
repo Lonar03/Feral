@@ -180,11 +180,6 @@ public final class ProjectileTrajectoryRenderer {
         }
     }
 
-    /** The flight direction the server last gave this fireball (scaled to its acceleration), or null. */
-    public Vec3d fireballAcceleration(FireballEntity fireball) {
-        return this.fireballAccelerationOverrides.get(fireball);
-    }
-
     /**
      * Where a pearl puts you on Hypixel, from where it was at the start of the tick it hit something (checked against
      * 90 teleports in a replay): the centre of that block, feet one block above its bottom, or on top of a slab or snow
@@ -218,20 +213,6 @@ public final class ProjectileTrajectoryRenderer {
                 new ProjectileTrajectoryRenderer.ProjectileTrajectoryProps(
                         0.03, 0.99, 0.8, Math.max(pearl.width * 0.5, 0.125), pearl.width, pearl.height, false, 5);
         return this.predictProjectileTrajectory(pearl, props, mc.player).landingOrigin;
-    }
-
-    /**
-     * TEMPORARY (Trajectories debug log): the predicted teleport, the pearl's position the tick it hits, and the block
-     * and face it hits (null when none).
-     */
-    public Object[] predictPearlDebug(EnderPearlEntity pearl, Entity owner) {
-        ProjectileTrajectoryRenderer.ProjectileTrajectoryProps props =
-                new ProjectileTrajectoryRenderer.ProjectileTrajectoryProps(
-                        0.03, 0.99, 0.8, Math.max(pearl.width * 0.5, 0.125), pearl.width, pearl.height, false, 5);
-        ProjectileTrajectoryRenderer.TrajectoryPrediction prediction =
-                this.predictProjectileTrajectory(pearl, props, owner);
-        return new Object[] {prediction.landingOrigin, prediction.preImpact, prediction.hitBlockPos, prediction.hitFace
-        };
     }
 
     public void renderThrown(Entity entity, float partialTicks) {
