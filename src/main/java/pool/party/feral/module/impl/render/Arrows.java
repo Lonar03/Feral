@@ -145,12 +145,12 @@ public class Arrows extends Module {
 
     private static boolean inGame(BedTracker tracker) {
         String mode = LocrawHelper.getMode();
-        if (LocrawHelper.isLimbo()
-                || LocrawHelper.getLobbyName() != null
-                || "LOBBY".equalsIgnoreCase(mode)
-                || Utils.isLobby()) return false;
-        int bedWars = Utils.getBedwarsStatus();
+        if (LocrawHelper.isLimbo() || LocrawHelper.getLobbyName() != null || "LOBBY".equalsIgnoreCase(mode))
+            return false;
         List<String> sidebar = Utils.getSidebarLines();
+        boolean hypixel = Utils.isHypixel();
+        if (hypixel && Utils.hasLobbyId(sidebar)) return false;
+        int bedWars = Utils.getBedwarsStatus(sidebar);
         int skyWars = Utils.getSkyWarsStatus(sidebar);
         if (bedWars == 0 || bedWars == 1 || skyWars == 0 || skyWars == 1) return false;
         for (int i = 1; i < sidebar.size(); i++) {
@@ -163,7 +163,7 @@ public class Arrows extends Module {
                 || tracker != null
                 || mode != null
                 || LocrawHelper.getMap() != null
-                || !Utils.isHypixel();
+                || !hypixel;
     }
 
     private boolean canRender() {
@@ -204,8 +204,9 @@ public class Arrows extends Module {
         Entity viewer = mc.getCamera() == null ? mc.player : mc.getCamera();
         for (BedTracker.Threat threat : tracker.threats()) {
             if (threat.player == viewer) continue;
-            double distance = viewer.distanceTo(threat.player);
-            if (!threat.incoming && (mode == 1 || threat != closest && (mode != 0 || distance > range))) continue;
+            if (!threat.incoming
+                    && (mode == 1 || threat != closest && (mode != 0 || viewer.distanceTo(threat.player) > range)))
+                continue;
             int color = this.teamColor.isToggled() && threat.color != -1
                     ? threat.color
                     : this.renderEnemies.isToggled() ? ENEMY_COLOR : -1;

@@ -19,6 +19,7 @@ import pool.party.feral.module.setting.impl.ItemListSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.BlockCountHud;
+import pool.party.feral.utility.RenderInventory;
 import pool.party.feral.utility.Timer;
 import pool.party.feral.utility.Utils;
 
@@ -36,7 +37,8 @@ public class FastPlace extends Module {
     public ItemListSetting ignoredHeldItems;
     public ButtonSetting blockBlacklistToggle;
     public BlockListSetting blockBlacklist;
-    private final BlockCountHud blockCountHud = new BlockCountHud(mc, this::getTotalBlocks);
+    private final BlockCountHud blockCountHud = new BlockCountHud(
+            mc, () -> RenderInventory.countBlocks((slot, stack) -> placeable(stack) ? stack.size : 0));
     private long rightClickStartTime;
     private Timer fadeTimer;
     private Timer fadeInTimer;
@@ -157,13 +159,8 @@ public class FastPlace extends Module {
                     boolean fastPlaceEnabled = ModuleManager.fastPlace != null && ModuleManager.fastPlace.isEnabled();
                     boolean showBlockCountToggled =
                             fastPlaceEnabled && ModuleManager.fastPlace.showBlockCount.isToggled();
-                    ItemStack heldItem = mc.player.getDisplayItemInHand();
-                    boolean holdingPlaceableBlock = heldItem != null
-                            && heldItem.getItem() instanceof BlockItem
-                            && Utils.canBePlaced((BlockItem) heldItem.getItem());
                     boolean shouldShow = showBlockCountToggled
-                            && mc.screen == null
-                            && holdingPlaceableBlock
+                            && placeable(mc.player.getDisplayItemInHand())
                             && this.canFastPlace(System.currentTimeMillis(), false);
                     if (shouldShow) {
                         if (this.fadeTimer != null) {
@@ -301,14 +298,15 @@ public class FastPlace extends Module {
         }
     }
 
+    private static boolean placeable(ItemStack stack) {
+        return stack != null && stack.getItem() instanceof BlockItem && Utils.canBePlaced((BlockItem) stack.getItem());
+    }
+
     public int getTotalBlocks() {
         if (mc.player == null || mc.player.inventory == null) {
             return 0;
         }
 
-        return Utils.countHotbar(stack -> stack != null
-                && stack.getItem() instanceof BlockItem
-                && Utils.canBePlaced((BlockItem) stack.getItem())
-                && stack.size > 0);
+        return Utils.countHotbar(stack -> placeable(stack) && stack.size > 0);
     }
 }

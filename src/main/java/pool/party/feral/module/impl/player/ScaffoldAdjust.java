@@ -68,6 +68,7 @@ import pool.party.feral.platform.ornithe.ForgeEvents.RenderWorldLastEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent;
 import pool.party.feral.utility.BlockUtils;
+import pool.party.feral.utility.RenderInventory;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.RotationUtils;
 import pool.party.feral.utility.SimulatedPlayer;
@@ -127,6 +128,10 @@ public class ScaffoldAdjust extends Module {
     private final ButtonSetting towerEnabled;
     private final SliderSetting towerMovement;
     private final ButtonSetting blockCount;
+    private long blockRevision = -1;
+    private int allowedSlots;
+    private int displayedBlocks = -1;
+    private String blockText;
     private final ButtonSetting blockPlacements;
 
     // ---------------------------------------------------------------- state (ScaffoldModule)
@@ -341,6 +346,11 @@ public class ScaffoldAdjust extends Module {
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void onPreUpdate(PreUpdateEvent e) {
+        if (ModuleManager.antiVoidUsingItems()) {
+            this.nextRotation = null;
+            this.validSlotTicks = 0;
+            return;
+        }
         if (!Utils.nullCheck()) {
             return;
         }
@@ -543,7 +553,7 @@ public class ScaffoldAdjust extends Module {
 
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public void onClientRotation(ClientRotationEvent e) {
-        if (this.nextRotation != null && Utils.nullCheck()) {
+        if (this.nextRotation != null && Utils.nullCheck() && !ModuleManager.antiVoidUsingItems()) {
             e.claimExactRotations(this.nextRotation[0], this.nextRotation[1], false);
         }
     }
@@ -1047,7 +1057,7 @@ public class ScaffoldAdjust extends Module {
 
     @SubscribeEvent(priority = EventPriority.LOW)
     public void onPlayerInput(PrePlayerInputEvent e) {
-        if (!Utils.nullCheck()) {
+        if (!Utils.nullCheck() || ModuleManager.antiVoidUsingItems()) {
             return;
         }
         LocalClientPlayerEntity player = mc.player;
@@ -1108,12 +1118,16 @@ public class ScaffoldAdjust extends Module {
 
     // ================================================================ slot
 
-    private boolean isUsableBlock(ItemStack stack) {
+    private static boolean isUsableBlock(ItemStack stack) {
         if (stack == null || stack.size <= 0 || !(stack.getItem() instanceof BlockItem)) {
             return false;
         }
         Block block = ((BlockItem) stack.getItem()).getBlock();
-        if (BlockUtils.isInteractable(block)
+        return !excluded(block) && fullBounds(block);
+    }
+
+    private static boolean excluded(Block block) {
+        return BlockUtils.isInteractable(block)
                 || block instanceof DoorBlock
                 || block instanceof FenceBlock
                 || block instanceof FenceGateBlock
@@ -1125,9 +1139,10 @@ public class ScaffoldAdjust extends Module {
                 || block instanceof FallingBlock
                 || block == Blocks.TNT
                 || block == Blocks.WEB
-                || block == Blocks.LADDER) {
-            return false;
-        }
+                || block == Blocks.LADDER;
+    }
+
+    private static boolean fullBounds(Block block) {
         return block.getMaxZ() - block.getMinZ() == 1.0
                 && block.getMaxX() - block.getMinX() == 1.0
                 && block.getMaxY() - block.getMinY() == 1.0;
@@ -1136,13 +1151,13 @@ public class ScaffoldAdjust extends Module {
     private boolean selectBlock(boolean force) {
         LocalClientPlayerEntity player = mc.player;
         int held = player.inventory.selectedSlot;
-        if (this.isUsableBlock(player.inventory.getItem(held))) {
+        if (isUsableBlock(player.inventory.getItem(held))) {
             return true;
         }
         if (!this.changeSlot.isToggled() || !force) {
             return false;
         }
-        int best = Utils.bestHotbarSlot(this::isUsableBlock, stack -> stack.size);
+        int best = Utils.bestHotbarSlot(ScaffoldAdjust::isUsableBlock, stack -> stack.size);
         if (best == -1) {
             return false;
         }
@@ -1163,7 +1178,15 @@ public class ScaffoldAdjust extends Module {
     }
 
     private int getBlockCount() {
-        return Utils.countHotbar(this::isUsableBlock);
+        // Type exclusions are stable. Bounds can change while rendering the world.
+        long revision = RenderInventory.revision();
+        if (this.blockRevision != revision) {
+            this.allowedSlots = RenderInventory.matchingSlots(block -> !excluded(block));
+            this.blockRevision = revision;
+        }
+        return RenderInventory.countBlocks(
+                this.allowedSlots,
+                (slot, stack) -> fullBounds(((BlockItem) stack.getItem()).getBlock()) ? stack.size : 0);
     }
 
     // ================================================================ safe walk (SafeWalkHelper)
@@ -2058,7 +2081,11 @@ public class ScaffoldAdjust extends Module {
         }
         Window sr = new Window(mc);
         int count = this.getBlockCount();
-        String text = count + " blocks";
+        if (this.displayedBlocks != count) {
+            this.displayedBlocks = count;
+            this.blockText = count + " blocks";
+        }
+        String text = this.blockText;
         int color = count > 64 ? 0xFF55FF55 : count > 16 ? 0xFFFFFF55 : 0xFFFF5555;
         mc.textRenderer.drawWithShadow(
                 text,

@@ -60,6 +60,7 @@ import net.minecraft.block.TallPlantBlock;
 import net.minecraft.block.TorchBlock;
 import net.minecraft.block.TripwireBlock;
 import net.minecraft.block.TripwireHookBlock;
+import net.minecraft.block.material.Material;
 import net.minecraft.client.gui.screen.game.inventory.SurvivalInventoryScreen;
 import net.minecraft.client.network.PlayerInfo;
 import net.minecraft.client.options.KeyBinding;
@@ -113,6 +114,8 @@ import net.minecraft.util.math.Rotation;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.HitResult;
 import net.minecraft.world.HitResult.Type;
+import net.minecraft.world.chunk.WorldChunkSection;
+import net.minecraft.world.gen.WorldGeneratorType;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.lwjgl.input.Keyboard;
@@ -719,13 +722,49 @@ public class Utils implements IMinecraftInstance {
     }
 
     public static boolean overVoid(double posX, double posY, double posZ) {
-        for (int i = (int) posY; i > -1; i--) {
-            if (!(mc.world.getBlockState(new BlockPos(posX, i, posZ)).getBlock() instanceof AirBlock)) {
-                return false;
-            }
-        }
+        return !hasBlock(MathHelper.floor(posX), MathHelper.floor(posZ), (int) posY, 0, false);
+    }
 
-        return true;
+    /** Solid support below the player or one of the four adjacent columns. */
+    public static boolean hasVoidSupport(int bottom) {
+        int x = MathHelper.floor(mc.player.x), z = MathHelper.floor(mc.player.z);
+        int top = MathHelper.floor(mc.player.y) - 1;
+        bottom = Math.max(1, bottom);
+        return hasBlock(x, z, top, bottom, true)
+                || hasBlock(x + 1, z, top, bottom, true)
+                || hasBlock(x - 1, z, top, bottom, true)
+                || hasBlock(x, z + 1, top, bottom, true)
+                || hasBlock(x, z - 1, top, bottom, true);
+    }
+
+    // Skip empty chunk sections. Debug worlds synthesize their block states.
+    private static boolean hasBlock(int x, int z, int top, int bottom, boolean solidOnly) {
+        top = Math.min(255, top);
+        if (top < bottom) return false;
+        boolean debug = mc.world.getGeneratorType() == WorldGeneratorType.DEBUG_ALL_BLOCK_STATES;
+        WorldChunkSection[] sections =
+                debug ? null : mc.world.getChunkAt(x >> 4, z >> 4).getSections();
+        BlockPos.Mutable pos = debug ? new BlockPos.Mutable() : null;
+        for (int y = top; y >= bottom; y--) {
+            Block block;
+            if (debug) {
+                pos.set(x, y, z);
+                block = BlockUtils.getBlock(pos);
+            } else {
+                WorldChunkSection section = sections[y >> 4];
+                if (section == null || section.isEmpty()) {
+                    y &= ~15;
+                    continue;
+                }
+                block = section.getBlockState(x & 15, y & 15, z & 15).getBlock();
+            }
+            if (block instanceof AirBlock) continue;
+            if (!solidOnly
+                    || block.getMaterial() != Material.AIR
+                            && !BlockUtils.isFluid(block)
+                            && block.getMaxY() > block.getMinY()) return true;
+        }
+        return false;
     }
 
     public static Block getBlockFromName(String name) {
@@ -2162,17 +2201,13 @@ public class Utils implements IMinecraftInstance {
     }
 
     public static boolean isLobby() {
-        if (isHypixel()) {
-            List<String> sidebarLines = getSidebarLines();
-            if (!sidebarLines.isEmpty()) {
-                String[] parts = stripColor(sidebarLines.get(1)).split("  ");
-                if (parts.length > 1 && parts[1].charAt(0) == 'L') {
-                    return true;
-                }
-            }
-        }
+        return isHypixel() && hasLobbyId(getSidebarLines());
+    }
 
-        return false;
+    public static boolean hasLobbyId(List<String> sidebarLines) {
+        if (sidebarLines.size() < 2) return false;
+        String[] parts = stripColor(sidebarLines.get(1)).split("  ");
+        return parts.length > 1 && parts[1].startsWith("L");
     }
 
     public static boolean isReplay() {

@@ -228,9 +228,11 @@ public class Autoblock extends Module {
     @ForgeEvents.SubscribeEvent
     public void onPrePlayerInteract(PrePlayerInteractEvent e) {
         this.forceAttackUnblocked = false;
-        if (!Utils.nullCheck() || mc.player.removed || mc.screen != null) {
-            this.resetState(true);
-        } else if (ModuleManager.bedAura != null && ModuleManager.bedAura.shouldSuspendAutoblock()) {
+        if (!Utils.nullCheck()
+                || mc.player.removed
+                || mc.screen != null
+                || ModuleManager.antiVoidUsingItems()
+                || ModuleManager.bedAura != null && ModuleManager.bedAura.shouldSuspendAutoblock()) {
             this.resetState(true);
         } else {
             int selfHurtTime = mc.player.damagedTimer;

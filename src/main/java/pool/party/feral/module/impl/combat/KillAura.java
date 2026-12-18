@@ -732,7 +732,7 @@ public class KillAura extends Module {
     }
 
     private boolean basicCondition() {
-        return !Utils.nullCheck() ? false : !mc.player.removed;
+        return Utils.nullCheck() && !mc.player.removed && !ModuleManager.antiVoidUsingItems();
     }
 
     private boolean settingCondition() {

@@ -203,19 +203,17 @@ public class MixinMinecraft {
         ForgeEvents.MinecraftForge.EVENT_BUS.post(new RightClickDelayTickEvent());
     }
 
-    @Inject(
+    @WrapOperation(
             method = "tick",
-            at =
-                    @At(
-                            value = "INVOKE",
-                            target = "Lnet/minecraft/client/Minecraft;handleMouseDown(Z)V",
-                            shift = Shift.AFTER))
-    private void feral$fastMinePassiveBlockHitDelay(CallbackInfo ci) {
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Minecraft;handleMouseDown(Z)V"))
+    private void feral$handleMining(Minecraft client, boolean attack, Operation<Void> original) {
+        // Held mining is separate from doAttack. Let vanilla release it during a rescue.
+        original.call(client, attack && !ModuleManager.antiVoidUsingItems());
         BedAura bedAura = ModuleManager.bedAura;
         if (bedAura == null || !bedAura.shouldOverrideFastMine()) {
             FastMine fm = ModuleManager.fastMine;
             if (fm != null) {
-                fm.tickPassiveBlockHitDecay((Minecraft) (Object) this);
+                fm.tickPassiveBlockHitDecay(client);
             }
         }
     }

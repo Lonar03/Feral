@@ -178,13 +178,14 @@ public class Clutch extends Module {
     // rotations, drops stale queued placements and re-raycasts with the server rotation before placing.
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onClientRotation(ClientRotationEvent e) {
+        this.placeQueued = false;
+        if (ModuleManager.antiVoidUsingItems()) return;
         this.discardStaleVoidRescue();
         boolean rescue = this.hasVoidRescueRequest();
         if (!rescue && !this.voidRescueAim) {
             this.releaseVoidRescue();
             if (!this.isEnabled()) return;
         }
-        this.placeQueued = false;
         if (Utils.nullCheck()) {
             if (rescue
                     || this.voidRescueAim
@@ -244,7 +245,7 @@ public class Clutch extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onPreUpdate(PreUpdateEvent e) {
-        if (Utils.nullCheck() && this.placeQueued) {
+        if (Utils.nullCheck() && this.placeQueued && !ModuleManager.antiVoidUsingItems()) {
             this.placeQueued = false;
             if (this.voidRescueAim ? this.hasVoidRescueRequest() && mc.screen == null : this.canClutchHere()) {
                 Float yaw = RotationHelper.get().getServerYaw();
@@ -657,6 +658,10 @@ public class Clutch extends Module {
         return null;
     }
 
+    boolean isBlacklisted(ItemStack stack) {
+        return this.itemBlacklist.matches(stack);
+    }
+
     private int pickBlockSlot() {
         boolean playingBedwars = Utils.getBedwarsStatus() == 2;
         if (!playingBedwars) {
@@ -666,7 +671,7 @@ public class Clutch extends Module {
             }
 
             for (int slot = 8; slot >= 0; slot--) {
-                if (this.isBlockSlot(slot)) {
+                if (slot != current && this.isBlockSlot(slot)) {
                     return slot;
                 }
             }
@@ -681,7 +686,7 @@ public class Clutch extends Module {
                 if (stack != null
                         && stack.size != 0
                         && stack.getItem() instanceof BlockItem
-                        && !this.itemBlacklist.matches(stack)) {
+                        && !this.isBlacklisted(stack)) {
                     Block block = ((BlockItem) stack.getItem()).getBlock();
                     Identifier id = (Identifier) Block.REGISTRY.getKey(block);
                     if (id != null) {
@@ -704,7 +709,7 @@ public class Clutch extends Module {
             return stack != null
                     && stack.size > 0
                     && stack.getItem() instanceof BlockItem
-                    && !this.itemBlacklist.matches(stack);
+                    && !this.isBlacklisted(stack);
         } else {
             return false;
         }

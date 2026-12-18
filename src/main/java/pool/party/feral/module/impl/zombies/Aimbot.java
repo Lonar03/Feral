@@ -70,6 +70,7 @@ import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.ClientTickEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
 import pool.party.feral.utility.BlockUtils;
+import pool.party.feral.utility.RenderInventory;
 import pool.party.feral.utility.RotationUtils;
 import pool.party.feral.utility.SmoothAim;
 import pool.party.feral.utility.Utils;
@@ -140,6 +141,7 @@ public class Aimbot extends Module {
 
     private static final int PRESUMED_DEAD_TICKS = 10;
     private boolean shotFired = false;
+    private long gunRevision = -1;
     /** Last seen gun state per hotbar slot, for shot detection. */
     private final Item[] slotItem = new Item[9];
 
@@ -385,6 +387,9 @@ public class Aimbot extends Module {
      * Quick Switch the ammo update for a shot often arrives after we've already swapped away.
      */
     private void pollGunShot() {
+        long revision = RenderInventory.revision();
+        if (this.gunRevision == revision) return;
+        this.gunRevision = revision;
         ItemStack[] inv = mc.player.inventory.items;
         for (int i = 0; i < 9; i++) {
             ItemStack st = inv[i];

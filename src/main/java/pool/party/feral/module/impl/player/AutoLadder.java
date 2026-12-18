@@ -1533,11 +1533,7 @@ public class AutoLadder extends Module {
     }
 
     private boolean hasIncompatibleModule() {
-        return this.getBlockingModule() != null;
-    }
-
-    private String getBlockingModule() {
-        return Feral.lagHandler != null && Feral.lagHandler.isBuffering() ? "Buffered packets" : null;
+        return ModuleManager.antiVoidUsingItems() || Feral.lagHandler != null && Feral.lagHandler.isBuffering();
     }
 
     private boolean shouldStartPlanningNow() {

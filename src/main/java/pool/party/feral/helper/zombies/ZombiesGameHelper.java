@@ -60,6 +60,10 @@ public final class ZombiesGameHelper implements IMinecraftInstance {
         return waveTimes.clone();
     }
 
+    public static int getLastWaveTimeMs() {
+        return waveTimes.length == 0 ? -1 : waveTimes[waveTimes.length - 1] * 1000;
+    }
+
     /** Milliseconds since the current round started, or 0 when no round is running. */
     public static int getRoundTimeMs() {
         return roundStartMs == 0L ? 0 : (int) (Minecraft.getTime() - roundStartMs);

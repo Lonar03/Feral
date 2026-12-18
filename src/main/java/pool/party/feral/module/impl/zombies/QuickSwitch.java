@@ -1,6 +1,5 @@
 package pool.party.feral.module.impl.zombies;
 
-import java.util.Arrays;
 import net.minecraft.client.options.KeyBinding;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
@@ -27,6 +26,8 @@ public class QuickSwitch extends Module {
 
     private static final long KEY_PRESS_DURATION_NS = 50000000L;
     private static final long MIN_INTERVAL_NS = 5_000_000L;
+    private static final int[] FORWARD_SLOTS = {2, 3, 4};
+    private static final int[] REVERSE_SLOTS = {4, 3, 2};
     /**
      * The active profile; the cycle key steps through all of them. Kept as the first slider so HUDs that show a
      * module's first slider as its info (e.g. prettyGUI) display the profile.
@@ -53,7 +54,7 @@ public class QuickSwitch extends Module {
     private int pressCounter = 0;
     private boolean releaseNextTick = false;
     private boolean keyJustPressed = false;
-    private volatile int[] validSlots = new int[3];
+    private final int[] validSlots = new int[3];
     private volatile int validSlotCount = 0;
     private static final long MANUAL_GRACE_NS = 0L;
     private volatile long manualOverrideUntilNs = 0L;
@@ -207,7 +208,6 @@ public class QuickSwitch extends Module {
             if (Double.doubleToLongBits(v) != Double.doubleToLongBits(this.lastDelayValue)) {
                 this.lastDelayValue = v;
                 this.refreshInterval(false);
-                this.updateValidSlots();
             }
 
             this.updateManualOverride();
@@ -350,7 +350,6 @@ public class QuickSwitch extends Module {
                 if (updated) {
                     this.lastDelayValue = presetDelay[this.currentPreset()].getInput();
                     this.refreshInterval(false);
-                    this.updateValidSlots();
                 }
             }
 
@@ -461,29 +460,26 @@ public class QuickSwitch extends Module {
             this.validSlotCount = 0;
         } else {
             int count = 0;
-            int[] order = reverse.isToggled() ? new int[] {4, 3, 2} : new int[] {2, 3, 4};
+            int profile = this.currentPreset();
+            int[] order = reverse.isToggled() ? REVERSE_SLOTS : FORWARD_SLOTS;
 
             for (int slot : order) {
                 ButtonSetting slotSetting;
                 switch (slot) {
                     case 2:
-                        slotSetting = presetS2[this.currentPreset()];
+                        slotSetting = presetS2[profile];
                         break;
                     case 3:
-                        slotSetting = presetS3[this.currentPreset()];
+                        slotSetting = presetS3[profile];
                         break;
                     case 4:
-                        slotSetting = presetS4[this.currentPreset()];
+                        slotSetting = presetS4[profile];
                         break;
                     default:
                         continue;
                 }
 
                 if (slotSetting.isToggled() && this.isSlotValid(slot)) {
-                    if (this.validSlots.length <= count) {
-                        this.validSlots = Arrays.copyOf(this.validSlots, count + 1);
-                    }
-
                     this.validSlots[count++] = slot;
                 }
             }

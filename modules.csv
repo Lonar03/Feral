@@ -150,7 +150,7 @@ Disable chat & menu [off]: Blocks opening chat and the pause menu
 Disable on teleport [off]: Turns off when the server teleports you
 Reset on input [off]: Back to normal speed when you click or switch slot
 Strafe only [off] / Only while scaffolding [off] / Only while bhopping [off]: Only active in those cases",
-Player,Anti Fireball,"Deflects nearby fireballs. Uses your current view for a clear hit, otherwise aims silently, and tracks the projectile until the deflection is confirmed",Med,"Rotation checks (silent snap to the fireball and back), hitting an entity you weren't looking at. Smoothing makes the turn less sudden","Range [5 blocks, 3–8]: Controls target selection; hits still require normal entity reach
+Player,Anti Fireball,"Deflects nearby fireballs. Uses your current view for a clear hit, otherwise aims silently. Pauses competing clicks while tracking the fireball so you can keep holding right-click to bridge",Med,"Rotation checks (silent snap to the fireball and back), hitting an entity you weren't looking at. Smoothing makes the turn less sudden","Range [5 blocks, 3–8]: Controls target selection; hits still require normal entity reach
 FOV [360°]: Limits the angle for targeting fireballs
 Swing [on]: Shows the swing (off = no swing animation, the server still gets a swing)
 Move fix [SILENT]: Keeps movement relative to your camera while aiming; STRICT uses the server-facing direction
@@ -160,6 +160,22 @@ Aim through blocks [on]: Can track a fireball behind blocks; a clear hit ray is 
 Only incoming [off]: Filters by whether the fireball's path crosses the incoming zone
 Customize incoming zone (Only incoming): Edits the size and position of the zone around you
 Return to sender [off]: Tries to deflect fireballs back toward the sender",Made by Tnop. Holding left click lifts Only incoming.
+Player,Anti Void,"Tries to catch you over the void in Bed Wars with a bridge egg or a pearl and fireball. Aims the egg from your momentum",High,"Holding position mid-fall, silent turns and timed item use","Auto Save > Egg Save [on]: Throws a bridge egg near the map's min build
+Automatic freeze: Ends when support appears after the throw or after 1 second from activation (1.25 seconds when falling faster than 32 b/s). Includes inventory preparation
+Slow offset / Fast offset [3 / 5 blocks]: How far above min build to throw. Locks below Slow offset minus one
+Fast threshold [20 b/s]: Fall speed that switches to Fast offset
+Release dist [8 blocks]: Checks below you and the four neighboring columns for a landing
+Water after egg [off]: Uses a water bucket when the bridge appears
+Fallback drop [4 blocks]: On unknown maps, subtracts this from your Y two seconds after the start or respawn message. Resets on a new map
+Pearl > Pearl Catch Save [off] / Pearl offset [3 blocks]: Throws a pearl upward this far below min build, then uses a fireball
+Aim wait / Fireball delay [2 / 5 ticks]: How long to aim before the pearl and wait before the fireball
+Egg After Pearl Catch [on]: After an automatic catch, uses an egg once you've risen three blocks and moved one more
+Pearl guard delay [1500 ms]: Pauses automatic saves while holding a pearl and for this long after using it (0 = off)
+Items > Pull from inv [on]: Moves missing items to your hotbar
+Egg hotbar slot / Water hotbar slot / Pearl slot / Fireball slot [3 / 4 / 6 / 3]: Where to move each item (1–9, 0 = hotbar only)
+Manual & Timer > Manual key [none]: Tries an egg above Fast offset, then a pearl catch, then Timer. Press again to stop Timer
+Manual freeze [20 ticks]: How long to hold position for a manual egg
+Timer if no other option [on] / Timer speed [1x]: Enables Timer at this speed if neither save is available","Ported from the AntiVoid script. Shares map limits with Auto Toss. .setminbuild [y] overrides map data and the fallback for this map."
 Player,AntiAFK,"Moves, jumps, spins, clicks or swaps items at random intervals so you don't get AFK-kicked",OK,Not a cheat (only normal inputs),"AFK [None]: Movement pattern: Wander / Lateral shuffle (A-D) / Forward / Backward
 Jump [off] + Jump only when collided [off]: Jumps on each action (or only when walking into a wall)
 Random clicks [off]: Random left/right clicks
@@ -182,17 +198,18 @@ Block whitelist [off] + Whitelisted blocks / Block blacklist [off] + Blacklisted
 Player,Auto Toss,Drops selected Bed Wars resources on a key press or when falling into the void. Checks your local inventory first and opens it only if there are matching stacks.,Low,Drops whole stacks using inventory clicks.,"Delay [0 ticks, up to 10]: Ticks between each dropped stack (0 = all at once)
 Iron / Gold / Diamonds / Emeralds [on]: Which resources get dropped
 Toss key [none]: Drops them right away, anywhere
-Auto [off]: Drops them by itself when you're at or below the map's min build + Height offset with no block anywhere under you (Hypixel Bed Wars only, map from /locraw)
+Auto [off]: Drops resources while falling over the void at or below min build + Height offset (Hypixel Bed Wars only). Skips the whole fall if Anti Void can save you
 Height offset [3 blocks, up to 40]: How far above min build the auto drop starts
 Disable on pearl [on]: No auto drop while a pearl is in your hotbar
 Disable on bridge egg [on]: No auto drop while an egg is in your hotbar
-Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Map build limits come from Polyfrost's map data via the shared LocrawHelper; .setminbuild [y] saves your own min build for the current map (feral/custom_maps.json), which wins over Polyfrost's"
-Player,AutoBlockin,"While you hold the activation key, builds blocks around you (walls + roof) with silent rotations, strongest blocks next to you",Med-High,Rotation snaps to each placement and fast place rate (Scaffold-style checks); placing against faces you can't see,"Speed [10] / Randomization [10%]: Rotation speed and jitter toward each placement
-Rotation tolerance [25°]: How close the aim must be before it places
-Show progress [Circle]: Circle or Percentage of how much of the box is done (can be turned off)
+Lobby check [on]: Also skips the auto drop when the scoreboard looks like a lobby","Ported from the AutoToss script. Uses Polyfrost's map data or your .setminbuild [y] override (feral/custom_maps.json), never Anti Void's estimate. Rearms on a new fall after rising or landing."
+Player,AutoBlockin,"Centers you and builds a roof and walls, extending from visible supports when needed. Saves the hardest available full block for overhead",Med-High,Silent rotations and repeated placements,"Activation key [none]: Bind a key or mouse button to build
+Hold to use [on]: Release to stop. When off, press once to start and again to cancel. Wheel binds always toggle
+Aim speed [50%]: Controls turns to the nearest visible point on a face and the return to your view
+On ground [off]: Require ground contact throughout the build
 Disable in creative [on]
 Skip near bed [on]: Never places on/next to a bed (so it doesn't cover your own bed)
-Activation key [none]: Hold to build
+Show progress [Circle]: Circle or Percentage of how much of the box is done (can be turned off)
 Ignore blocks [off] + Items: Never uses these blocks",
 Player,AutoLadder,"Ladder clutch: when you fall from high enough next to a wall, swaps to ladders and places one on the wall to catch you",Med,"Silent rotation snap to the wall + placement mid-fall, instant slot switch. Gives way to Clutch if both are on","Minimum height [4 blocks]: Only for falls at least this high (0 = always)
 Rotation speed [90°/tick]: How fast it turns to the wall (lower = smoother but can be too late)
@@ -223,16 +240,25 @@ Prioritize KillAura [off]: Lets KillAura run first when it has a target
 Swap > Swap to tools [on] / Switch back when done [on] / Override swap back [on]: Uses the best tool and returns your slot (scrolling changes the return slot)
 Render block outline [on] + Outline color: Outlines the block being mined
 Visualise [off]: Shows the aim point","Lizzie's version via Meower (+ Raven bS 17's Only necessary rotations and Ground spoof). Commits to a straight tunnel out from the bed so walking/strafing doesn't restart it, sees through fire/lava/water, only attacks once the silent aim really lands on the block."
-Player,Bridge Assist,Auto-sneaks when your next step is predicted to leave block support,Low-Med,Consistent automatic sneak timing,"Min delay [2 ticks] / Max delay [3 ticks]: Inclusive range for how long sneak persists after the edge check
-Offset [100%]: How much of the player's footprint counts as support
-Align [on]: Blocks misaligned right clicks at a diagonal edge
-Direction check [on]: Does not assist while the forward key is pressed
-Pitch check [on]: Requires looking down at least 69 degrees
-Blocks only [on]: Requires a suitable bridging block in hand
-While sneaking [off]: Keeps manual crouch unless you move with blocks and hold or tap Use; normal edge-sneak timing still applies
-Pre place [off]: Silently aims at a nearby placement face, using Feral's original targeting and smoothing
+Player,Bridge Assist,Auto-sneaks when your next step is predicted to leave block support,Low-Med,Consistent automatic sneak timing,"Edge offset [0 blocks]: How far the center of your feet can move past an edge before sneaking
+Unsneak delay [50 ms]: Counts from the first Shift tick. Releases when the delay has elapsed and your next step is within Edge offset. Fractional ticks average out over successive edges
+Sneak on jump [0 ms]: How long to sneak when jumping while moving
+Minimum pitch [65 degrees]: Uses your own downward aim. Looking down in Freelook or through a module's server rotation does not qualify
+Avoid double sneaking [off]: Nudges sideways only when off the diagonal during an edge sneak while placing with Back alone. Uses the same Edge offset and Unsneak delay
+Blocks only [off]: Requires a block in hand
+Disable hotbar scrolling [off]: Prevents scrolling while assistance is active
+Disable on forward [off]: Disables assistance while moving forward
+Only on backward [off]: Requires holding Back
+Only while sneaking [off]: Hold Sneak while moving to enable assistance. While placing, the edge timer controls when you actually sneak
+Pre place [off]: Silently aims at a nearby placement face. Yields to other modules' aim while edge protection follows your actual movement
 Fast place [off]: Lowers the right-click delay while bridging (same checks as above, block in hand), so Fast Place can stay off otherwise
 Fast place delay [1 tick, 0-3]: Right-click delay while bridging (vanilla = 4)",
+Player,Chest Manager,Scroll up to deposit / down to steal. Scroll the opposite way once to stop and again to reverse.,Low-Med,Uses shift-clicks in chest windows.,"Deposit / Steal > Delay [1 tick] and Randomization [10%]: Independent timing per direction. Zero delay moves all eligible stacks in one tick
+Deposit > Hotbar [on]: Include hotbar stacks first
+Deposit / Steal > Close after use [off]: Close the same chest 150 ms after the last transfer, even with Keep Inventory
+Filter > Ores only [on]: Move ores and resources. Turn off to use a shared or separate blacklist [None]
+Bypass key [unbound]: Hold while scrolling to ignore item filters for that pass
+Remember outside chest [on] / Remember time [1200 ms]: Replay the last gameplay scroll after opening a chest",ScrollChest
 Player,Clutch,"While you hold the key (or automatically when you'd fall far), aims at a nearby block and places blocks under you to save you",Med,"Rotation snap to the placement + snap back, place timing mid-fall (Scaffold-like checks)","Reach [4.5 blocks]: How far away the block it builds from can be
 Speed [8] / Snapback Speed [12]: Rotation speed toward the block / back to where you looked (0-100)
 Max distance [10 blocks]: Max blocks it places per clutch (0 = unlimited)

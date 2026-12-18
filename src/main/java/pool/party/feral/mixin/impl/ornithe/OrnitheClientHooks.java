@@ -31,6 +31,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.platform.ClientPlatform;
 import pool.party.feral.platform.ornithe.ForgeEvents;
+import pool.party.feral.utility.RenderInventory;
 
 public final class OrnitheClientHooks {
     private OrnitheClientHooks() {}
@@ -106,6 +107,7 @@ public final class OrnitheClientHooks {
         private void feral$unloadWorld(net.minecraft.client.world.ClientWorld next, String message, CallbackInfo ci) {
             if (this.world != null) {
                 ForgeEvents.MinecraftForge.EVENT_BUS.post(new ForgeEvents.WorldEvent.Unload(this.world));
+                RenderInventory.clear();
             }
         }
 
@@ -126,12 +128,17 @@ public final class OrnitheClientHooks {
                 method = "runGame",
                 at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/GameRenderer;render(FJ)V"))
         private void feral$renderFrame(GameRenderer renderer, float partialTicks, long frameTime) {
-            ForgeEvents.MinecraftForge.EVENT_BUS.post(
-                    new ForgeEvents.TickEvent.RenderTickEvent(ForgeEvents.TickEvent.Phase.START, partialTicks));
-            renderer.render(partialTicks, frameTime);
-            float endPartialTicks = ((IAccessorMinecraft) (Object) this).getTimer().partialTick;
-            ForgeEvents.MinecraftForge.EVENT_BUS.post(
-                    new ForgeEvents.TickEvent.RenderTickEvent(ForgeEvents.TickEvent.Phase.END, endPartialTicks));
+            RenderInventory.setRendering(true);
+            try {
+                ForgeEvents.MinecraftForge.EVENT_BUS.post(
+                        new ForgeEvents.TickEvent.RenderTickEvent(ForgeEvents.TickEvent.Phase.START, partialTicks));
+                renderer.render(partialTicks, frameTime);
+                float endPartialTicks = ((IAccessorMinecraft) (Object) this).getTimer().partialTick;
+                ForgeEvents.MinecraftForge.EVENT_BUS.post(
+                        new ForgeEvents.TickEvent.RenderTickEvent(ForgeEvents.TickEvent.Phase.END, endPartialTicks));
+            } finally {
+                RenderInventory.setRendering(false);
+            }
         }
     }
 
