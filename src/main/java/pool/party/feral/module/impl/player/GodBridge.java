@@ -348,6 +348,7 @@ public class GodBridge extends Module {
                 || !this.safetySneak.isToggled()
                 || !Utils.nullCheck()
                 || mc.screen != null
+                || Utils.isBindDown(mc.options.sneakKey)
                 || e.getForward() > 0
                 || e.isJump()
                 || mc.player.abilities.flying) return false;
@@ -422,6 +423,8 @@ public class GodBridge extends Module {
                                 && e.getForward() == 0
                                 && e.getStrafe() == this.strafe)
                 && !e.isSneak()
+                // Held sneak that Bridge Assist lets go of: it bridges, not this module.
+                && !Utils.isBindDown(mc.options.sneakKey)
                 && (!e.isJump() || this.breezily.isToggled() && this.breezilyJump.isToggled())
                 && !mc.player.abilities.flying
                 && !mc.player.isRiding()
