@@ -230,7 +230,8 @@ Rotation speed [90°/tick]: How fast it turns to the wall (lower = smoother but 
 Only while holding ladder [off]: Only when ladders are already in your hand
 Render placements [off]: Shows the planned ladder spot
 Block blacklist [off] + Blacklisted blocks: Never places ladders on these",
-Player,Bed Defense,"Covers your bed using the highest-priority enabled preset your hotbar can build, including custom layouts",Med,Silent rotations to each spot and many placements in a row (Scaffold-like place rate),"Build bind [none]: Starts or stops a build. With no bind, building starts when you enable the module
+Player,Bed Defense,"Covers your bed using the highest-priority enabled preset your hotbar can build, including custom layouts. The tip of a preset points toward the map center (0, 0), whichever way the bed block faces. Remembers the preset built at each bed: repairs only that one, and Bed Roof builds a roof against TNT/water on top, and the Defense status overlay lists what is missing by side (e.g. ""2 end stone: front, left"") and outlines the spots",Med,Silent rotations to each spot and many placements in a row (Scaffold-like place rate),"Builder group:
+Build bind [none]: Starts or stops a build. With no bind it never builds (the rest of the module still works)
 Hold build bind [off]: Build only while you hold the bound key
 Wait to place [0 ticks, up to 3]: Delay between placements (slower = safer)
 Smoothing [25%, 0–95]: Smooths turning toward placements and back to your view
@@ -238,7 +239,22 @@ Optimize movement [off]: Walks/jumps by itself to reach spots it can't place fro
 Clientside swing [on]: Shows the swing animation
 Render [on]: Highlights the next block
 Status HUD [on]: Shows the active preset, remaining blocks, and movement or clearance status
-Manage presets: Previews presets, toggles which ones are used, and lets you drag to reorder their priority. Record a layout or rename, duplicate, or delete custom presets","Ported from Adjust. The spot you stand in gets built last: jumps and places under you, or steps out when there is no headroom. Optimize movement walks/jumps to spots when on."
+Manage presets: Previews presets, toggles which ones are used, and lets you drag to reorder their priority. Record a layout or rename, duplicate, or delete custom presets
+Defense status group:
+Enabled [on]: Text under the crosshair with the missing blocks of the preset built at the nearest bed, by material and side, also ""wool instead of end stone""
+Highlight missing [on]: Outlines the missing spots (orange = empty, red = wrong block), hidden while building
+Range [24 blocks, 4–64]: How close you need to be to the bed
+Breaker block-off group:
+Enabled [off]: When an enemy mines the bed or a block of the remembered preset (seen through the break animation), places a block in the first free cell on the line from their eyes to that block, so a legit client starts over on the new block. When a layer breaks, the line runs through the hole, so the hole gets plugged. Blocks enemies break inside the area get put back (for 5 s). Uses the preset's block for that spot, else the hardest block in the hotbar that isn't blacklisted (obsidian too unless you add it). Skips teammates, and waits while Kill Aura has a target
+Reaction [2 ticks, 0–10]: Wait after someone starts mining before placing (0–1 works best, 0 late game against gold pickaxes)
+Through players [on]: Also places when a player is between you and the spot (ghost hand, quite noticeable). Off = only with a clear line
+Max extra size [1 block, 0–3]: How far past the preset (sides and top) it may place. At the limit it only puts back blocks enemies broke
+Blacklisted blocks [empty]: Blocks Breaker block-off never places (add obsidian to save it)
+Bed Roof group:
+Roof key [none]: Builds a flat roof over the top of the defense (or stops it). Needs the module on. Builds a pillar first when nothing reaches roof height (fewest blocks, back of the bed first), then spreads out from it. Walks to spots it can place from and climbs (jumps and places under you, up to 4 blocks) when it can't reach. Any key you press (WASD, jump, sneak, click) stops it and gives control back; also stops when done or after 2 s with nothing to do, and leaves the spot you stand in. Remembers the roof per bed, so pressing again finishes the same roof. Stays under the map's build limit (gap shrinks to 1 if needed)
+Air gap [2, 2–3]: Empty blocks between the top of the defense and the roof (2 = you can stand on the defense under it)
+Size [1 block, 0–3]: How far the roof reaches past the top ridge on every side
+Blacklisted blocks [empty]: Blocks the roof never uses. Order: glass (blast-proof in Bed Wars) first, then softest (wool, clay, wood, end stone, obsidian)","Ported from Adjust. The spot you stand in gets built last: jumps and places under you, or steps out when there is no headroom. Optimize movement walks/jumps to spots when on. The defense status overlay only reads blocks (client-side) and only shows while the module is on."
 Player,BedAura,"Breaks nearby beds automatically with smoothed silent rotations; only mines what's actually on your line of sight (the bed, or the first block covering it), never through walls",Med,"Silent rotations to blocks, consistent mining while your camera looks elsewhere. Break speed above 1.0x = Fast Mine (Grim/Hypixel check break time)","Break speed [1.0x, up to 2.0]: Mining speed multiplier (anything above 1 is Fast Mine, flags)
 Break delay [250 ms]: Wait between breaking two blocks
 FOV [180]: Only beds inside this angle
@@ -658,7 +674,7 @@ BedTracker > Alerts [on] / Alerts range [48 blocks] / Alerts sound [None] / Aler
 BedTracker > Alert teammates [Team chat]: Sends callouts like ""Red incoming"" or ""Red getting close to our bed!"" to Team chat (/ac), Party chat (/pc), None, or Me alone
 BedTracker > Ranked BedWars [off]: For ranked Bed Wars, where the scoreboard and teams work differently
 BedTracker > Toggle HUD [on] / Background opacity [47%] / Distance only when alerted [off]: Box with the enemy closest to your bed. ""Bed:"" is green, yellow (more attackers than defenders) or red (no defenders)
-BedTracker > Closest enemy after bed gone [on]: Goes back to the closest enemy box once your bed is destroyed","BedTracker by Tnop. It only knows enemies your client has loaded, and shows ""out of render"" when the bed isn't"
+BedTracker > Closest enemy after bed gone [on]: Goes back to the closest enemy box once your bed is destroyed","BedTracker by Tnop. Teammates stay on the roster through respawns and the team list refreshes when the scoreboard teams change. It only knows enemies your client has loaded, and shows ""out of render"" when the bed isn't"
 Minigames,Bridge Info,"The Bridge (solos): HUD with your opponent's name, your/their distance to the goal and your block count",OK,Client-side,Edit position,
 Minigames,Duels Stats,"When an opponent joins a duel, fetches their wins/losses/WLR/winstreak from the Hypixel API and shows a threat level",OK,"Client-side (API calls go to Hypixel's API, not the game server)","Mode [OVERALL]: Which duel mode's stats to fetch (BRIDGE, UHC, SKYWARS, CLASSIC, SUMO, OP)
 Send ign on join [off]: Prints ""Opponent found: name""
