@@ -424,7 +424,7 @@ public final class AntiFireball extends Module {
     }
 
     // Clicks run before PreMotion. Pause them before the client predicts a placement.
-    private boolean reservingHit() {
+    boolean reservingHit() {
         return aimedFireball() != null && canAct() && !busy();
     }
 

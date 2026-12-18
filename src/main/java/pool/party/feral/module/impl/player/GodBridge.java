@@ -45,6 +45,8 @@ public class GodBridge extends Module {
     private static final int STUCK_TICKS = 2;
     /** Shortest time between two small turns back to the middle of the row. */
     private static final int TURN_TICKS = 8;
+    /** How long to keep sneaking after Anti Fireball's hit, so it doesn't walk off while the aim swings back. */
+    private static final int FIREBALL_TICKS = 4;
 
     private static final float[] JUMP_PITCHES = {
         74.0F, 74.5F, 75.0F, 75.5F, 76.0F, 76.5F, 77.0F, 77.5F, 78.0F, 78.5F, 79.0F
@@ -97,7 +99,7 @@ public class GodBridge extends Module {
     private float targetYaw, yawOffset, pitchOffset;
     private int otherKeysTicks;
     private Keys keys;
-    private int heldTicks, sneakTicks, stopTicks;
+    private int heldTicks, sneakTicks, stopTicks, fireballTicks;
     private boolean bridging;
     private double lastJumpProgress, jumpBlocks;
     private float jumpPitch, aimPitch;
@@ -162,12 +164,21 @@ public class GodBridge extends Module {
         this.keys = null;
         this.bridging = this.aiming = this.jumped = false;
         this.airPitch = Float.NaN;
-        this.heldTicks = this.sneakTicks = this.stopTicks = this.otherKeysTicks = 0;
+        this.heldTicks = this.sneakTicks = this.stopTicks = this.otherKeysTicks = this.fireballTicks = 0;
     }
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOW)
     public void onPrePlayerInput(PrePlayerInputEvent e) {
         if (Utils.isLocalPlayerSubUpdate()) return;
+        if (this.yieldsToFireball()) {
+            // Anti Fireball cancels the clicks and moves silently: sneak on the edge until it has hit.
+            this.aiming = false;
+            this.keys = null;
+            this.heldTicks = 0;
+            e.setSneak(true);
+            e.setJump(false);
+            return;
+        }
         if (!this.canBridge(e)
                 || !this.updateMethod(e)
                 || e.isJump() && this.method != Method.BREEZILY
@@ -342,6 +353,15 @@ public class GodBridge extends Module {
         this.solidBlocks.clear();
     }
 
+    private boolean yieldsToFireball() {
+        if (ModuleManager.antiFireball != null && ModuleManager.antiFireball.reservingHit()) {
+            this.fireballTicks = FIREBALL_TICKS;
+        } else if (this.fireballTicks > 0) {
+            this.fireballTicks--;
+        } else return false;
+        return this.isBridging() && Utils.isBindDown(mc.options.useKey);
+    }
+
     /** Whether you just let go and may still slide off, stand past the edge or hang in the middle of a jump. */
     private boolean canStop(PrePlayerInputEvent e) {
         if (!this.isBridging()
@@ -395,6 +415,7 @@ public class GodBridge extends Module {
 
     private boolean controlsClicks() {
         return this.isBridging()
+                && this.fireballTicks == 0
                 && this.autoPlace.isToggled()
                 && Utils.nullCheck()
                 && mc.screen == null
