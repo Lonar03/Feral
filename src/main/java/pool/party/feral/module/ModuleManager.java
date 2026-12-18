@@ -499,7 +499,19 @@ public class ModuleManager {
 
     public static Module getModule(String moduleName) {
         Module module = modulesByName.get(moduleName);
-        return module != null ? module : modulesByNormalizedName.get(normalizeModuleName(moduleName));
+        if (module == null) {
+            String normalized = normalizeModuleName(moduleName);
+            module = modulesByNormalizedName.get(RENAMED_MODULES.getOrDefault(normalized, normalized));
+        }
+        return module;
+    }
+
+    /** Old module names (normalized) to their current ones, so saved profiles, Dial slices and scripts keep working. */
+    private static final Map<String, String> RENAMED_MODULES = new HashMap<>();
+
+    static {
+        RENAMED_MODULES.put("autoaim", "projectileaimbot");
+        RENAMED_MODULES.put("aimbot", "gunaimbot");
     }
 
     public static Module getModule(Class<?> clazz) {
