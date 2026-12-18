@@ -14,6 +14,20 @@ Require mouse [on]: Only aims while left mouse is held
 Ignore teammates [on]: Skips players on your team
 Stop when breaking [off]: Pauses while you mine a block, after Hover delay [100 ms]
 Weapon only [off]: Only while holding a sword/axe","Original smoothing is the reference, don't change it. KillAura target takes priority; paused while BedAura mines."
+Combat,Auto Aim,"Aims your bow and fishing rod for you: predicts where the target will be when the projectile lands (movement, jumps, ping, terrain). Hold right click with a bow and it aims silently and releases by itself once the shot should hit, also lobbed over cover. Machine Gun Bow (a bow named that): hold right click and it fires instant shots by itself when they should hit, at most every 0.5 s. Rod: casts when it should hit and reels in on a hit",High,"Silent rotations while your camera looks elsewhere, turning up to 40 degrees per tick (60 in Close Range). Releasing exactly when the shot lines up and unusually high accuracy, also on targets behind cover. Automatic rod: instant swap, cast and swap back every time. Auto Ping sends a chat command to measure your ping when the tab list hides it","Weapons > Bow [on] / Rod [on]: What it aims
+FOV [8 degrees, 1-360]: Max angle between your crosshair and the target
+Range [80 blocks]: Max distance to a target
+Auto Ping [on]: When the tab list hides real pings (everyone shows the same value), measures your ping with a chat command
+Fallback Ping [100 ms]: Ping it assumes when the tab list hides it and no measurement is available (0 = use the tab list anyway)
+Targets > Players [on] / Teammates [off] / Invisible [off]: Who it aims at
+Bow Flight [1.5 s]: Longest arrow flight it plans (higher = longer and higher shots)
+Close Range [off] + Close Range Distance [6 blocks]: Shoots with a part-drawn bow (8 ticks instead of 20) at targets this close. Machine Gun Bow shots always use close-range tracking
+Minimum Confidence [40%]: How sure the prediction has to be. Higher = fewer, safer shots
+Rod Mode [Manual]: Manual = only while you hold the rod; Automatic = swaps from your sword to the rod, casts and swaps back
+Minimum / Maximum Rod Range [2.8 / 4.5 blocks] (Automatic): Distance to use the rod at
+Cooldown [0.5 s]: Wait between automatic rod casts
+Automatic Conditions > Not whilst holding left / Not whilst holding right / Holding weapon / Opponent looking [all on]: When the automatic rod may be used (Opponent looking = only if they roughly face you)
+Visualise [off]: Shows the aim point and predicted path",Ported from Hard by Tnop. Visible targets go before hidden ones. Trajectories follows its silent aim
 Combat,Auto Block,"Blocks with your sword between hits, timed from your own hurt time",High,"Attacking while blocking (C08 block then C02 attack without a release in between) is an impossible packet order on 1.8 and gets flagged. Lag mode holds packets, which Hypixel's prediction AC catches (bans)","Mode [Vanilla]: Vanilla = normal block/unblock packets. Lag = after a block ends, holds your packets for a moment to fake-block (Dead on Hypixel). Post = blocks after the movement packet of the tick
 Range [4.0]: Only blocks when an enemy is this close
 Maximum hurt time [200 ms]: Blocks when your hurt timer hits this point (i.e. predicted moment before the next hit can land); lower = blocks later
@@ -182,18 +196,6 @@ Random clicks [off]: Random left/right clicks
 Swap item [off]: Switches hotbar slot
 Spin [None]: Turns your view Random / Right / Left; Randomize delta [on] = random turn amount, Randomize pitch [on] = also looks up/down
 Minimum / Maximum delay ticks [10 / 80]: Random wait between actions",
-Player,Auto Aim,"Aims your bow and fishing rod for you: predicts where the target will be when the projectile lands (movement, jumps, ping, terrain). Hold right click with a bow and it aims silently and releases by itself once the shot should hit, also lobbed over cover. Rod: casts when it should hit and reels in on a hit",High,"Silent rotations while your camera looks elsewhere, turning up to 40 degrees per tick (60 in Close Range). Releasing exactly when the shot lines up and unusually high accuracy, also on targets behind cover. Automatic rod: instant swap, cast and swap back every time","Weapons > Bow [on] / Rod [on]: What it aims
-FOV [8 degrees, 1-360]: Max angle between your crosshair and the target
-Range [80 blocks]: Max distance to a target
-Targets > Players [on] / Teammates [off] / Invisible [off]: Who it aims at
-Bow Flight [1.5 s]: Longest arrow flight it plans (higher = longer and higher shots)
-Close Range [off] + Close Range Distance [6 blocks]: Shoots with a part-drawn bow (8 ticks instead of 20) at targets this close
-Minimum Confidence [40%]: How sure the prediction has to be. Higher = fewer, safer shots
-Rod Mode [Manual]: Manual = only while you hold the rod; Automatic = swaps from your sword to the rod, casts and swaps back
-Minimum / Maximum Rod Range [2.8 / 4.5 blocks] (Automatic): Distance to use the rod at
-Cooldown [0.5 s]: Wait between automatic rod casts
-Automatic Conditions > Not whilst holding left / Not whilst holding right / Holding weapon / Opponent looking [all on]: When the automatic rod may be used (Opponent looking = only if they roughly face you)
-Visualise [off]: Shows the aim point and predicted path",Ported from Hard by Tnop. Visible targets go before hidden ones. Trajectories follows its silent aim
 Player,Auto Jump,Jumps automatically right as you'd walk off the edge of a block (edge jump),OK,Legit (frame-perfect edge jumps every time is the only tell),No settings,
 Player,Auto Swap,"When your block stack runs out while placing, switches to the next hotbar slot with matching blocks",Low,Instant slot switch on the exact tick the stack empties (inventory timing),"Allowed types [Exact]: What counts as the same blocks: Exact (same block + color), Variants (same block any color), Full (any full block), Any (any non-interactable block)
 Swap on RMB [on]: Only swaps while right click is held or a right click was sent in the last 250 ms (blocks placed by Scaffold, Tower, Clutch... count)
