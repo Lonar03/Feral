@@ -5,10 +5,18 @@ import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 import pool.party.feral.helper.MouseHelper;
 import pool.party.feral.module.setting.Setting;
+import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
+import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.ClientTickEvent;
+import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
 
 public class KeySetting extends Setting {
+    /** Client ticks, counted at the start of each tick by {@link Ticker}. */
+    private static long tick;
+
     private int key;
     public GroupSetting group;
+    /** The tick in which a Dial key slice holds this key down, see {@link #pulse()}. */
+    private long pulseTick = -1L;
 
     public KeySetting(String name, int key) {
         super(name);
@@ -39,8 +47,26 @@ public class KeySetting extends Setting {
         this.key = key;
     }
 
+    /** Holds the key down for the whole next client tick (Dial key slices), whatever it's bound to. */
+    public void pulse() {
+        this.pulseTick = tick + 1L;
+    }
+
+    public boolean isPulsing() {
+        return this.pulseTick == tick;
+    }
+
+    public static final class Ticker {
+        @SubscribeEvent
+        public void onTick(ClientTickEvent event) {
+            if (event.phase == Phase.START) tick++;
+        }
+    }
+
     public boolean isPressed() {
-        if (this.getKey() == 0) {
+        if (this.isPulsing()) {
+            return true;
+        } else if (this.getKey() == 0) {
             return false;
         } else if (this.getKey() < 1000) {
             return Keyboard.isKeyDown(this.getKey());
