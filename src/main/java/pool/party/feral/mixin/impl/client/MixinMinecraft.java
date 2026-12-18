@@ -179,9 +179,12 @@ public class MixinMinecraft {
         }
     }
 
-    @Inject(method = "handleMouseDown", at = @At("HEAD"))
-    private void feral$refreshBedDefensePick(boolean attack, CallbackInfo ci) {
-        if (attack && ModuleManager.bedDefense != null) {
+    @Inject(method = "handleMouseDown", at = @At("HEAD"), cancellable = true)
+    private void feral$gateBlockAttack(boolean attack, CallbackInfo ci) {
+        boolean bedAuraMining = ModuleManager.bedAura != null && ModuleManager.bedAura.isActivelyMining();
+        if (!bedAuraMining && ModuleManager.waterHelper != null && ModuleManager.waterHelper.handleMining()) {
+            ci.cancel();
+        } else if (attack && ModuleManager.bedDefense != null) {
             ModuleManager.bedDefense.refreshManualPick();
         }
     }

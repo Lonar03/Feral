@@ -14,6 +14,7 @@ import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.setting.Setting;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.GroupSetting;
+import pool.party.feral.module.setting.impl.KeySetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ClientPlatform;
 import pool.party.feral.platform.ornithe.ForgeEvents;
@@ -27,6 +28,7 @@ import pool.party.feral.utility.profile.ProfileModule;
  * KillAura               toggle a module ("sc-name" for a script)
  * KillAura.Sort mode     flip a toggle / cycle a mode (profile key of the setting)
  * KillAura.Sort mode=Health  set a mode or a number, pick again to go back
+ * Clutch.Select keybind  press a bind key for one tick
  * profile legit          load a profile
  * cmd /play duels        send a chat message or server command
  * feral friend clear     run a Feral command, without the prefix so it survives a prefix change
@@ -44,6 +46,7 @@ public final class DialSlice {
         CMD,
         FERAL,
         SCRIPT,
+        KEY,
         MISSING
     }
 
@@ -160,6 +163,9 @@ public final class DialSlice {
 
     private static DialSlice resolveSetting(Module module, String text) {
         Setting setting = findSetting(module, text);
+        if (setting instanceof KeySetting) {
+            return new DialSlice(Kind.KEY, idOf(module, setting), module, setting, null);
+        }
         if (setting instanceof ButtonSetting
                 || setting instanceof SliderSetting && ((SliderSetting) setting).isString) {
             return new DialSlice(Kind.SETTING, idOf(module, setting), module, setting, null);
@@ -229,6 +235,7 @@ public final class DialSlice {
 
     private static boolean linkable(Setting setting) {
         return setting instanceof SliderSetting
+                || setting instanceof KeySetting
                 || setting instanceof ButtonSetting && !((ButtonSetting) setting).isMethodButton;
     }
 
@@ -305,6 +312,15 @@ public final class DialSlice {
         return Utils.asWholeNum(value);
     }
 
+    private static String keyName(int code) {
+        if (code == 0) return "(no key)";
+        if (code == 1069) return "scroll up";
+        if (code == 1070) return "scroll down";
+        if (code >= 1000) return "mouse " + (code - 999);
+        String name = org.lwjgl.input.Keyboard.getKeyName(code);
+        return name == null ? "key " + code : name;
+    }
+
     private static String onOff(boolean on) {
         return on ? "On" : "Off";
     }
@@ -318,7 +334,9 @@ public final class DialSlice {
     private String groupName() {
         GroupSetting group = this.setting instanceof ButtonSetting
                 ? ((ButtonSetting) this.setting).group
-                : ((SliderSetting) this.setting).groupSetting;
+                : this.setting instanceof KeySetting
+                        ? ((KeySetting) this.setting).group
+                        : ((SliderSetting) this.setting).groupSetting;
         return group == null ? null : group.getName();
     }
 
@@ -367,6 +385,7 @@ public final class DialSlice {
                 return this.module.getName();
             case SETTING:
             case SET:
+            case KEY:
                 return this.settingTitle();
             case SCRIPT:
                 return this.value.substring(this.value.indexOf('/') + 1);
@@ -434,6 +453,8 @@ public final class DialSlice {
                 return this.value.startsWith("/") ? "Command" : "Chat";
             case FERAL:
                 return "Feral command";
+            case KEY:
+                return "Press " + keyName(((KeySetting) this.setting).getKey());
             default:
                 return "Not found";
         }
@@ -446,6 +467,8 @@ public final class DialSlice {
                 return this.settingPath() + (this.setting instanceof ButtonSetting ? " (flip)" : " (cycle)");
             case SET:
                 return this.settingPath() + " = " + this.value;
+            case KEY:
+                return this.settingPath() + " (press)";
             case MODULE:
                 return this.module.getName();
             default:
@@ -479,6 +502,9 @@ public final class DialSlice {
             case SET:
                 this.setOrRestore();
                 return this.settingPath() + " -> " + this.currentValue();
+            case KEY:
+                ((KeySetting) this.setting).pulse();
+                return "Pressed " + this.settingPath();
             case PROFILE:
                 return Feral.profileManager.loadProfile(this.value)
                         ? "Loaded profile " + this.value

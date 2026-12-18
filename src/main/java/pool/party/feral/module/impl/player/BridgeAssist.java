@@ -14,10 +14,8 @@ import net.minecraft.world.HitResult;
 import pool.party.feral.event.ClientRotationEvent;
 import pool.party.feral.event.PrePlayerInputEvent;
 import pool.party.feral.event.PreSlotScrollEvent;
-import pool.party.feral.event.RightClickDelayTickEvent;
 import pool.party.feral.event.SendPacketEvent;
 import pool.party.feral.helper.RotationHelper;
-import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.setting.impl.ButtonSetting;
@@ -43,8 +41,6 @@ public class BridgeAssist extends Module {
     private final ButtonSetting onlyOnBackward;
     private final ButtonSetting prePlace;
     private final ButtonSetting disableHotbarScrolling;
-    private final ButtonSetting fastPlace;
-    private final SliderSetting fastPlaceDelay;
     private boolean placed;
     private boolean forceRelease;
     private boolean prePlacing;
@@ -66,8 +62,6 @@ public class BridgeAssist extends Module {
         this.registerSetting(this.onlyOnBackward = new ButtonSetting("Only on backward", false));
         this.registerSetting(this.onlyWhileSneaking = new ButtonSetting("Only while sneaking", false));
         this.registerSetting(this.prePlace = new ButtonSetting("Pre place", false));
-        this.registerSetting(this.fastPlace = new ButtonSetting("Fast place", false));
-        this.registerSetting(this.fastPlaceDelay = new SliderSetting("Fast place delay", " tick", 1.0, 0.0, 3.0, 1.0));
         this.closetModule = true;
         this.liteModule = true;
     }
@@ -76,11 +70,6 @@ public class BridgeAssist extends Module {
     public String getInfo() {
         double offset = this.edgeOffset.getInput();
         return offset == Math.rint(offset) ? Integer.toString((int) offset) : Double.toString(Utils.round(offset, 2));
-    }
-
-    @Override
-    public void guiUpdate() {
-        this.fastPlaceDelay.setVisible(this.fastPlace.isToggled(), this);
     }
 
     @Override
@@ -131,20 +120,6 @@ public class BridgeAssist extends Module {
         }
         this.updateEdgeSneak(e, sneakOnJump);
         if (!silent && this.releaseTick != -1 && !this.jumpSneak) this.centerCorner(e);
-    }
-
-    @ForgeEvents.SubscribeEvent
-    public void onRightClickDelayTick(RightClickDelayTickEvent e) {
-        if (!this.fastPlace.isToggled()
-                || !mc.focused
-                || !Utils.isBindDown(mc.options.useKey)
-                || !this.isAssistActive()) return;
-        ItemStack held = mc.player.getDisplayItemInHand();
-        if (held == null || held.size <= 0 || !(held.getItem() instanceof BlockItem)) return;
-
-        IAccessorMinecraft client = (IAccessorMinecraft) mc;
-        int delay = (int) this.fastPlaceDelay.getInput();
-        if (client.getRightClickDelayTimer() > delay) client.setRightClickDelayTimer(delay);
     }
 
     private static SimulatedPlayer movementPreview(PrePlayerInputEvent e) {
@@ -262,6 +237,7 @@ public class BridgeAssist extends Module {
     }
 
     private boolean meetsBridgeChecks(float forward) {
+        if (ModuleManager.godBridge.isBridging()) return false;
         if (this.disableOnForward.isToggled() && forward > 0) return false;
         if (this.onlyOnBackward.isToggled() && !mc.options.backKey.isPressed()) return false;
         float pitch = hasDetachedAim() ? ModuleManager.aimAssist.getCameraPitch() : mc.player.pitch;

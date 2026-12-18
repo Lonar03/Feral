@@ -1,6 +1,7 @@
 package pool.party.feral.module.impl.minigames;
 
 import java.awt.Color;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -56,6 +57,7 @@ import net.minecraft.item.PotionItem;
 import net.minecraft.item.SpawnEggItem;
 import net.minecraft.network.packet.c2s.play.PlayerUseC2SPacket;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
+import net.minecraft.network.packet.s2c.play.EntityPickupS2CPacket;
 import net.minecraft.network.packet.s2c.play.TeamS2CPacket;
 import net.minecraft.scoreboard.team.Team;
 import net.minecraft.text.StringUtils;
@@ -82,9 +84,12 @@ import pool.party.feral.module.setting.impl.GroupSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ClientPlatform;
 import pool.party.feral.platform.ornithe.ForgeEvents;
+import pool.party.feral.utility.BedWarsGenTimer;
 import pool.party.feral.utility.BlockUtils;
 import pool.party.feral.utility.CombatTargeting;
+import pool.party.feral.utility.DiamondGenTracker;
 import pool.party.feral.utility.DragonDivePrediction;
+import pool.party.feral.utility.HudPosition;
 import pool.party.feral.utility.OverlayEntityScans;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.SharedBlockHighlightCache;
@@ -116,6 +121,21 @@ public class BedWars extends Module {
             "Rotating Items",
             "Purchase Enemy Tracker"));
     private static final Pattern SCOREBOARD_DATE = Pattern.compile("\\d{1,2}/\\d{1,2}/\\d{2,4}");
+    private static final long STEAL_WARNING_MS = 5000L;
+    private static final float STEAL_WARNING_SCALE = 2.0F;
+    private static final Map<String, String> TEAM_NAMES = new HashMap<>();
+
+    static {
+        TEAM_NAMES.put("§c", "RED");
+        TEAM_NAMES.put("§9", "BLUE");
+        TEAM_NAMES.put("§a", "GREEN");
+        TEAM_NAMES.put("§e", "YELLOW");
+        TEAM_NAMES.put("§b", "AQUA");
+        TEAM_NAMES.put("§f", "WHITE");
+        TEAM_NAMES.put("§d", "PINK");
+        TEAM_NAMES.put("§8", "GRAY");
+    }
+
     private static final double OWN_BED_PROTECTION_RADIUS_SQ = 800.0;
     private static final int OWN_BED_SEARCH_HORIZONTAL_RADIUS = 24;
     private static final int OWN_BED_SEARCH_VERTICAL_RADIUS = 6;
@@ -149,6 +169,7 @@ public class BedWars extends Module {
     private Map<BlockPos, Long> obsidianPos = new HashMap<>();
     public List<SkyWars.SpawnEggInfo> entitySpawnQueue = new ArrayList<>();
     public List<Integer> spawnedMobs = new ArrayList<>();
+    private WeakReference<World> joinedWorld = new WeakReference<>(null);
     private BlockPos spawnAnchor;
     private Vec3d ownBedCenter;
     private boolean ownBedDestroyed;
@@ -195,6 +216,18 @@ public class BedWars extends Module {
     private float heightPosY = Float.NaN;
     private float heightRelativePosX = Float.NaN;
     private float heightRelativePosY = Float.NaN;
+    private final ButtonSetting ownDiamondGen;
+    private final DiamondGenTracker diamondGens = new DiamondGenTracker();
+    private final ButtonSetting diamondStealWarning;
+    /** Team (colored) -> what it took, for as long as the warning is shown. */
+    private final Map<String, BedWars.StealWarning> stealWarnings = new LinkedHashMap<>();
+    /** Top center of the text. */
+    public final HudPosition stealWarningPosition = HudPosition.relative(0.5F, 0.3F);
+
+    private float ownGenPosX = Float.NaN;
+    private float ownGenPosY = Float.NaN;
+    private float ownGenRelativePosX = Float.NaN;
+    private float ownGenRelativePosY = Float.NaN;
 
     public BedWars() {
         super("Bed Wars", Module.category.minigames);
@@ -225,6 +258,8 @@ public class BedWars extends Module {
         this.registerSetting(this.dragon = new ButtonSetting("Dragon", true));
         this.registerSetting(this.magicMilkTimer = new ButtonSetting("Magic milk timer", true));
         this.registerSetting(this.renderTimeWarp = new ButtonSetting("Render time warp", true));
+        this.registerSetting(this.ownDiamondGen = new ButtonSetting("Own diamond gen", true));
+        this.registerSetting(this.diamondStealWarning = new ButtonSetting("Diamond steal warning", true));
         this.registerSetting(this.heightHud = new ButtonSetting("Height HUD", true));
         this.registerSetting(this.woolOverlay = new ButtonSetting("Height wool overlay", true));
         this.registerSetting(this.woolColor = new SliderSetting("Wool color", 0, WOOL_COLORS));
@@ -237,6 +272,7 @@ public class BedWars extends Module {
 
     @Override
     public void guiUpdate() {
+        this.diamondStealWarning.setVisible(this.ownDiamondGen.isToggled(), this);
         this.woolColor.setVisible(this.woolOverlay.isToggled(), this);
         this.bedTracker.updateSettings(this);
     }
@@ -312,6 +348,11 @@ public class BedWars extends Module {
     }
 
     @Override
+    public void onEnable() {
+        this.joinedWorld = new WeakReference<>(mc.world);
+    }
+
+    @Override
     public void onDisable() {
         this.entitySpawnQueue.clear();
         this.spawnedMobs.clear();
@@ -324,6 +365,7 @@ public class BedWars extends Module {
         this.resetClosestEnemyHud();
         this.armorCheckTicks = -1;
         this.mapHeight = -1;
+        this.resetDiamondGens();
         this.updateWoolOverlay(false);
     }
 
@@ -334,6 +376,10 @@ public class BedWars extends Module {
         }
         if (setting == this.dragon && !this.dragon.isToggled()) {
             this.resetDragonHud();
+        }
+
+        if (setting == this.ownDiamondGen) {
+            this.resetDiamondGens();
         }
 
         if (setting == this.renderTimeWarp && !this.renderTimeWarp.isToggled()) {
@@ -670,7 +716,14 @@ public class BedWars extends Module {
             boolean showDragon = this.dragonFeaturesEnabled() && this.dragonDistance >= 0.0;
             boolean showHeight =
                     !mc.options.debugEnabled && playingBedWars && this.heightHud.isToggled() && this.mapHeight > 0;
-            if (showEnemyPanel || showMagicMilkTimer || showDragon || showHeight) {
+            List<String> genLines = !mc.options.debugEnabled && playingBedWars && this.ownDiamondGen.isToggled()
+                    ? this.diamondGens.getLines()
+                    : Collections.emptyList();
+            if (!mc.options.debugEnabled && playingBedWars && this.diamondStealWarning.isToggled()) {
+                this.renderStealWarnings();
+            }
+
+            if (showEnemyPanel || showMagicMilkTimer || showDragon || showHeight || !genLines.isEmpty()) {
                 Window resolution = new Window(mc);
                 this.syncHudPositions(resolution);
                 if (showDragon) {
@@ -691,6 +744,10 @@ public class BedWars extends Module {
                             this.heightText((int) Math.floor(mc.player.y), this.mapHeight),
                             this.heightPosX,
                             this.heightPosY);
+                }
+
+                if (!genLines.isEmpty()) {
+                    this.drawOwnGenHud(genLines, this.ownGenPosX, this.ownGenPosY);
                 }
             }
         }
@@ -771,6 +828,62 @@ public class BedWars extends Module {
         }
 
         return new BedWars.HudBoxBounds(left, top, right, bottom);
+    }
+
+    /** One box per generator, stacked. */
+    private BedWars.HudBoxBounds drawOwnGenHud(List<String> lines, float x, float textY) {
+        BedWars.HudBoxBounds first = null;
+        BedWars.HudBoxBounds last = null;
+        float right = 0.0F;
+        for (String line : lines) {
+            last = this.drawHudBox(line, x, textY);
+            first = first == null ? last : first;
+            right = Math.max(right, last.right);
+            textY += this.getHudFont().getFontHeight() + 9.0F;
+        }
+        return new BedWars.HudBoxBounds(first.left, first.top, right, last.bottom);
+    }
+
+    private void renderStealWarnings() {
+        long now = System.currentTimeMillis();
+        this.stealWarnings.values().removeIf(warning -> now >= warning.expiresAt);
+        if (!this.stealWarnings.isEmpty()) {
+            List<String> lines = new ArrayList<>();
+            this.stealWarnings.forEach((team, warning) -> lines.add(this.stealText(team, warning.amount)));
+            this.drawStealWarnings(lines);
+        }
+    }
+
+    private String stealText(String team, int amount) {
+        return team + " §fSTOLE §b" + amount + (amount == 1 ? " DIAMOND" : " DIAMONDS");
+    }
+
+    private BedWars.HudBoxBounds drawStealWarnings(List<String> lines) {
+        float x = this.stealWarningPosition.getX();
+        float y = this.stealWarningPosition.getY();
+        float lineHeight = mc.textRenderer.fontHeight + 2.0F;
+        float halfWidth = 0.0F;
+        GlStateManager.pushMatrix();
+        GlStateManager.translatef(x, y, 0.0F);
+        GlStateManager.scalef(STEAL_WARNING_SCALE, STEAL_WARNING_SCALE, 1.0F);
+        this.enableClosestEnemyAlphaBlending();
+
+        try {
+            for (int i = 0; i < lines.size(); i++) {
+                float half = mc.textRenderer.getWidth(lines.get(i)) / 2.0F;
+                halfWidth = Math.max(halfWidth, half);
+                mc.textRenderer.draw(lines.get(i), -half, i * lineHeight, -1, true);
+            }
+        } finally {
+            GlStateManager.disableBlend();
+            GlStateManager.popMatrix();
+        }
+
+        return new BedWars.HudBoxBounds(
+                x - halfWidth * STEAL_WARNING_SCALE,
+                y,
+                x + halfWidth * STEAL_WARNING_SCALE,
+                y + lines.size() * lineHeight * STEAL_WARNING_SCALE);
     }
 
     private BedWars.HudBoxBounds drawDragonHudBox(double distance, float x, float textY) {
@@ -919,6 +1032,12 @@ public class BedWars extends Module {
     @ForgeEvents.SubscribeEvent
     public void onWorldJoin(ForgeEvents.EntityJoinWorldEvent e) {
         if (e.entity == mc.player) {
+            // Also fires in the same game when you get teleported to unloaded chunks (respawning, spectating).
+            if (this.joinedWorld.get() == e.world) {
+                return;
+            }
+
+            this.joinedWorld = new WeakReference<>(e.world);
             this.armoredPlayer.clear();
             this.lastHeldMap.clear();
             this.lastAlertMap.clear();
@@ -930,6 +1049,7 @@ public class BedWars extends Module {
             this.resetTimeWarpTracking();
             this.resetDragonHud();
             this.resetClosestEnemyHud();
+            this.resetDiamondGens();
             this.armorCheckTicks = -1;
         } else if (e.entity instanceof IronGolemEntity) {
             if (Utils.getBedwarsStatus() != 2) {
@@ -966,6 +1086,16 @@ public class BedWars extends Module {
                 this.pendingSpawnAnchorCapture = false;
             }
             if (tracking) this.bedTracker.update(this, bedWarsStatus);
+
+            if (this.ownDiamondGen.isToggled() && bedWarsStatus == 2) {
+                // readSidebar() already cached this tick's lines while Bed Tracker is on.
+                List<String> lines = tracking ? this.bedTracker.sidebar : Utils.getSidebarLines();
+                this.diamondGens.tick(
+                        this.getOwnBase(), this.isEightTeams(lines), BedWarsGenTimer.elapsedSeconds(lines));
+                if (this.diamondStealWarning.isToggled()) {
+                    this.diamondGens.getThefts().forEach(this::warnAboutSteal);
+                }
+            }
 
             this.updateArmorReminder(bedWarsStatus);
             if (bedWarsStatus == 2
@@ -1020,6 +1150,48 @@ public class BedWars extends Module {
         }
     }
 
+    private void resetDiamondGens() {
+        this.diamondGens.reset();
+        this.stealWarnings.clear();
+    }
+
+    private void warnAboutSteal(DiamondGenTracker.Theft theft) {
+        Entity collector = mc.world.getEntity(theft.collectorId);
+        if (!(collector instanceof PlayerEntity) || collector == mc.player || Utils.isTeammate(collector)) {
+            return;
+        }
+
+        String team = this.teamLabel((PlayerEntity) collector);
+        long now = System.currentTimeMillis();
+        BedWars.StealWarning warning = this.stealWarnings.get(team);
+        if (warning == null || now >= warning.expiresAt) {
+            this.stealWarnings.put(team, warning = new BedWars.StealWarning());
+            this.ping();
+        }
+
+        // Diamonds are often picked up over a few ticks: count them together.
+        warning.amount += theft.amount;
+        warning.expiresAt = now + STEAL_WARNING_MS;
+    }
+
+    /** "TEAM RED" in the team's color, or the player's name when the color isn't a Bed Wars team. */
+    private String teamLabel(PlayerEntity player) {
+        String displayName = Team.getMemberDisplayName(player.getScoreboardTeam(), player.getName());
+        String color = Utils.getFirstColorCode(displayName).toLowerCase(Locale.ROOT);
+        String team = TEAM_NAMES.get(color);
+        return team != null ? color + "TEAM " + team : color + player.getName();
+    }
+
+    /** Solos and Doubles. The sidebar is the fallback for when /locraw didn't answer. */
+    private boolean isEightTeams(List<String> sidebar) {
+        String mode = LocrawHelper.getMode();
+        if (mode != null && mode.toUpperCase(Locale.ROOT).startsWith("BEDWARS_")) {
+            return mode.toUpperCase(Locale.ROOT).startsWith("BEDWARS_EIGHT_");
+        }
+
+        return sidebar.stream().anyMatch(line -> Utils.stripString(line).contains("Pink:"));
+    }
+
     private void updateArmorReminder(int bedWarsStatus) {
         if (this.armorCheckTicks < 0 || this.armorCheckTicks-- > 0) {
             return;
@@ -1046,9 +1218,18 @@ public class BedWars extends Module {
                 this.startTimeWarpCountdown(true);
             }
 
+            // Sent when dying with milk active. Within the last second it's a normal expiry: let the HUD show
+            // "Finished".
+            if (event.type != 2
+                    && strippedMessage.trim().startsWith("Your Magic Milk wore off!")
+                    && this.magicMilkExpiresAt - System.currentTimeMillis() > 1000L) {
+                this.magicMilkExpiresAt = 0L;
+            }
+
             if (event.type != 2 && BedTracker.isRoundStart(strippedMessage, this.bedTracker.ranked.isToggled())) {
                 if (this.bedTracker.enabled.isToggled()) this.bedTracker.startRound();
                 this.resetSpawnTracking();
+                this.resetDiamondGens();
                 this.pendingSpawnAnchorCapture = true;
                 this.magicMilkExpiresAt = 0L;
                 this.resetTimeWarpTracking();
@@ -1135,6 +1316,9 @@ public class BedWars extends Module {
                     && this.isNextToBed(p.getPos())) {
                 this.obsidianPos.put(p.getPos(), System.currentTimeMillis());
             }
+        } else if (e.getPacket() instanceof EntityPickupS2CPacket && this.ownDiamondGen.isToggled()) {
+            EntityPickupS2CPacket p = (EntityPickupS2CPacket) e.getPacket();
+            this.diamondGens.onPickup(p.getId(), p.getCollectorId());
         }
     }
 
@@ -1161,7 +1345,11 @@ public class BedWars extends Module {
     }
 
     private Vec3d getOwnBedReference(BedTracker tracker) {
-        if (this.ownBedDestroyed || tracker != null && tracker.match.destroyed()) return null;
+        return this.ownBedDestroyed || tracker != null && tracker.match.destroyed() ? null : this.getOwnBase();
+    }
+
+    /** Also known after the bed is gone, the generators stay yours. */
+    private Vec3d getOwnBase() {
         return this.ownBedCenter != null
                 ? this.ownBedCenter
                 : (this.spawnAnchor == null ? null : this.spawnAnchorCenter());
@@ -1462,6 +1650,22 @@ public class BedWars extends Module {
         this.setHeightAbsolutePosition(absoluteX, absoluteY, new Window(mc));
     }
 
+    public float getOwnGenRelativePosX() {
+        this.syncHudPositions();
+        return this.ownGenRelativePosX;
+    }
+
+    public float getOwnGenRelativePosY() {
+        this.syncHudPositions();
+        return this.ownGenRelativePosY;
+    }
+
+    public void setOwnGenRelativePosition(float normalizedX, float normalizedY) {
+        this.ownGenRelativePosX = normalizedX;
+        this.ownGenRelativePosY = normalizedY;
+        this.syncHudPositions();
+    }
+
     private void syncHudPositions() {
         this.syncHudPositions(new Window(mc));
     }
@@ -1519,6 +1723,13 @@ public class BedWars extends Module {
 
         this.heightPosX = this.heightRelativePosX * scaledWidth;
         this.heightPosY = this.heightRelativePosY * scaledHeight;
+        if (Float.isNaN(this.ownGenRelativePosX) || Float.isNaN(this.ownGenRelativePosY)) {
+            this.ownGenRelativePosX = 0.0F;
+            this.ownGenRelativePosY = (this.heightPosY + fontHeight + 9.0F) / scaledHeight;
+        }
+
+        this.ownGenPosX = this.ownGenRelativePosX * scaledWidth;
+        this.ownGenPosY = this.ownGenRelativePosY * scaledHeight;
     }
 
     private void setClosestEnemyAbsolutePosition(float absoluteX, float absoluteY, Window resolution) {
@@ -1549,6 +1760,13 @@ public class BedWars extends Module {
         this.heightRelativePosY = absoluteY / Math.max(1, resolution.getHeight());
     }
 
+    private void setOwnGenAbsolutePosition(float absoluteX, float absoluteY, Window resolution) {
+        this.ownGenPosX = absoluteX;
+        this.ownGenPosY = absoluteY;
+        this.ownGenRelativePosX = absoluteX / Math.max(1, resolution.getWidth());
+        this.ownGenRelativePosY = absoluteY / Math.max(1, resolution.getHeight());
+    }
+
     private void resetHudPositions(Window resolution) {
         float fontHeight = this.getHudFont().getFontHeight();
         float closestEnemyY = resolution.getHeight() / 4.0F - fontHeight / 2.0F;
@@ -1557,6 +1775,8 @@ public class BedWars extends Module {
         this.setDragonAbsolutePosition(0.0F, Math.max(5.0F, closestEnemyY - fontHeight - 9.0F), resolution);
         this.setMagicMilkAbsolutePosition(0.0F, magicMilkY, resolution);
         this.setHeightAbsolutePosition(0.0F, magicMilkY + fontHeight + 9.0F, resolution);
+        this.setOwnGenAbsolutePosition(0.0F, magicMilkY + (fontHeight + 9.0F) * 2.0F, resolution);
+        this.stealWarningPosition.reset();
     }
 
     private void ping() {
@@ -1767,6 +1987,8 @@ public class BedWars extends Module {
         private static final int DRAG_MAGIC_MILK = 2;
         private static final int DRAG_DRAGON = 3;
         private static final int DRAG_HEIGHT = 4;
+        private static final int DRAG_OWN_GEN = 5;
+        private static final int DRAG_STEAL_WARNING = 6;
         private static final long ARROW_HOLD_DELAY_MS = 300L;
         private static final long ARROW_INITIAL_REPEAT_MS = 120L;
         private static final long ARROW_MIN_REPEAT_MS = 40L;
@@ -1776,6 +1998,8 @@ public class BedWars extends Module {
         private BedWars.HudBoxBounds magicMilkBounds;
         private BedWars.HudBoxBounds dragonBounds;
         private BedWars.HudBoxBounds heightBounds;
+        private BedWars.HudBoxBounds ownGenBounds;
+        private BedWars.HudBoxBounds stealWarningBounds;
         private int dragging = 0;
         private float closestEnemyX;
         private float closestEnemyY;
@@ -1785,6 +2009,8 @@ public class BedWars extends Module {
         private float dragonY;
         private float heightX;
         private float heightY;
+        private float ownGenX;
+        private float ownGenY;
         private float dragStartX;
         private float dragStartY;
         private int lastMouseX;
@@ -1818,6 +2044,7 @@ public class BedWars extends Module {
             BedWars.this.setMagicMilkAbsolutePosition(this.magicMilkX, this.magicMilkY, resolution);
             BedWars.this.setDragonAbsolutePosition(this.dragonX, this.dragonY, resolution);
             BedWars.this.setHeightAbsolutePosition(this.heightX, this.heightY, resolution);
+            BedWars.this.setOwnGenAbsolutePosition(this.ownGenX, this.ownGenY, resolution);
             List<BedWars.EnemyHudEntry> previewEntries = new ArrayList<>();
             int previewPlayers = Math.max(1, (int) BedWars.this.closestEnemy.getInput());
 
@@ -1842,6 +2069,10 @@ public class BedWars extends Module {
             this.magicMilkBounds = BedWars.this.drawHudBox("§7Magic Milk: §a30.0s", this.magicMilkX, this.magicMilkY);
             this.dragonBounds = BedWars.this.drawDragonHudBox(50.0, this.dragonX, this.dragonY);
             this.heightBounds = BedWars.this.drawHudBox(BedWars.this.heightText(87, 111), this.heightX, this.heightY);
+            this.ownGenBounds = BedWars.this.drawOwnGenHud(
+                    Arrays.asList("§7L: §b2 Diamonds §c-5 §a+2", "§7R: §b4 Diamonds"), this.ownGenX, this.ownGenY);
+            this.stealWarningBounds =
+                    BedWars.this.drawStealWarnings(Collections.singletonList(BedWars.this.stealText("§cTEAM RED", 4)));
             String message = "Drag a box to reposition it.";
             int messageX = resolution.getWidth() / 2 - this.textRenderer.getWidth(message) / 2;
             int messageY = resolution.getHeight() / 2 - 10;
@@ -1886,8 +2117,12 @@ public class BedWars extends Module {
                 return 2;
             } else if (this.dragonBounds != null && this.dragonBounds.contains(mouseX, mouseY)) {
                 return 3;
+            } else if (this.heightBounds != null && this.heightBounds.contains(mouseX, mouseY)) {
+                return 4;
+            } else if (this.ownGenBounds != null && this.ownGenBounds.contains(mouseX, mouseY)) {
+                return 5;
             } else {
-                return this.heightBounds != null && this.heightBounds.contains(mouseX, mouseY) ? 4 : 0;
+                return this.stealWarningBounds != null && this.stealWarningBounds.contains(mouseX, mouseY) ? 6 : 0;
             }
         }
 
@@ -1930,6 +2165,13 @@ public class BedWars extends Module {
                 this.heightX += offsetX;
                 this.heightY += offsetY;
                 BedWars.this.setHeightAbsolutePosition(this.heightX, this.heightY, resolution);
+            } else if (box == 5) {
+                this.ownGenX += offsetX;
+                this.ownGenY += offsetY;
+                BedWars.this.setOwnGenAbsolutePosition(this.ownGenX, this.ownGenY, resolution);
+            } else if (box == 6) {
+                HudPosition position = BedWars.this.stealWarningPosition;
+                position.setAbsolute(position.getX() + offsetX, position.getY() + offsetY, resolution);
             }
         }
 
@@ -1955,6 +2197,12 @@ public class BedWars extends Module {
                 } else if (this.dragging == 4) {
                     this.heightX = this.dragStartX + mouseX - this.lastMouseX;
                     this.heightY = this.dragStartY + mouseY - this.lastMouseY;
+                } else if (this.dragging == 5) {
+                    this.ownGenX = this.dragStartX + mouseX - this.lastMouseX;
+                    this.ownGenY = this.dragStartY + mouseY - this.lastMouseY;
+                } else if (this.dragging == 6) {
+                    BedWars.this.stealWarningPosition.setAbsolute(
+                            this.dragStartX + mouseX - this.lastMouseX, this.dragStartY + mouseY - this.lastMouseY);
                 } else if (this.closestEnemyBounds != null && this.closestEnemyBounds.contains(mouseX, mouseY)) {
                     this.beginDragging(1, this.closestEnemyX, this.closestEnemyY, mouseX, mouseY);
                 } else if (this.magicMilkBounds != null && this.magicMilkBounds.contains(mouseX, mouseY)) {
@@ -1963,6 +2211,11 @@ public class BedWars extends Module {
                     this.beginDragging(3, this.dragonX, this.dragonY, mouseX, mouseY);
                 } else if (this.heightBounds != null && this.heightBounds.contains(mouseX, mouseY)) {
                     this.beginDragging(4, this.heightX, this.heightY, mouseX, mouseY);
+                } else if (this.ownGenBounds != null && this.ownGenBounds.contains(mouseX, mouseY)) {
+                    this.beginDragging(5, this.ownGenX, this.ownGenY, mouseX, mouseY);
+                } else if (this.stealWarningBounds != null && this.stealWarningBounds.contains(mouseX, mouseY)) {
+                    HudPosition position = BedWars.this.stealWarningPosition;
+                    this.beginDragging(6, position.getX(), position.getY(), mouseX, mouseY);
                 }
             }
         }
@@ -2001,6 +2254,8 @@ public class BedWars extends Module {
             this.dragonY = BedWars.this.dragonPosY;
             this.heightX = BedWars.this.heightPosX;
             this.heightY = BedWars.this.heightPosY;
+            this.ownGenX = BedWars.this.ownGenPosX;
+            this.ownGenY = BedWars.this.ownGenPosY;
         }
 
         public void removed() {
@@ -2011,6 +2266,11 @@ public class BedWars extends Module {
         public boolean shouldPauseGame() {
             return false;
         }
+    }
+
+    private static final class StealWarning {
+        private int amount;
+        private long expiresAt;
     }
 
     private static final class EnemyHudEntry {

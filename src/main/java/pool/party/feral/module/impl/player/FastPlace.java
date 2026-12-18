@@ -31,6 +31,8 @@ public class FastPlace extends Module {
     public ButtonSetting perkException;
     public ItemListSetting perkItems;
     public ButtonSetting pitchCheck;
+    public ButtonSetting notMovingForward;
+    public ButtonSetting whileSneaking;
     public ButtonSetting showBlockCount;
     public ButtonSetting editPosition;
     public ButtonSetting ignoredHeldItemsToggle;
@@ -62,6 +64,8 @@ public class FastPlace extends Module {
         this.perkItems.addItem("minecraft:sugar");
         this.registerSetting(this.perkItems);
         this.registerSetting(this.pitchCheck = new ButtonSetting("Pitch check", false));
+        this.registerSetting(this.notMovingForward = new ButtonSetting("Not moving forward", false));
+        this.registerSetting(this.whileSneaking = new ButtonSetting("While sneaking", false));
         this.registerSetting(this.showBlockCount = new ButtonSetting("Show block count", false));
         this.registerSetting(
                 this.editPosition =
@@ -113,7 +117,7 @@ public class FastPlace extends Module {
                 this.rightClickStartTime = now;
             }
 
-            if (this.canFastPlace(now, true)) {
+            if (this.meetsMovementChecks() && this.canFastPlace(now, true)) {
                 int delay = (int) this.tickDelay.getInput();
                 if (delay == 0) {
                     ((IAccessorMinecraft) mc).setRightClickDelayTimer(0);
@@ -137,7 +141,7 @@ public class FastPlace extends Module {
             if (packet.getFace() == 255) {
                 ItemStack packetStack = packet.getItemInHand();
                 if (packetStack != null && packetStack.getItem() instanceof BlockItem) {
-                    if (this.canFastPlace(System.currentTimeMillis(), true)) {
+                    if (this.meetsMovementChecks() && this.canFastPlace(System.currentTimeMillis(), true)) {
                         if (Math.random() < 0.7) {
                             e.setCanceled(true);
                         }
@@ -271,6 +275,12 @@ public class FastPlace extends Module {
                 || item instanceof net.minecraft.item.ShearsItem
                 || item instanceof net.minecraft.item.FlintAndSteelItem
                 || item instanceof net.minecraft.item.DyeItem;
+    }
+
+    /** Physical keys only, so Bridge Assist's automatic sneak doesn't count. Not used by the block count HUD. */
+    private boolean meetsMovementChecks() {
+        return (!this.notMovingForward.isToggled() || !Utils.isBindDown(mc.options.forwardKey))
+                && (!this.whileSneaking.isToggled() || Utils.isBindDown(mc.options.sneakKey));
     }
 
     private boolean canFastPlace(long now, boolean requireActivationDelay) {

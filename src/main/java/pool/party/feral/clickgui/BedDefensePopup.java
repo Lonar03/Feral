@@ -14,7 +14,6 @@ import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
-import pool.party.feral.module.impl.player.BedDefense;
 import pool.party.feral.module.impl.player.BedDefense.Placement;
 import pool.party.feral.module.impl.player.BedDefense.Preset;
 import pool.party.feral.utility.RenderUtils;
@@ -56,7 +55,7 @@ public final class BedDefensePopup {
         }
     }
 
-    private final BedDefense defense;
+    private final PresetOwner defense;
     private final Screen owner;
     private final Minecraft mc = Minecraft.getInstance();
     private final TextFieldWidget input = new TextFieldWidget(0, mc.textRenderer, 0, 0, 168, 18);
@@ -74,7 +73,7 @@ public final class BedDefensePopup {
     private boolean cat;
     private int panel, field, raised, text, dim, accent;
 
-    private BedDefensePopup(BedDefense defense, Screen owner) {
+    private BedDefensePopup(PresetOwner defense, Screen owner) {
         this.defense = defense;
         this.owner = owner;
         this.input.setMaxLength(32);
@@ -82,7 +81,7 @@ public final class BedDefensePopup {
         this.select(defense.orderedPresets().stream().findFirst().orElse(null));
     }
 
-    public static void open(BedDefense defense) {
+    public static void open(PresetOwner defense) {
         Screen owner = Minecraft.getInstance().screen;
         if (owner instanceof ClickGui || BigCatGui.INSTANCE.ownsScreen(owner)) {
             active = new BedDefensePopup(defense, owner);
@@ -176,8 +175,8 @@ public final class BedDefensePopup {
             rect(0, 0, sw / this.scale, sh / this.scale, 0x66000000);
             this.card(this.x, this.y, WIDTH, HEIGHT);
             if (!this.cat) rect(this.x + 8, this.y + 29, this.x + WIDTH - 8, this.y + 30, 0x66516395);
-            this.label("Bed Defense", this.x + 11, this.y + 8, 220, this.text, this.title);
-            this.label("Preset priority", this.x + 11, this.y + 36, 130, this.dim, this.font);
+            this.label(this.defense.title(), this.x + 11, this.y + 8, 220, this.text, this.title);
+            this.label(this.defense.listTitle(), this.x + 11, this.y + 36, 130, this.dim, this.font);
             boolean naming = this.nameAction != null;
             float underX = naming ? -10000 : mx, underY = naming ? -10000 : my;
             for (int i = this.scroll; i < Math.min(order.size(), this.scroll + VIEW_ROWS); i++) {
@@ -206,17 +205,17 @@ public final class BedDefensePopup {
                             22,
                             11,
                             1.5F,
-                            this.toggles.towards(preset, preset.isEnabled(), 3F, true),
+                            this.toggles.towards(preset, this.defense.isEnabled(preset), 3F, true),
                             this.accent,
                             this.text,
                             255);
                 } else {
                     this.label(
-                            preset.isEnabled() ? "[+]" : "[-]",
+                            this.defense.isEnabled(preset) ? "[+]" : "[-]",
                             rx + 103,
                             row + 7,
                             23,
-                            preset.isEnabled() ? 0xFF14FF00 : this.text,
+                            this.defense.isEnabled(preset) ? 0xFF14FF00 : this.text,
                             this.font);
                 }
             }
@@ -248,11 +247,7 @@ public final class BedDefensePopup {
                 boolean renaming = this.nameAction == Control.RENAME;
                 this.card(fx, fy, 190, 94);
                 this.label(renaming ? "Rename layout" : "Record a layout", fx + 10, fy + 8, 170, this.text, this.title);
-                this.hint(
-                        renaming ? "Choose a unique layout name." : "Build around a bed, then Ctrl+R",
-                        fx + 10,
-                        fy + 25,
-                        170);
+                this.hint(renaming ? "Choose a unique layout name." : this.defense.recordHint(), fx + 10, fy + 25, 170);
                 this.previewFrame(fx + 10, fy + 40, 170, 18);
                 this.input.x = Math.round(fx + 11);
                 this.input.y = Math.round(fy + 41);
@@ -370,8 +365,7 @@ public final class BedDefensePopup {
             String suffix = " (" + i + ")";
             String name = root.substring(0, Math.min(root.length(), 32 - suffix.length())) + suffix;
             this.error = nonNull(this.defense.duplicatePreset(this.selected, name));
-            if (this.error.equals("That name is already used.")
-                    || this.error.equals("That preset name is already in the file.")) continue;
+            if (this.error.equals(PresetOwner.NAME_USED) || this.error.equals(PresetOwner.NAME_IN_FILE)) continue;
             if (this.error.isEmpty()) {
                 this.selectByName(name);
                 this.scroll = Math.max(0, this.defense.orderedPresets().size() - VIEW_ROWS);
@@ -438,7 +432,10 @@ public final class BedDefensePopup {
     }
 
     private boolean isReordering(float mouseY, List<Preset> order) {
-        return this.dragged != null && Math.abs(mouseY - this.dragY) > 4 && !order.isEmpty();
+        return this.defense.canReorder()
+                && this.dragged != null
+                && Math.abs(mouseY - this.dragY) > 4
+                && !order.isEmpty();
     }
 
     private int dropIndex(float mouseY, int count) {

@@ -2023,7 +2023,7 @@ public final class BigCatGui extends ScriptDefaults {
         } else if (st instanceof pool.party.feral.module.setting.impl.ColorSetting) {
             drawColorRow(mod, (pool.party.feral.module.setting.impl.ColorSetting) st, x, y, w);
         } else if (st instanceof pool.party.feral.module.setting.impl.KeySetting) {
-            drawKeyRow((pool.party.feral.module.setting.impl.KeySetting) st, x, y, w);
+            drawKeyRow(mod, (pool.party.feral.module.setting.impl.KeySetting) st, x, y, w);
         } else if (st instanceof pool.party.feral.module.setting.impl.TextSetting) {
             drawTextRow(mod, (pool.party.feral.module.setting.impl.TextSetting) st, x, y, w);
         } else if (isListSetting(st)) {
@@ -2432,7 +2432,7 @@ public final class BigCatGui extends ScriptDefaults {
 
     /* ------------------------------------------------------------ key/text rows */
 
-    private void drawKeyRow(pool.party.feral.module.setting.impl.KeySetting ks, float x, float y, float w) {
+    private void drawKeyRow(Module mod, pool.party.feral.module.setting.impl.KeySetting ks, float x, float y, float w) {
         float rowH = 26f * s;
         float cy = y + rowH / 2f;
         boolean binding = bindKey == ks;
@@ -2465,6 +2465,16 @@ public final class BigCatGui extends ScriptDefaults {
             if (binding) {
                 bindKey = null;
             }
+        }
+        if (Dial.isLinked(mod, ks)) {
+            drawDialMark(x - 6f * s, cy);
+        }
+        // Name side: right click, or middle click anywhere on the row, makes a Dial slice that presses the key
+        if (!binding
+                && (rightClicked(x - 4f * s, y, w - pw + 2f * s, rowH)
+                        || pressMiddle && inside(x - 4f * s, y, w + 8f * s, rowH))) {
+            pressMiddle = false;
+            Dial.toggleLink(mod, ks);
         }
     }
 

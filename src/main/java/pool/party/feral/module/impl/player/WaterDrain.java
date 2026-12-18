@@ -48,8 +48,9 @@ import pool.party.feral.utility.Utils;
 
 /** Hard-style source-water detection using Feral's regular view and block interaction helpers. */
 public final class WaterDrain extends Module {
-    private static final int DRAIN_MARGIN = 4;
-    private static final int MAX_SUPPORT = 3;
+    // Water Helper plans around the same limits.
+    static final int DRAIN_MARGIN = 4;
+    static final int MAX_SUPPORT = 3;
     private static final int VISUAL_RANGE = 32;
     private static final Direction[] FACES = Direction.values();
     private final SliderSetting fov = new SliderSetting("FOV", "", 180, 30, 360, 1);
@@ -303,7 +304,10 @@ public final class WaterDrain extends Module {
                 for (BlockPos water : indexed) {
                     double d = show ? water.squaredDistanceToCenter(eyes.x, eyes.y, eyes.z) : cutoff;
                     boolean mark = show && d < cutoff;
-                    boolean nearby = actionChunk && distance(center, water) <= radius && !covered.contains(water);
+                    boolean nearby = actionChunk
+                            && distance(center, water) <= radius
+                            && !covered.contains(water)
+                            && (ModuleManager.waterHelper == null || !ModuleManager.waterHelper.isOwnWater(water));
                     if ((!nearby && !mark) || !this.isSource(water)) continue;
                     if (mark) {
                         if (markers.size() == limit) markers.remove();
@@ -598,13 +602,14 @@ public final class WaterDrain extends Module {
     // Each step attaches to one face. At a corner, both axes must reach the cube.
     private static int stepsToZone(BlockPos pos, List<BlockPos> sources) {
         int best = Integer.MAX_VALUE;
-        for (BlockPos source : sources) {
-            int steps = Math.max(0, Math.abs(pos.getX() - source.getX()) - DRAIN_MARGIN)
-                    + Math.max(0, Math.abs(pos.getY() - source.getY()) - DRAIN_MARGIN)
-                    + Math.max(0, Math.abs(pos.getZ() - source.getZ()) - DRAIN_MARGIN);
-            best = Math.min(best, steps);
-        }
+        for (BlockPos source : sources) best = Math.min(best, stepsToZone(pos, source));
         return best;
+    }
+
+    static int stepsToZone(BlockPos pos, BlockPos source) {
+        return Math.max(0, Math.abs(pos.getX() - source.getX()) - DRAIN_MARGIN)
+                + Math.max(0, Math.abs(pos.getY() - source.getY()) - DRAIN_MARGIN)
+                + Math.max(0, Math.abs(pos.getZ() - source.getZ()) - DRAIN_MARGIN);
     }
 
     private static BlockPos closestSource(BlockPos point, List<BlockPos> sources) {

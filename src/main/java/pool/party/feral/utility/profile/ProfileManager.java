@@ -374,6 +374,10 @@ public class ProfileManager implements IMinecraftInstance {
             moduleInformation.addProperty("heightPosY", bedWars.getHeightPosY());
             moduleInformation.addProperty("heightRelPosX", bedWars.getHeightRelativePosX());
             moduleInformation.addProperty("heightRelPosY", bedWars.getHeightRelativePosY());
+            moduleInformation.addProperty("ownGenRelPosX", bedWars.getOwnGenRelativePosX());
+            moduleInformation.addProperty("ownGenRelPosY", bedWars.getOwnGenRelativePosY());
+            moduleInformation.addProperty("stealWarningRelPosX", bedWars.stealWarningPosition.getRelativeX());
+            moduleInformation.addProperty("stealWarningRelPosY", bedWars.stealWarningPosition.getRelativeY());
         } else if (module instanceof SkyWars) {
             SkyWars skyWars = (SkyWars) module;
             moduleInformation.addProperty("closestEnemyPosX", skyWars.getClosestEnemyPosX());
@@ -683,6 +687,18 @@ public class ProfileManager implements IMinecraftInstance {
                             ? moduleInformation.get("heightPosY").getAsFloat()
                             : bedWars.getHeightPosY();
                     bedWars.setHeightAbsolutePosition(posX, posY);
+                }
+
+                if (moduleInformation.has("ownGenRelPosX") && moduleInformation.has("ownGenRelPosY")) {
+                    bedWars.setOwnGenRelativePosition(
+                            moduleInformation.get("ownGenRelPosX").getAsFloat(),
+                            moduleInformation.get("ownGenRelPosY").getAsFloat());
+                }
+
+                if (moduleInformation.has("stealWarningRelPosX") && moduleInformation.has("stealWarningRelPosY")) {
+                    bedWars.stealWarningPosition.setRelative(
+                            moduleInformation.get("stealWarningRelPosX").getAsFloat(),
+                            moduleInformation.get("stealWarningRelPosY").getAsFloat());
                 }
 
                 if (moduleInformation.has("magicMilkRelPosX") && moduleInformation.has("magicMilkRelPosY")) {

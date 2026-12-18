@@ -5,6 +5,7 @@ import org.lwjgl.opengl.GL11;
 import pool.party.feral.Feral;
 import pool.party.feral.clickgui.components.Component;
 import pool.party.feral.module.Module;
+import pool.party.feral.module.impl.client.Dial;
 import pool.party.feral.module.impl.client.Gui;
 import pool.party.feral.module.setting.impl.KeySetting;
 import pool.party.feral.utility.RenderUtils.GuiMask;
@@ -54,6 +55,11 @@ public class BindComponent extends Component {
     @Override
     public void render() {
         FeralFontRenderer renderer = Gui.getClickGuiSettingFontRenderer();
+        if (this.keySetting != null && Dial.isLinked(this.moduleComponent.mod, this.keySetting)) {
+            ModuleComponent.drawDialMark(
+                    this.moduleComponent.categoryComponent.getX() + 0.5F + this.xOffset / 2.0F,
+                    this.moduleComponent.categoryComponent.getY() + this.o + 7.0F);
+        }
         GL11.glPushMatrix();
         GL11.glScaled(0.5, 0.5, 0.5);
         if (this.keySetting == null) {
@@ -109,6 +115,11 @@ public class BindComponent extends Component {
 
                 return true;
             } else {
+                // Right or middle click on a key setting: a Dial slice that presses it for one tick
+                if (this.keySetting != null && !this.isBinding && (button == 1 || button == 2)) {
+                    Dial.toggleLink(this.moduleComponent.mod, this.keySetting);
+                    return true;
+                }
                 if (this.moduleComponent.mod.canBeBound() && button == 0 && this.overBindText(x, y)) {
                     this.isBinding = !this.isBinding;
                     return true;

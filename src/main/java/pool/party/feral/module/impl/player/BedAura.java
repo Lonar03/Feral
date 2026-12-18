@@ -330,6 +330,10 @@ public class BedAura extends Module {
         return multiplier > 1.0F ? multiplier : 1.0F;
     }
 
+    public boolean swapsToTools() {
+        return this.swapToTools.isToggled();
+    }
+
     public int getBreakDelayTicks() {
         return Math.max(0, Math.min(5, (int) (this.breakDelay.getInput() / MS_PER_TICK)));
     }

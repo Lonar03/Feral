@@ -58,6 +58,7 @@ public class Feral {
         ForgeEvents.MinecraftForge.EVENT_BUS.register(this);
         ForgeEvents.MinecraftForge.EVENT_BUS.register(new DebugHelper());
         ForgeEvents.MinecraftForge.EVENT_BUS.register(new MouseHelper());
+        ForgeEvents.MinecraftForge.EVENT_BUS.register(new pool.party.feral.module.setting.impl.KeySetting.Ticker());
         ForgeEvents.MinecraftForge.EVENT_BUS.register(RotationHelper.get());
         ForgeEvents.MinecraftForge.EVENT_BUS.register(new pool.party.feral.helper.KeyInputTracker());
         ForgeEvents.MinecraftForge.EVENT_BUS.register(new PingHelper());
