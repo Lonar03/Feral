@@ -73,7 +73,46 @@ public final class AntiFireball extends Module {
     private final ButtonSetting editZone = new ButtonSetting("Customize incoming zone", this::openZone);
     private final ZoneSettings incomingZone;
 
-    private final Map<FireballEntity, Boolean> flights = new IdentityHashMap<>();
+    private static final class Flight {
+        private static final double SAME_HEADING = 0.9;
+        final Vec3d launchLook;
+        Vec3d ownDirection;
+        boolean ownLaunch;
+        boolean eligible;
+
+        Flight(FireballEntity projectile) {
+            boolean aimed = intersects(
+                    pickBox(projectile), mc.player.getEyePosition(1), mc.player.yaw, mc.player.pitch, AIM_REACH);
+            this.launchLook = aimed ? Utils.getLookVec(mc.player.yaw, mc.player.pitch) : null;
+            this.eligible = !aimed && RotationUtils.distanceSqFromEyeToClosestOnAABB(projectile) > 9;
+            if (projectile.shooter == mc.player) this.recordLaunch(flightMotion(projectile));
+        }
+
+        private void recordLaunch(Vec3d motion) {
+            this.ownLaunch = true;
+            if (motion.length() >= 0.025) this.ownDirection = motion.normalize();
+        }
+
+        boolean canTarget(FireballEntity projectile, Vec3d eye) {
+            // Shooter metadata can survive a deflection. Compare against the original flight, not current aim.
+            if (this.eligible && !this.ownLaunch && projectile.shooter != mc.player) return true;
+            Vec3d motion = flightMotion(projectile);
+            // A plugin may omit the shooter but launch directly along our crosshair.
+            if (this.ownDirection == null
+                    && (this.ownLaunch
+                            || projectile.shooter == mc.player
+                            || this.launchLook != null && motion.normalize().dot(this.launchLook) > SAME_HEADING)) {
+                this.recordLaunch(motion);
+                return false;
+            }
+            if (!isApproaching(projectile, eye, motion)) return false;
+            if (this.ownDirection != null) return motion.dot(this.ownDirection) <= SAME_HEADING * motion.length();
+            this.eligible = true;
+            return true;
+        }
+    }
+
+    private final Map<FireballEntity, Flight> flights = new IdentityHashMap<>();
     private World indexedWorld;
     private PlayerEntity indexedPlayer, sender;
     private FireballEntity target, lastHit;
@@ -145,8 +184,7 @@ public final class AntiFireball extends Module {
 
     private void index(Entity entity) {
         if (entity instanceof FireballEntity && entity.getShape() != null) {
-            this.flights.computeIfAbsent(
-                    (FireballEntity) entity, p -> RotationUtils.distanceSqFromEyeToClosestOnAABB(p) > 9);
+            this.flights.computeIfAbsent((FireballEntity) entity, Flight::new);
         }
     }
 
@@ -186,10 +224,9 @@ public final class AntiFireball extends Module {
                 && RotationUtils.distanceSqFromEyeToClosestOnAABB(this.lastHit) <= best) return;
         FireballEntity selected = null;
         boolean sending = false;
-        Iterator<Map.Entry<FireballEntity, Boolean>> it =
-                this.flights.entrySet().iterator();
+        Iterator<Map.Entry<FireballEntity, Flight>> it = this.flights.entrySet().iterator();
         while (it.hasNext()) {
-            Map.Entry<FireballEntity, Boolean> flight = it.next();
+            Map.Entry<FireballEntity, Flight> flight = it.next();
             FireballEntity projectile = flight.getKey();
             if (!this.isIndexed(projectile)) {
                 it.remove();
@@ -198,10 +235,7 @@ public final class AntiFireball extends Module {
             if (!projectile.inChunk || !projectile.canBePunched() || projectile == this.lastHit && this.deflected)
                 continue;
             if (projectile.getShape() == null || projectile.getShape().isInvalid()) continue;
-            if (!flight.getValue()) {
-                if (projectile.shooter == mc.player || !senderEnabled && !isApproaching(projectile, eye)) continue;
-                flight.setValue(true);
-            }
+            if (!flight.getValue().canTarget(projectile, eye)) continue;
             Box pickBox = pickBox(projectile);
             Vec3d nearest = RotationUtils.closestPointOnAabb(pickBox, eye);
             double distance = eye.squaredDistanceTo(nearest);
@@ -210,7 +244,8 @@ public final class AntiFireball extends Module {
                 continue;
             boolean canSend =
                     forward != null && forward.dot(position(projectile, 0).subtract(eye)) >= 0;
-            if (canSend && (distance > senderRange || !isApproaching(projectile, eye))) continue;
+            if (canSend && (distance > senderRange || !isApproaching(projectile, eye, flightMotion(projectile))))
+                continue;
             if (!this.inFov(pickBox, eye, nearest) || zone != null && !canSend && !crossesZone(projectile, zone))
                 continue;
             selected = projectile;
@@ -511,11 +546,12 @@ public final class AntiFireball extends Module {
                 && this.indexedWorld.getEntity(projectile.getNetworkId()) == projectile;
     }
 
-    private static boolean isApproaching(FireballEntity projectile, Vec3d eye) {
-        return eye.subtract(position(projectile, 0.5)).normalize().dot(flightMotion(projectile)) > 0.05;
+    private static boolean isApproaching(FireballEntity projectile, Vec3d eye, Vec3d motion) {
+        return eye.subtract(position(projectile, 0.5)).normalize().dot(motion) > 0.05;
     }
 
     private static Vec3d flightMotion(FireballEntity projectile) {
+        if (projectile.ticks == 0) return velocity(projectile);
         Vec3d motion = displacement(projectile);
         return motion.length() < 0.025 ? velocity(projectile) : motion;
     }
