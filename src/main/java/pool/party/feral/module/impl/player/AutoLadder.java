@@ -5,7 +5,10 @@ import java.util.List;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.LadderBlock;
+import net.minecraft.block.SlabBlock;
+import net.minecraft.block.StairsBlock;
 import net.minecraft.block.state.BlockState;
+import net.minecraft.client.entity.living.player.Input;
 import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
@@ -17,14 +20,15 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Direction.Plane;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
-import net.minecraft.util.math.Vec3i;
 import net.minecraft.world.HitResult;
 import net.minecraft.world.HitResult.Type;
 import net.minecraft.world.World;
 import pool.party.feral.Feral;
 import pool.party.feral.event.ClientRotationEvent;
 import pool.party.feral.event.GameTickEvent;
+import pool.party.feral.event.PlayerTeleportEvent;
 import pool.party.feral.event.PreAttackEvent;
+import pool.party.feral.event.PreEntityVelocityEvent;
 import pool.party.feral.event.PreInputEvent;
 import pool.party.feral.event.PrePlayerInputEvent;
 import pool.party.feral.event.RightClickMouseEvent;
@@ -36,16 +40,17 @@ import pool.party.feral.module.setting.impl.BlockListSetting;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
-import pool.party.feral.script.model.Simulation;
-import pool.party.feral.script.model.Vec3;
 import pool.party.feral.utility.BlockUtils;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.RotationUtils;
+import pool.party.feral.utility.SimulatedPlayer;
 import pool.party.feral.utility.Utils;
 
 public class AutoLadder extends Module {
     private static final int LOOKAHEAD_TICKS = 20;
-    private static final int GROUND_LOOKAHEAD_TICKS = 40;
+    // Allow enough air ticks to reach the next cell without a last-second turn.
+    private static final int GROUND_LOOKAHEAD_TICKS = 12;
+    private static final int MAX_GROUND_ATTEMPTS = 8;
     private static final int GUIDE_TIMEOUT_TICKS = 26;
     private static final int GUIDE_INVALID_LIMIT = 4;
     private static final int STAGE_INVALID_TICK_LIMIT = 2;
@@ -53,10 +58,10 @@ public class AutoLadder extends Module {
     private int retryAfterTick;
     private boolean fallQualified;
     private final List<Vec3d> fallPath = new ArrayList<>();
+    private final Direction[] placementFaces = new Direction[4];
     private boolean predictedLanding;
     private World trackedWorld;
-    private AutoLadder.RotationHit stableHit;
-    private AutoLadder.ExecutionStage stableStage;
+    private RotationHit stableHit;
     private static final double MAX_PLACE_BELOW_PLAYER_Y = 3.0;
     private static final double MAX_PLACE_XZ_DELTA = 4.5;
     private static final double ENTRY_TICK_WEIGHT = 120.0;
@@ -69,8 +74,8 @@ public class AutoLadder extends Module {
     private final ButtonSetting renderPlacements;
     private final ButtonSetting blockBlacklistToggle;
     private final BlockListSetting blockBlacklist;
-    private AutoLadder.ExecutionStage stage = AutoLadder.ExecutionStage.IDLE;
-    private AutoLadder.PlacementPlan activePlan;
+    private ExecutionStage stage = ExecutionStage.IDLE;
+    private PlacementPlan activePlan;
     private int currentPlacementTick;
     private boolean placedThisTick;
     private int lastPlacementAttemptTick = Integer.MIN_VALUE;
@@ -82,10 +87,11 @@ public class AutoLadder extends Module {
     private boolean hasStickyRotation;
     private int stageStartTick;
     private int rotationTick = Integer.MIN_VALUE;
-    private AutoLadder.ExecutionStage rotationStage;
-    private AutoLadder.RotationHit placementHit;
+    private ExecutionStage rotationStage;
+    private RotationHit placementHit;
     private LocalClientPlayerEntity trackedPlayer;
     private boolean movementClaimed;
+    private boolean trajectoryChanged;
 
     public AutoLadder() {
         super("AutoLadder", Module.category.player);
@@ -136,6 +142,12 @@ public class AutoLadder extends Module {
         this.rotationTick = Integer.MIN_VALUE;
         this.placementHit = null;
         this.session.updatePlayer();
+        if (this.trajectoryChanged) {
+            this.trajectoryChanged = false;
+            // Replan after the velocity has been applied, keeping the original hotbar slot.
+            if (this.activePlan != null) this.resetExecutionState(false, "velocity-changed");
+            this.retryAfterTick = this.currentPlacementTick;
+        }
         if (this.trackedPlayer != mc.player || this.trackedWorld != mc.world) {
             this.fallQualified = false;
             this.resetExecutionState(false, "player-changed");
@@ -149,29 +161,26 @@ public class AutoLadder extends Module {
             this.resetExecutionState(true, "module-not-ready");
             this.hasStickyRotation = false;
         } else {
-            if (!this.isCurrentlyFalling()) {
-                this.fallQualified = false;
-            }
-
+            boolean falling = this.isCurrentlyFalling();
+            if (!falling) this.fallQualified = false;
             if (this.shouldYieldToClutch()) {
                 this.yieldToClutch();
             } else if (!this.session.changedManually() && !this.hasIncompatibleModule()) {
-                if (!this.isCurrentlyFalling()) {
-                    this.fallQualified = false;
+                if (!falling) {
                     this.resetExecutionState(true, "fall-ended");
                 } else {
-                    if (!this.fallQualified
-                            && (this.minimumDropDistance.getInput() == 0.0
-                                    || this.heightAboveGround() >= this.minimumDropDistance.getInput())) {
-                        this.fallQualified = true;
-                    }
+                    if (!this.fallQualified)
+                        this.fallQualified = this.meetsMinimumDrop(this.minimumDropDistance.getInput());
 
                     if (this.activePlan == null) {
                         if (this.currentPlacementTick >= this.retryAfterTick
                                 && !this.session.restoring()
                                 && this.session.sent().rotationKnown
                                 && this.session.sent().positionKnown
-                                && this.shouldStartPlanningNow()) {
+                                && this.fallQualified
+                                && this.findLadderSlot() != -1
+                                && (!this.onlyWhileHoldingLadder.isToggled()
+                                        || this.isLadderStack(mc.player.getDisplayItemInHand()))) {
                             this.startExecutionPlan();
                         }
                     } else if (this.isInsideTargetLadder(this.activePlan.ladderPos)) {
@@ -179,18 +188,18 @@ public class AutoLadder extends Module {
                     } else if (!this.isPlanWithinPlacementBounds(this.activePlan)) {
                         this.resetExecutionState(true, "plan-out-of-bounds");
                     } else {
-                        if (this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT
+                        if (this.stage == ExecutionStage.PLACE_SUPPORT
                                 && this.isSolidLadderSupportBlock(this.activePlan.supportPlacePos)) {
-                            this.stage = AutoLadder.ExecutionStage.PLACE_LADDER;
+                            this.stage = ExecutionStage.PLACE_LADDER;
                             this.stageStartTick = this.currentPlacementTick;
                         }
 
-                        if (this.stage == AutoLadder.ExecutionStage.PLACE_LADDER
+                        if (this.stage == ExecutionStage.PLACE_LADDER
                                 && this.isLadderBlock(this.activePlan.ladderPos)) {
                             this.enterGuideState(this.currentPlacementTick);
                         }
 
-                        if (this.stage == AutoLadder.ExecutionStage.GUIDE_ENTRY) {
+                        if (this.stage == ExecutionStage.GUIDE_ENTRY) {
                             this.tickGuideState();
                         } else if (!this.shouldAbortForMissingItems()
                                 && this.currentPlacementTick - this.stageStartTick
@@ -213,6 +222,24 @@ public class AutoLadder extends Module {
     }
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
+    public void onVelocity(PreEntityVelocityEvent event) {
+        if (mc.isOnSameThread()
+                && mc.player != null
+                && event.packet.getId() == mc.player.getNetworkId()
+                && !event.isCanceled()
+                && !mc.player.onGround) {
+            this.trajectoryChanged = true;
+        }
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onCorrection(PlayerTeleportEvent.Applying event) {
+        // A predicted support at the old position may never have been placed on the server.
+        this.trajectoryChanged = this.fallQualified = this.hasStickyRotation = false;
+        this.resetExecutionState(true, "position-corrected");
+    }
+
+    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onClientRotation(ClientRotationEvent e) {
         if (!this.isModuleReady()) {
             this.resetExecutionState(true, "module-not-ready");
@@ -224,7 +251,7 @@ public class AutoLadder extends Module {
             this.hasStickyRotation = false;
         } else if (this.session.holdingAim()) {
             this.claimRotations(e, this.session.heldYaw(), this.session.heldPitch());
-        } else if (this.activePlan == null || this.stage == AutoLadder.ExecutionStage.GUIDE_ENTRY) {
+        } else if (this.activePlan == null || this.stage == ExecutionStage.GUIDE_ENTRY) {
             this.restoreRotations(e);
             if (this.activePlan != null && e.yaw == null) {
                 this.claimRotations(e, mc.player.yaw, mc.player.pitch);
@@ -233,9 +260,9 @@ public class AutoLadder extends Module {
             this.resetExecutionState(true, "plan-out-of-bounds");
             this.restoreRotations(e);
         } else {
-            AutoLadder.RotationHit hit = this.resolveStableHit();
+            RotationHit hit = this.resolveStableHit();
             if (hit == null) {
-                if (++this.stageInvalidTicks > 2) {
+                if (++this.stageInvalidTicks > STAGE_INVALID_TICK_LIMIT) {
                     this.resetExecutionState(true, "no-placement-ray");
                 }
 
@@ -306,13 +333,12 @@ public class AutoLadder extends Module {
                     && this.rotationTick == this.currentPlacementTick
                     && this.rotationStage == this.stage
                     && this.placementHit != null
-                    && (this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT
-                            || this.stage == AutoLadder.ExecutionStage.PLACE_LADDER)) {
+                    && (this.stage == ExecutionStage.PLACE_SUPPORT || this.stage == ExecutionStage.PLACE_LADDER)) {
                 Float yaw = RotationHelper.get().getServerYaw();
                 Float pitch = RotationHelper.get().getServerPitch();
                 if (yaw != null && pitch != null && RotationHelper.get().ownsServerRelativeMovement()) {
                     HitResult hit = RotationUtils.rayCastBlock(this.getPlacementReach(), yaw, pitch);
-                    BlockPos placePos = this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT
+                    BlockPos placePos = this.stage == ExecutionStage.PLACE_SUPPORT
                             ? this.activePlan.supportPlacePos
                             : this.activePlan.ladderPos;
                     BlockPos anchor = this.placementHit.mop.getPos();
@@ -354,11 +380,11 @@ public class AutoLadder extends Module {
                                         this.placedThisTick = true;
                                         mc.player.swingArm();
                                         mc.getItemInHandRenderer().onBlockUsed();
-                                        if (this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT
+                                        if (this.stage == ExecutionStage.PLACE_SUPPORT
                                                 && this.isSolidLadderSupportBlock(this.activePlan.supportPlacePos)) {
-                                            this.stage = AutoLadder.ExecutionStage.PLACE_LADDER;
+                                            this.stage = ExecutionStage.PLACE_LADDER;
                                             this.stageStartTick = this.currentPlacementTick;
-                                        } else if (this.stage == AutoLadder.ExecutionStage.PLACE_LADDER
+                                        } else if (this.stage == ExecutionStage.PLACE_LADDER
                                                 && this.isLadderBlock(this.activePlan.ladderPos)) {
                                             this.enterGuideState(this.currentPlacementTick);
                                         }
@@ -380,10 +406,10 @@ public class AutoLadder extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGH)
     public void onPrePlayerInput(PrePlayerInputEvent e) {
-        if (!this.isModuleReady()
+        if (this.activePlan == null
+                || !this.isModuleReady()
                 || !this.isCurrentlyFalling()
-                || this.activePlan == null
-                || this.stage == AutoLadder.ExecutionStage.IDLE
+                || this.stage == ExecutionStage.IDLE
                 || !RotationHelper.get().ownsServerRelativeMovement()
                 || this.session.changedManually()
                 || this.hasIncompatibleModule()) {
@@ -418,46 +444,28 @@ public class AutoLadder extends Module {
                 && this.activePlan != null
                 && this.trackedWorld == mc.world
                 && this.trackedPlayer == mc.player
-                && (this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT
-                        || this.stage == AutoLadder.ExecutionStage.PLACE_LADDER)) {
-            AutoLadder.PlacementPlan plan = this.activePlan;
-            if (this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT
+                && (this.stage == ExecutionStage.PLACE_SUPPORT || this.stage == ExecutionStage.PLACE_LADDER)) {
+            PlacementPlan plan = this.activePlan;
+            if (this.stage == ExecutionStage.PLACE_SUPPORT
                     && plan.supportPlacePos != null
                     && !this.isSolidLadderSupportBlock(plan.supportPlacePos)) {
                 RenderUtils.renderBlock(plan.supportPlacePos, -43691, false, true);
             }
 
             if (!this.isLadderBlock(plan.ladderPos)) {
-                double x = plan.ladderPos.getX();
-                double z = plan.ladderPos.getZ();
-                double width = 1.0;
-                double depth = 1.0;
-                switch (plan.ladderFace) {
-                    case NORTH:
-                        z += 0.875;
-                        depth = 0.125;
-                        break;
-                    case SOUTH:
-                        depth = 0.125;
-                        break;
-                    case WEST:
-                        x += 0.875;
-                        width = 0.125;
-                        break;
-                    case EAST:
-                        width = 0.125;
-                        break;
-                    default:
-                        return;
-                }
-
+                int dx = plan.ladderFace.getOffsetX();
+                int dz = plan.ladderFace.getOffsetZ();
+                double x = plan.ladderPos.getX() + (dx < 0 ? 0.875 : 0);
+                double z = plan.ladderPos.getZ() + (dz < 0 ? 0.875 : 0);
+                double width = dx == 0 ? 1 : 0.125;
+                double depth = dz == 0 ? 1 : 0.125;
                 RenderUtils.renderBox(x, plan.ladderPos.getY(), z, width, 1.0, depth, -21931, false, true);
             }
         }
     }
 
     private void startExecutionPlan() {
-        AutoLadder.PlacementPlan plan = this.buildDeterministicPlan();
+        PlacementPlan plan = this.buildDeterministicPlan();
         if (plan == null) {
             this.resetExecutionState(true, "no-valid-plan");
         } else {
@@ -465,12 +473,10 @@ public class AutoLadder extends Module {
         }
     }
 
-    private void activatePlan(AutoLadder.PlacementPlan plan) {
+    private void activatePlan(PlacementPlan plan) {
         this.activePlan = plan;
         this.stableHit = null;
-        this.stage = plan.requiresSupportPlacement
-                ? AutoLadder.ExecutionStage.PLACE_SUPPORT
-                : AutoLadder.ExecutionStage.PLACE_LADDER;
+        this.stage = plan.requiresSupportPlacement ? ExecutionStage.PLACE_SUPPORT : ExecutionStage.PLACE_LADDER;
         this.stageStartTick = this.currentPlacementTick;
         this.guideStartTick = this.currentPlacementTick;
         this.guideInvalidTicks = 0;
@@ -483,211 +489,252 @@ public class AutoLadder extends Module {
     }
 
     private void tickGuideState() {
-        if (this.activePlan != null && this.stage == AutoLadder.ExecutionStage.GUIDE_ENTRY) {
-            if (mc.player.isClimbing() || this.isInsideTargetLadder(this.activePlan.ladderPos)) {
-                this.resetExecutionState(true, "guide-success");
-            } else if (mc.player.onGround) {
-                this.resetExecutionState(true, "guide-grounded");
-            } else if (!this.isPlanWithinPlacementBounds(this.activePlan)) {
-                this.resetExecutionState(true, "guide-plan-out-of-bounds");
-            } else if (!this.isLadderBlock(this.activePlan.ladderPos)) {
-                this.resetExecutionState(true, "ladder-missing");
-            } else {
-                AutoLadder.EntryEstimate estimate =
-                        this.estimateLadderEntry(this.activePlan.ladderPos, this.activePlan.ladderFace, null, 0, 0);
-                if (!estimate.valid()) {
-                    this.guideInvalidTicks++;
-                    if (this.guideInvalidTicks > 4) {
-                        this.resetExecutionState(true, "guide-unreachable");
-                        return;
-                    }
-                } else {
-                    this.guideInvalidTicks = 0;
-                }
-
-                int playerTick = this.getPlacementPlayerTick();
-                if (playerTick != Integer.MIN_VALUE
-                        && this.guideStartTick != Integer.MIN_VALUE
-                        && playerTick - this.guideStartTick > 26) {
-                    this.resetExecutionState(true, "guide-timeout");
-                }
-            }
+        // The tick handler already checked fall state, plan and bounds.
+        if (!this.isLadderBlock(this.activePlan.ladderPos)) {
+            this.resetExecutionState(true, "ladder-missing");
+            return;
+        }
+        EntryEstimate estimate = this.estimateLadderEntry(this.activePlan.ladderPos, this.activePlan.ladderFace, 0);
+        this.guideInvalidTicks = estimate.valid() ? 0 : this.guideInvalidTicks + 1;
+        if (this.guideInvalidTicks > GUIDE_INVALID_LIMIT
+                || this.currentPlacementTick - this.guideStartTick > GUIDE_TIMEOUT_TICKS) {
+            this.resetExecutionState(true, "guide-expired");
         }
     }
 
     private void enterGuideState(int playerTick) {
-        this.stage = AutoLadder.ExecutionStage.GUIDE_ENTRY;
+        this.stage = ExecutionStage.GUIDE_ENTRY;
         this.guideStartTick = playerTick;
         this.guideInvalidTicks = 0;
         this.stageInvalidTicks = 0;
-        this.restoreOriginalSlotIfNeeded();
+        this.session.restore();
     }
 
-    private AutoLadder.RotationHit resolveStableHit() {
+    private RotationHit resolveStableHit() {
         float yaw = this.session.sent().yaw;
         float pitch = this.session.sent().pitch;
         if (this.activePlan.groundCatch) {
-            BlockPos anchor = this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT
+            BlockPos anchor = this.stage == ExecutionStage.PLACE_SUPPORT
                     ? this.activePlan.supportPlacePos.down()
                     : this.activePlan.ladderSupportPos;
-            Direction face =
-                    this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT ? Direction.UP : this.activePlan.ladderFace;
-            Vec3d point = this.buildFaceHitVec(anchor, face, 0.5, 0.5);
+            Direction face = this.stage == ExecutionStage.PLACE_SUPPORT ? Direction.UP : this.activePlan.ladderFace;
+            AutoLadderHelper.SentState sent = this.session.sent();
+            Vec3d eye = new Vec3d(sent.x, sent.y + mc.player.getEyeHeight(), sent.z);
+            boolean ready = this.session.canSwitch() && this.groundRayReaches(eye, yaw, pitch, anchor, face, null);
+            Vec3d point = this.landingAim(
+                    this.activePlan,
+                    anchor,
+                    face,
+                    ready,
+                    mc.player.getEyePosition(1),
+                    mc.player.velocityX,
+                    mc.player.velocityY,
+                    mc.player.velocityZ);
             float[] aim = this.getFixedRotationsForVec(point, yaw, pitch);
-            return new AutoLadder.RotationHit(aim[0], aim[1], new HitResult(point, face, anchor), 0.0);
+            return new RotationHit(aim[0], aim[1], new HitResult(point, face, anchor), 0.0);
         }
 
-        if (this.stableHit != null && this.stableStage == this.stage) {
+        if (this.stableHit != null) {
             BlockPos anchor = this.stableHit.mop.getPos();
             Direction face = this.stableHit.mop.face;
-            BlockPos destination = this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT
-                    ? this.activePlan.supportPlacePos
-                    : this.activePlan.ladderPos;
+            BlockPos destination = this.activePlan.ladderPos;
             float[] aim = this.getFixedRotationsForVec(this.stableHit.mop.facePos, yaw, pitch);
             HitResult hit = RotationUtils.rayCastBlock(this.getPlacementReach(), aim[0], aim[1]);
             if (this.isValidPlacementRay(hit, destination, anchor, face)) {
-                return new AutoLadder.RotationHit(aim[0], aim[1], this.stableHit.mop, 0.0);
+                return new RotationHit(aim[0], aim[1], this.stableHit.mop, 0.0);
             }
         }
 
-        this.stableStage = this.stage;
-        return this.stableHit = this.resolveRotationForCurrentStage(yaw, pitch);
+        // Only direct ladder plans use the sampled face search. Ground plans aim predictively.
+        PlacementPlan plan = this.activePlan;
+        if (!this.canUseAsLadderSupport(plan.ladderPos, plan.ladderFace, plan.ladderSupportPos)) return null;
+        return this.stableHit =
+                this.findRotationHitForPlacement(plan.ladderPos, plan.ladderSupportPos, plan.ladderFace, yaw, pitch);
     }
 
-    private AutoLadder.RotationHit resolveRotationForCurrentStage(float baseYaw, float basePitch) {
-        return this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT
-                ? this.resolveSupportPlacementHit(this.activePlan, baseYaw, basePitch)
-                : this.resolveLadderPlacementHit(this.activePlan, baseYaw, basePitch);
-    }
-
-    private AutoLadder.RotationHit resolveSupportPlacementHit(
-            AutoLadder.PlacementPlan plan, float baseYaw, float basePitch) {
-        return plan != null
-                        && plan.requiresSupportPlacement
-                        && plan.supportPlacePos != null
-                        && BlockUtils.replaceable(plan.supportPlacePos)
-                ? this.findSupportBlockPlacementHit(plan.supportPlacePos, baseYaw, basePitch)
-                : null;
-    }
-
-    private AutoLadder.RotationHit resolveLadderPlacementHit(
-            AutoLadder.PlacementPlan plan, float baseYaw, float basePitch) {
-        if (plan == null || plan.ladderPos == null || plan.ladderSupportPos == null || plan.ladderFace == null) {
-            return null;
-        } else if (!this.isReplaceableOrLadder(plan.ladderPos)) {
-            return null;
-        } else {
-            return !this.canUseAsLadderSupport(plan.ladderPos, plan.ladderFace, plan.ladderSupportPos)
-                    ? null
-                    : this.findRotationHitForPlacement(
-                            plan.ladderPos, plan.ladderSupportPos, plan.ladderFace, baseYaw, basePitch);
-        }
-    }
-
-    private AutoLadder.PlacementPlan buildDeterministicPlan() {
-        if (this.findLadderSlot() == -1) {
-            return null;
-        }
-
+    private PlacementPlan buildDeterministicPlan() {
+        // Prefer leaving the player's forward path open. Keep that face as a fallback.
+        Direction last = mc.player.getHorizontalFacing().getOpposite();
+        int index = 0;
+        for (Direction face : Plane.HORIZONTAL) if (face != last) this.placementFaces[index++] = face;
+        this.placementFaces[index] = last;
         this.predictFallPath();
-        AutoLadder.PlacementPlan direct = this.findPlacementPlan(false);
-        return direct != null ? direct : (this.findSupportSlot() == -1 ? null : this.findGroundPlan());
+        if (this.predictedLanding && this.fallPath.size() > 1) {
+            PlacementPlan wall = this.findLandingWall(false);
+            if (wall != null) return wall;
+            if (this.findSupportSlot() != -1) {
+                PlacementPlan ground = this.findGroundPlan();
+                if (ground != null) return ground;
+            }
+            wall = this.findLandingWall(true);
+            if (wall != null) return wall;
+        }
+        return this.findDirectPlan();
     }
 
     private void predictFallPath() {
         this.fallPath.clear();
         this.predictedLanding = false;
-        Simulation simulation = Simulation.create();
-        simulation.setJump(false);
+        SimulatedPlayer simulation = SimulatedPlayer.fromClientPlayer(mc.player.input);
+        // Predict from the keys, not the previous tick's steering correction.
+        simulation.movementInput.movementForward = Utils.forwardInput();
+        simulation.movementInput.movementSideways = Utils.strafeInput();
+        simulation.movementInput.jumping = false;
 
-        for (int tick = 0; tick <= 40; tick++) {
-            Vec3 pos = simulation.getPosition();
-            this.fallPath.add(new Vec3d(pos.x, pos.y, pos.z));
-            if (simulation.isInLiquid()) {
+        int horizon = Math.max(GROUND_LOOKAHEAD_TICKS, (int) Math.ceil(180 / this.rotationSpeed.getInput()) + 4);
+        // Beside a tall wall, look far enough down to avoid spending a ladder every few blocks.
+        BlockPos feet = new BlockPos(mc.player.x, this.getPlayerFeetY(), mc.player.z);
+        for (Direction side : Plane.HORIZONTAL) {
+            BlockPos wall = feet.offset(side).down();
+            if (this.isSolidLadderSupportBlock(wall)
+                    && this.isSolidLadderSupportBlock(wall.down().down())) {
+                horizon = Math.max(horizon, LOOKAHEAD_TICKS);
+                break;
+            }
+        }
+        for (int tick = 0; tick <= horizon; tick++) {
+            Vec3d pos = simulation.getPos();
+            this.fallPath.add(pos);
+            if (simulation.isInWater() || simulation.isInLava()) {
                 return;
             }
 
-            if (simulation.onGround()) {
+            if (simulation.onGround) {
                 this.predictedLanding = true;
                 return;
             }
 
-            simulation.tick();
+            if (tick < horizon) simulation.tick();
         }
     }
 
-    private boolean fallPassesCell(BlockPos cell) {
-        for (Vec3d pos : this.fallPath) {
-            if (pos.y < cell.getY()) {
-                break;
-            }
-
-            if (pos.y < cell.getY() + 1
-                    && pos.x >= cell.getX()
-                    && pos.x < cell.getX() + 1
-                    && pos.z >= cell.getZ()
-                    && pos.z < cell.getZ() + 1) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private AutoLadder.PlacementPlan findGroundPlan() {
-        if (this.predictedLanding && !this.fallPath.isEmpty()) {
-            Vec3d landing = this.fallPath.get(this.fallPath.size() - 1);
-            BlockPos center = new BlockPos(landing.x, Math.ceil(landing.y - 1.0E-7), landing.z);
-            AutoLadder.PlacementPlan best = null;
-
-            for (int x = -1; x <= 1; x++) {
-                for (int z = -1; z <= 1; z++) {
-                    BlockPos ladder = center.add(x, 0, z);
-                    if (BlockUtils.replaceable(ladder)) {
-                        for (Direction face : Plane.HORIZONTAL) {
-                            BlockPos support = ladder.offset(face.getOpposite());
-                            if (BlockUtils.replaceable(support) && this.isSolidLadderSupportBlock(support.down())) {
-                                AutoLadder.PlacementPlan candidate =
-                                        new AutoLadder.PlacementPlan(ladder, support, face, true, 0.0, true);
-                                AutoLadder.EntryEstimate estimate = this.estimateGroundEntry(candidate);
-                                if (estimate.valid()) {
-                                    double dx = ladder.getX() + 0.5 - landing.x;
-                                    double dz = ladder.getZ() + 0.5 - landing.z;
-                                    candidate = new AutoLadder.PlacementPlan(
-                                            ladder,
-                                            support,
-                                            face,
-                                            true,
-                                            this.computePlanCost(
-                                                    estimate.tickAhead,
-                                                    estimate.entryAlignmentErrorSq,
-                                                    dx * dx + dz * dz),
-                                            true);
-                                    best = this.pickBetterPlan(best, candidate);
-                                }
-                            }
-                        }
-                    }
+    private PlacementPlan findLandingWall(boolean steerSideways) {
+        double floor = this.fallPath.get(this.fallPath.size() - 1).y;
+        BlockPos previous = null;
+        // Prefer the last airborne step, so leaving the ladder won't start another damaging fall.
+        for (int i = this.fallPath.size() - 2; i >= 0; i--) {
+            Vec3d step = this.fallPath.get(i);
+            if (step.y - floor > 3) break;
+            BlockPos ladder = new BlockPos(step.x, step.y, step.z);
+            if (ladder.equals(previous)) continue;
+            previous = ladder;
+            if (!steerSideways) {
+                PlacementPlan plan = this.wallPlanAt(ladder);
+                if (plan != null) return plan;
+            } else {
+                // Allow steering into a neighboring cell when the natural trajectory
+                // skips the bottom ladder. Reject distant cells before simulating input.
+                double reach = 0.5 + 0.026 * i * (i + 1) / 2;
+                for (Direction direction : Plane.HORIZONTAL) {
+                    BlockPos neighbor = ladder.offset(direction);
+                    if (Math.abs(neighbor.getX() + 0.5 - step.x) > reach
+                            || Math.abs(neighbor.getZ() + 0.5 - step.z) > reach) continue;
+                    PlacementPlan plan = this.wallPlanAt(neighbor);
+                    if (plan != null) return plan;
                 }
             }
-
-            return best;
-        } else {
-            return null;
         }
+        return null;
     }
 
-    private AutoLadder.EntryEstimate estimateGroundEntry(AutoLadder.PlacementPlan plan) {
-        Simulation simulation = Simulation.create();
-        boolean supportPlaced = this.isSolidLadderSupportBlock(plan.supportPlacePos);
+    private PlacementPlan wallPlanAt(BlockPos ladder) {
+        if (this.getHorizontalDistanceSq(ladder) > 20.25 || !this.isReplaceableOrLadder(ladder)) return null;
+        for (Direction face : this.placementFaces) {
+            BlockPos support = ladder.offset(face.getOpposite());
+            if (!this.canUseAsLadderSupport(ladder, face, support)) continue;
+            PlacementPlan plan = new PlacementPlan(ladder, support, face, false, 0, true);
+            if (this.estimateGroundEntry(plan).valid()) return plan;
+        }
+        return null;
+    }
+
+    private PlacementPlan findGroundPlan() {
+        int entry = this.fallPath.size() - 2;
+        Vec3d landing = this.fallPath.get(entry + 1);
+        // A raised ledge can still support a catch when the feet skip the bottom cell.
+        BlockPos center = new BlockPos(landing.x, this.fallPath.get(entry).y, landing.z);
+        if (entry < 1
+                || this.fallPath.get(entry - 1).y + mc.player.getEyeHeight() - center.getY()
+                        > this.getPlacementReach()) {
+            return null;
+        }
+
+        PlacementPlan best = null;
+        int attempts = 0;
+        double dx = landing.x - center.getX() - 0.5;
+        double dz = landing.z - center.getZ() - 0.5;
+        Direction x = dx < 0 ? Direction.WEST : Direction.EAST;
+        Direction z = dz < 0 ? Direction.NORTH : Direction.SOUTH;
+        Direction nearest = Math.abs(dx) > Math.abs(dz) ? x : z;
+        Direction other = nearest == x ? z : x;
+        // Use the simulation budget on the predicted cell and the closest edges first.
+        for (BlockPos ladder : new BlockPos[] {
+            center,
+            center.offset(nearest),
+            center.offset(other),
+            center.offset(x).offset(z),
+            center.offset(other.getOpposite()),
+            center.offset(nearest.getOpposite())
+        }) {
+            if (!BlockUtils.replaceable(ladder) || this.getHorizontalDistanceSq(ladder) > 20.25) continue;
+            for (Direction face : this.placementFaces) {
+                BlockPos support = ladder.offset(face.getOpposite());
+                if (!BlockUtils.replaceable(support) || !this.canAnchorSupport(support.down(), true)) continue;
+                if (++attempts > MAX_GROUND_ATTEMPTS) return best;
+                EntryEstimate estimate =
+                        this.estimateGroundEntry(new PlacementPlan(ladder, support, face, true, 0, true));
+                if (!estimate.valid()) continue;
+                double ex = ladder.getX() + 0.5 - landing.x;
+                double ez = ladder.getZ() + 0.5 - landing.z;
+                double cost =
+                        this.computePlanCost(estimate.tickAhead, estimate.entryAlignmentErrorSq, ex * ex + ez * ez);
+                best = this.pickBetterPlan(best, new PlacementPlan(ladder, support, face, true, cost, true));
+                if (estimate.entryAlignmentErrorSq < 0.09) return best;
+            }
+        }
+        return best;
+    }
+
+    private Vec3d landingAim(
+            PlacementPlan plan,
+            BlockPos anchor,
+            Direction face,
+            boolean ready,
+            Vec3d eye,
+            double vx,
+            double vy,
+            double vz) {
+        Vec3d center = this.buildFaceHitVec(anchor, face, 0.5, 0.5);
+        // The rotation is published together with movement, one step before it can be used.
+        if (!ready) return center.add(-vx, -vy, -vz);
+        if (face != Direction.UP) return center;
+
+        // Aim the support click so the same direction from the next eye hits its side.
+        // This leaves a full tick for the ladder even when there are only two clicks left.
+        Vec3d side = this.buildFaceHitVec(plan.ladderSupportPos, plan.ladderFace, 0.5, 0.5);
+        double drop = eye.y + vy - side.y;
+        if (drop <= 0) return center;
+        double scale = (eye.y - center.y) / drop;
+        double x = eye.x + (side.x - eye.x - vx) * scale;
+        double z = eye.z + (side.z - eye.z - vz) * scale;
+        return new Vec3d(
+                MathHelper.clamp(x, center.x - 0.42, center.x + 0.42),
+                center.y,
+                MathHelper.clamp(z, center.z - 0.42, center.z + 0.42));
+    }
+
+    private EntryEstimate estimateGroundEntry(PlacementPlan plan) {
+        boolean supportPlaced = this.isSolidLadderSupportBlock(plan.ladderSupportPos);
         boolean ladderPlaced = this.isLadderBlock(plan.ladderPos);
         if (supportPlaced
-                || BlockUtils.replaceable(plan.supportPlacePos)
-                        && this.isSolidLadderSupportBlock(plan.supportPlacePos.down())) {
+                || plan.requiresSupportPlacement
+                        && BlockUtils.replaceable(plan.supportPlacePos)
+                        && this.canAnchorSupport(plan.supportPlacePos.down(), true)) {
             if (!this.isReplaceableOrLadder(plan.ladderPos)) {
-                return AutoLadder.EntryEstimate.invalid();
+                return EntryEstimate.INVALID;
             }
 
+            SimulatedPlayer simulation = SimulatedPlayer.fromClientPlayer(mc.player.input);
             AutoLadderHelper.SentState sent = this.session.sent();
             float yaw = sent.yaw;
             float pitch = sent.pitch;
@@ -695,26 +742,26 @@ public class AutoLadder extends Module {
             Vec3d target = this.getLadderSteerTarget(plan.ladderPos);
 
             for (int tick = 0; tick <= 40; tick++) {
-                Vec3 pos = simulation.getPosition();
-                if (simulation.onGround() || simulation.isInLiquid() || pos.y < plan.ladderPos.getY()) {
-                    return AutoLadder.EntryEstimate.invalid();
-                }
-
-                if (ladderPlaced
-                        && simulation.isOnLadder()
-                        && this.feetOccupyLadderCell(pos.x, pos.y, pos.z, plan.ladderPos)) {
-                    double dx = pos.x - target.x;
-                    double dz = pos.z - target.z;
-                    return new AutoLadder.EntryEstimate(tick, dx * dx + dz * dz);
+                Vec3d pos = simulation.getPos();
+                if (simulation.onGround
+                        || simulation.isInWater()
+                        || simulation.isInLava()
+                        || pos.y < plan.ladderPos.getY()) {
+                    return EntryEstimate.INVALID;
                 }
 
                 Vec3d eye = new Vec3d(pos.x, pos.y + mc.player.getEyeHeight(), pos.z);
                 float nextYaw;
                 float nextPitch;
                 if (!ladderPlaced) {
-                    BlockPos anchor = supportPlaced ? plan.supportPlacePos : plan.supportPlacePos.down();
+                    BlockPos anchor = supportPlaced ? plan.ladderSupportPos : plan.supportPlacePos.down();
                     Direction face = supportPlaced ? plan.ladderFace : Direction.UP;
-                    Vec3d point = this.buildFaceHitVec(anchor, face, 0.5, 0.5);
+                    BlockPos hypothetical = supportPlaced ? plan.supportPlacePos : null;
+                    boolean ready = (tick > 0 || this.session.canSwitch())
+                            && this.groundRayReaches(
+                                    tick == 0 ? publishedEye : eye, yaw, pitch, anchor, face, hypothetical);
+                    Vec3d point = this.landingAim(
+                            plan, anchor, face, ready, eye, simulation.motionX, simulation.motionY, simulation.motionZ);
                     double dx = point.x - eye.x;
                     double dy = point.y - eye.y;
                     double dz = point.z - eye.z;
@@ -731,10 +778,7 @@ public class AutoLadder extends Module {
                             pitch);
                     nextYaw = step[0];
                     nextPitch = step[1];
-                    BlockPos hypothetical = supportPlaced ? plan.supportPlacePos : null;
-                    if ((tick > 0 || this.session.canSwitch())
-                            && this.groundRayReaches(publishedEye, yaw, pitch, anchor, face, hypothetical)
-                            && this.groundRayReaches(eye, nextYaw, nextPitch, anchor, face, hypothetical)) {
+                    if (ready && this.groundRayReaches(eye, nextYaw, nextPitch, anchor, face, hypothetical)) {
                         if (!supportPlaced) {
                             double half = mc.player.width * 0.5;
                             Box box = new Box(
@@ -745,7 +789,7 @@ public class AutoLadder extends Module {
                                     pos.y + mc.player.height,
                                     pos.z + half);
                             if (box.intersects(new Box(plan.supportPlacePos, plan.supportPlacePos.add(1, 1, 1)))) {
-                                return AutoLadder.EntryEstimate.invalid();
+                                return EntryEstimate.INVALID;
                             }
 
                             simulation.setBlockState(plan.supportPlacePos, Blocks.STONE.defaultState());
@@ -773,40 +817,25 @@ public class AutoLadder extends Module {
                         && this.feetOccupyLadderCell(pos.x, pos.y, pos.z, plan.ladderPos)) {
                     double entryX = pos.x - target.x;
                     double entryZ = pos.z - target.z;
-                    return new AutoLadder.EntryEstimate(tick, entryX * entryX + entryZ * entryZ);
+                    return new EntryEstimate(tick, entryX * entryX + entryZ * entryZ);
                 }
 
-                float[] input = this.chooseSteering(
-                        target,
-                        pos.x,
-                        pos.z,
-                        simulation.getMotion().x,
-                        simulation.getMotion().z,
-                        nextYaw,
-                        simulation.getAirAcceleration());
-                simulation.setForward(input[0]);
-                simulation.setStrafe(input[1]);
-                simulation.setYaw(nextYaw);
-                simulation.setJump(false);
-                simulation.setSneak(false);
-                simulation.setSprinting(mc.options.sprintKey.isPressed());
-                simulation.tick();
-                pos = simulation.getPosition();
-                publishedEye = new Vec3d(pos.x, pos.y + mc.player.getEyeHeight(), pos.z);
+                this.session.step(simulation, target, pos, nextYaw);
                 yaw = nextYaw;
                 pitch = nextPitch;
             }
 
-            return AutoLadder.EntryEstimate.invalid();
+            return EntryEstimate.INVALID;
         } else {
-            return AutoLadder.EntryEstimate.invalid();
+            return EntryEstimate.INVALID;
         }
     }
 
     private boolean groundRayReaches(
             Vec3d eye, float yaw, float pitch, BlockPos anchor, Direction face, BlockPos hypotheticalSupport) {
-        Vec3d look = RotationUtils.getVectorForRotation(pitch, yaw);
         double reach = this.getPlacementReach();
+        if (eye.y - (anchor.getY() + 1) > reach) return false;
+        Vec3d look = RotationUtils.getVectorForRotation(pitch, yaw);
         Vec3d end = eye.add(look.x * reach, look.y * reach, look.z * reach);
         HitResult hit = mc.world.rayTrace(eye, end, false, false, true);
         if (hypotheticalSupport != null) {
@@ -822,29 +851,19 @@ public class AutoLadder extends Module {
         return hit != null && hit.type == Type.BLOCK && anchor.equals(hit.getPos()) && face == hit.face;
     }
 
-    private AutoLadder.PlacementPlan findPlacementPlan(boolean requiresSupportPlacement) {
-        int feetY = MathHelper.floor(this.getPlayerFeetY());
-        int minX = MathHelper.floor(mc.player.x - 4.5);
-        int maxX = MathHelper.floor(mc.player.x + 4.5);
-        int minZ = MathHelper.floor(mc.player.z - 4.5);
-        int maxZ = MathHelper.floor(mc.player.z + 4.5);
-        AutoLadder.PlacementPlan best = null;
-
-        for (int y = feetY; y >= feetY - 3; y--) {
-            for (int x = minX; x <= maxX; x++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    BlockPos ladderPos = new BlockPos(x, y, z);
-                    if (this.isWithinPlacementBounds(ladderPos)
-                            && this.canReachCellBeforePassing(ladderPos)
-                            && this.isReplaceableOrLadder(ladderPos)
-                            && this.fallPassesCell(ladderPos)) {
-                        AutoLadder.PlacementPlan plan = requiresSupportPlacement
-                                ? this.buildSupportThenLadderPlanForCell(ladderPos)
-                                : this.buildDirectLadderPlanForCell(ladderPos);
-                        best = this.pickBetterPlan(best, plan);
-                    }
-                }
-            }
+    private PlacementPlan findDirectPlan() {
+        PlacementPlan best = null;
+        BlockPos previous = null;
+        // Only cells actually visited by the predicted feet can pass the entry test.
+        for (Vec3d pos : this.fallPath) {
+            BlockPos ladderPos = new BlockPos(pos.x, pos.y, pos.z);
+            if (ladderPos.equals(previous)) continue;
+            previous = ladderPos;
+            if (!this.isWithinPlacementBounds(ladderPos)
+                    || !this.canReachCellBeforePassing(ladderPos)
+                    || !this.isReplaceableOrLadder(ladderPos)) continue;
+            PlacementPlan plan = this.buildDirectLadderPlanForCell(ladderPos);
+            best = this.pickBetterPlan(best, plan);
         }
 
         return best;
@@ -868,14 +887,14 @@ public class AutoLadder extends Module {
         return dx * dx + dz * dz <= distance * distance;
     }
 
-    private AutoLadder.PlacementPlan buildDirectLadderPlanForCell(BlockPos ladderPos) {
-        AutoLadder.PlacementPlan best = null;
+    private PlacementPlan buildDirectLadderPlanForCell(BlockPos ladderPos) {
+        PlacementPlan best = null;
 
-        for (Direction ladderFace : Plane.HORIZONTAL) {
+        for (Direction ladderFace : this.placementFaces) {
             BlockPos ladderSupportPos = ladderPos.offset(ladderFace.getOpposite());
             if (this.isWithinPlacementBounds(ladderSupportPos)
                     && this.canUseAsLadderSupport(ladderPos, ladderFace, ladderSupportPos)) {
-                AutoLadder.RotationHit hit = this.isLadderBlock(ladderPos)
+                RotationHit hit = this.isLadderBlock(ladderPos)
                         ? null
                         : this.findRotationHitForPlacement(
                                 ladderPos,
@@ -888,15 +907,14 @@ public class AutoLadder extends Module {
                             ? 0
                             : this.rotationTicks(
                                     hit.yaw, hit.pitch, this.getPlacementBaseYaw(), this.getPlacementBasePitch());
-                    AutoLadder.EntryEstimate estimate =
-                            this.estimateLadderEntry(ladderPos, ladderFace, null, readyTick, 0);
+                    EntryEstimate estimate = this.estimateLadderEntry(ladderPos, ladderFace, readyTick);
                     if (estimate.valid()) {
                         double planCost = this.computePlanCost(
                                 estimate.tickAhead,
                                 estimate.entryAlignmentErrorSq,
                                 this.getHorizontalDistanceSq(ladderPos));
-                        AutoLadder.PlacementPlan candidate =
-                                new AutoLadder.PlacementPlan(ladderPos, ladderSupportPos, ladderFace, false, planCost);
+                        PlacementPlan candidate =
+                                new PlacementPlan(ladderPos, ladderSupportPos, ladderFace, false, planCost);
                         best = this.pickBetterPlan(best, candidate);
                     }
                 }
@@ -906,47 +924,7 @@ public class AutoLadder extends Module {
         return best;
     }
 
-    private AutoLadder.PlacementPlan buildSupportThenLadderPlanForCell(BlockPos ladderPos) {
-        AutoLadder.PlacementPlan best = null;
-
-        for (Direction ladderFace : Plane.HORIZONTAL) {
-            BlockPos supportPlacePos = ladderPos.offset(ladderFace.getOpposite());
-            if (this.isWithinPlacementBounds(supportPlacePos)
-                    && BlockUtils.replaceable(supportPlacePos)
-                    && !this.doesPlayerIntersectPlacementNowOrNextTick(supportPlacePos)
-                    && this.hasSupportPlacementAnchor(supportPlacePos)) {
-                AutoLadder.RotationHit supportHit = this.findSupportBlockPlacementHit(
-                        supportPlacePos, this.getPlacementBaseYaw(), this.getPlacementBasePitch());
-                if (supportHit != null) {
-                    float[] ladderAim = this.getFixedRotationsForVec(
-                            this.buildFaceHitVec(supportPlacePos, ladderFace, 0.5, 0.5),
-                            supportHit.yaw,
-                            supportHit.pitch);
-                    int supportReadyTick = this.rotationTicks(
-                            supportHit.yaw, supportHit.pitch, this.getPlacementBaseYaw(), this.getPlacementBasePitch());
-                    int readyTick = supportReadyTick
-                            + 1
-                            + this.rotationTicks(ladderAim[0], ladderAim[1], supportHit.yaw, supportHit.pitch);
-                    AutoLadder.EntryEstimate estimate = this.estimateLadderEntry(
-                            ladderPos, ladderFace, supportPlacePos, readyTick, supportReadyTick);
-                    if (estimate.valid()) {
-                        double planCost = this.computePlanCost(
-                                estimate.tickAhead,
-                                estimate.entryAlignmentErrorSq,
-                                this.getHorizontalDistanceSq(ladderPos));
-                        AutoLadder.PlacementPlan candidate =
-                                new AutoLadder.PlacementPlan(ladderPos, supportPlacePos, ladderFace, true, planCost);
-                        best = this.pickBetterPlan(best, candidate);
-                    }
-                }
-            }
-        }
-
-        return best;
-    }
-
-    private AutoLadder.PlacementPlan pickBetterPlan(
-            AutoLadder.PlacementPlan currentBest, AutoLadder.PlacementPlan candidate) {
+    private PlacementPlan pickBetterPlan(PlacementPlan currentBest, PlacementPlan candidate) {
         if (candidate == null) {
             return currentBest;
         } else if (currentBest == null) {
@@ -959,142 +937,66 @@ public class AutoLadder extends Module {
     }
 
     private double computePlanCost(int entryTick, double entryAlignmentErrorSq, double horizontalDistanceSq) {
-        return entryTick * 120.0 + entryAlignmentErrorSq * 90.0 + horizontalDistanceSq * 10.0;
+        return entryTick * ENTRY_TICK_WEIGHT
+                + entryAlignmentErrorSq * ENTRY_ALIGNMENT_WEIGHT
+                + horizontalDistanceSq * TARGET_DISTANCE_WEIGHT;
     }
 
-    private AutoLadder.RotationHit findSupportBlockPlacementHit(BlockPos placePos, float baseYaw, float basePitch) {
-        AutoLadder.RotationHit best = null;
-
-        for (Direction placeFace : Direction.values()) {
-            if (placeFace != Direction.DOWN) {
-                BlockPos anchorPos = placePos.offset(placeFace.getOpposite());
-                if (this.isAnchorBlockValid(anchorPos)) {
-                    AutoLadder.RotationHit hit =
-                            this.findRotationHitForPlacement(placePos, anchorPos, placeFace, baseYaw, basePitch);
-                    if (hit != null && (best == null || hit.score < best.score)) {
-                        best = hit;
-                    }
-                }
+    private RotationHit findRotationHitForPlacement(
+            BlockPos placePos, BlockPos supportPos, Direction face, float baseYaw, float basePitch) {
+        if (!this.isWithinReachBounds(placePos, supportPos)) return null;
+        Vec3d center = new Vec3d(
+                supportPos.getX() + 0.5 + face.getOffsetX() * 0.5,
+                supportPos.getY() + 0.5 + face.getOffsetY() * 0.5,
+                supportPos.getZ() + 0.5 + face.getOffsetZ() * 0.5);
+        RotationHit best = null;
+        double reach = this.getPlacementReach();
+        for (double u : HIT_OFFSETS) {
+            for (double v : HIT_OFFSETS) {
+                float[] aim =
+                        this.getFixedRotationsForVec(this.buildFaceHitVec(supportPos, face, u, v), baseYaw, basePitch);
+                double yawDelta = Math.abs(MathHelper.wrapDegrees(aim[0] - baseYaw));
+                double score = yawDelta + Math.abs(aim[1] - basePitch);
+                // Distance can only increase the score. Skip rays that cannot win.
+                if (best != null && score >= best.score) continue;
+                HitResult hit = RotationUtils.rayCastBlock(reach, aim[0], aim[1]);
+                if (!this.isValidPlacementRay(hit, placePos, supportPos, face)) continue;
+                score += center.squaredDistanceTo(hit.facePos) * 4;
+                if (best == null || score < best.score) best = new RotationHit(aim[0], aim[1], hit, score);
             }
         }
-
         return best;
-    }
-
-    private AutoLadder.RotationHit findRotationHitForPlacement(
-            BlockPos placePos, BlockPos supportPos, Direction supportFace, float baseYaw, float basePitch) {
-        if (placePos != null && supportPos != null && supportFace != null && mc.player != null) {
-            if (!this.isWithinReachBounds(placePos, supportPos)) {
-                return null;
-            }
-
-            Vec3i faceDirection = supportFace.getNormal();
-            Vec3d supportFaceCenter = new Vec3d(
-                    supportPos.getX() + 0.5 + faceDirection.getX() * 0.5,
-                    supportPos.getY() + 0.5 + faceDirection.getY() * 0.5,
-                    supportPos.getZ() + 0.5 + faceDirection.getZ() * 0.5);
-            AutoLadder.RotationHit best = null;
-            double reach = this.getPlacementReach();
-            Vec3d eye = mc.player.getEyePosition(1.0F);
-
-            for (double u : HIT_OFFSETS) {
-                for (double v : HIT_OFFSETS) {
-                    Vec3d hitVec = this.buildFaceHitVec(supportPos, supportFace, u, v);
-                    if (hitVec != null) {
-                        float[] fixedRotations = this.getFixedRotationsForHitVec(hitVec, baseYaw, basePitch);
-                        HitResult traced = RotationUtils.rayCastBlock(reach, fixedRotations[0], fixedRotations[1]);
-                        if (this.isValidPlacementRay(traced, placePos, supportPos, supportFace)) {
-                            double yawDelta = Math.abs(MathHelper.wrapDegrees(fixedRotations[0] - baseYaw));
-                            double pitchDelta = Math.abs(fixedRotations[1] - basePitch);
-                            double centerPenalty = supportFaceCenter.squaredDistanceTo(traced.facePos);
-                            double score = yawDelta + pitchDelta + centerPenalty * 4.0;
-                            if (best == null || score < best.score) {
-                                best = new AutoLadder.RotationHit(fixedRotations[0], fixedRotations[1], traced, score);
-                            }
-                        }
-                    }
-                }
-            }
-
-            return best;
-        } else {
-            return null;
-        }
     }
 
     private boolean isValidPlacementRay(
             HitResult mop, BlockPos expectedPlacePos, BlockPos expectedSupportPos, Direction expectedFace) {
-        if (mop != null
+        return mop != null
                 && mop.type == Type.BLOCK
-                && mop.getPos() != null
-                && mop.face != null
                 && mop.facePos != null
-                && expectedPlacePos != null
-                && expectedSupportPos != null
-                && expectedFace != null
-                && !this.isBlacklisted(expectedSupportPos)) {
-            if (BlockUtils.isBlockPosEqual(mop.getPos(), expectedSupportPos) && mop.face == expectedFace) {
-                BlockPos placePos = BlockUtils.offsetPos(mop);
-                return placePos != null && BlockUtils.isBlockPosEqual(placePos, expectedPlacePos);
-            } else {
-                return false;
-            }
-        } else {
-            return false;
-        }
+                && expectedFace == mop.face
+                && expectedSupportPos.equals(mop.getPos())
+                && expectedPlacePos.equals(BlockUtils.offsetPos(mop))
+                && !this.isBlacklisted(expectedSupportPos);
     }
 
     private boolean canUseAsLadderSupport(BlockPos ladderPos, Direction ladderFace, BlockPos supportPos) {
-        if (ladderPos == null || ladderFace == null || supportPos == null || mc.world == null) {
-            return false;
-        } else if (!this.isSolidLadderSupportBlock(supportPos)) {
-            return false;
-        } else {
-            return !this.isReplaceableOrLadder(ladderPos)
-                    ? false
-                    : Blocks.LADDER.canBePlaced(mc.world, ladderPos, ladderFace);
-        }
-    }
-
-    private boolean isAnchorBlockValid(BlockPos pos) {
-        if (pos != null
-                && !BlockUtils.replaceable(pos)
-                && !BlockUtils.isInteractable(BlockUtils.getBlock(pos))
-                && !this.isBlacklisted(pos)) {
-            Block block = BlockUtils.getBlock(pos);
-            return block != null && block != Blocks.AIR;
-        } else {
-            return false;
-        }
-    }
-
-    private boolean hasSupportPlacementAnchor(BlockPos placePos) {
-        if (placePos == null) {
-            return false;
-        }
-
-        for (Direction placeFace : Direction.values()) {
-            if (placeFace != Direction.DOWN) {
-                BlockPos anchorPos = placePos.offset(placeFace.getOpposite());
-                if (this.isAnchorBlockValid(anchorPos)) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
+        return this.isSolidLadderSupportBlock(supportPos)
+                && this.isReplaceableOrLadder(ladderPos)
+                && Blocks.LADDER.canBePlaced(mc.world, ladderPos, ladderFace);
     }
 
     private boolean isSolidLadderSupportBlock(BlockPos pos) {
-        if (pos != null
-                && !BlockUtils.replaceable(pos)
-                && !BlockUtils.isInteractable(BlockUtils.getBlock(pos))
-                && !this.isBlacklisted(pos)) {
-            Block block = BlockUtils.getBlock(pos);
-            return block != null && block != Blocks.AIR && block.isCube();
-        } else {
-            return false;
-        }
+        return this.canAnchorSupport(pos, false);
+    }
+
+    // Wool can go on a stair or slab even when a ladder cannot attach to it.
+    private boolean canAnchorSupport(BlockPos pos, boolean allowSteps) {
+        Block block = BlockUtils.getBlock(pos);
+        return block != Blocks.AIR
+                && (block.isCube() || allowSteps && (block instanceof StairsBlock || block instanceof SlabBlock))
+                && !block.canBeReplaced(mc.world, pos)
+                && !BlockUtils.isInteractable(block)
+                && !this.isBlacklisted(pos);
     }
 
     private boolean isBlacklisted(BlockPos pos) {
@@ -1137,10 +1039,6 @@ public class AutoLadder extends Module {
         return eye.distanceTo(placeCenter) <= reach || eye.distanceTo(supportCenter) <= reach;
     }
 
-    private float[] getFixedRotationsForHitVec(Vec3d hitVec, float baseYaw, float basePitch) {
-        return this.getFixedRotationsForVec(hitVec, baseYaw, basePitch);
-    }
-
     private float[] getFixedRotationsForVec(Vec3d targetVec, float baseYaw, float basePitch) {
         if (targetVec != null && mc.player != null) {
             double dx = targetVec.x - mc.player.x;
@@ -1157,52 +1055,12 @@ public class AutoLadder extends Module {
         }
     }
 
-    private Vec3d buildFaceHitVec(BlockPos blockPos, Direction face, double u, double v) {
-        if (blockPos != null && face != null) {
-            double cu = MathHelper.clamp(u, 0.01, 0.99);
-            double cv = MathHelper.clamp(v, 0.01, 0.99);
-            double x;
-            double y;
-            double z;
-            switch (face) {
-                case NORTH:
-                    x = blockPos.getX() + cu;
-                    y = blockPos.getY() + cv;
-                    z = blockPos.getZ() + 0.01;
-                    break;
-                case SOUTH:
-                    x = blockPos.getX() + cu;
-                    y = blockPos.getY() + cv;
-                    z = blockPos.getZ() + 0.99;
-                    break;
-                case WEST:
-                    x = blockPos.getX() + 0.01;
-                    y = blockPos.getY() + cv;
-                    z = blockPos.getZ() + cu;
-                    break;
-                case EAST:
-                    x = blockPos.getX() + 0.99;
-                    y = blockPos.getY() + cv;
-                    z = blockPos.getZ() + cu;
-                    break;
-                case DOWN:
-                    x = blockPos.getX() + cu;
-                    y = blockPos.getY() + 0.01;
-                    z = blockPos.getZ() + cv;
-                    break;
-                case UP:
-                    x = blockPos.getX() + cu;
-                    y = blockPos.getY() + 0.99;
-                    z = blockPos.getZ() + cv;
-                    break;
-                default:
-                    return null;
-            }
-
-            return new Vec3d(x, y, z);
-        } else {
-            return null;
-        }
+    private Vec3d buildFaceHitVec(BlockPos pos, Direction face, double u, double v) {
+        int dx = face.getOffsetX(), dy = face.getOffsetY(), dz = face.getOffsetZ();
+        return new Vec3d(
+                pos.getX() + (dx == 0 ? u : dx < 0 ? 0.01 : 0.99),
+                pos.getY() + (dy == 0 ? v : dy < 0 ? 0.01 : 0.99),
+                pos.getZ() + (dz == 0 ? (dx == 0 ? v : u) : dz < 0 ? 0.01 : 0.99));
     }
 
     private int rotationTicks(float yaw, float pitch, float baseYaw, float basePitch) {
@@ -1210,43 +1068,14 @@ public class AutoLadder extends Module {
         return Math.max(1, (int) Math.ceil(angle / this.rotationSpeed.getInput()));
     }
 
-    private AutoLadder.EntryEstimate estimateLadderEntry(
-            BlockPos ladderPos,
-            Direction ladderFace,
-            BlockPos supportPlacementPos,
-            int ladderReadyTick,
-            int supportReadyTick) {
-        Simulation simulation = Simulation.create();
+    private EntryEstimate estimateLadderEntry(BlockPos ladderPos, Direction ladderFace, int ladderReadyTick) {
+        SimulatedPlayer simulation = SimulatedPlayer.fromClientPlayer(mc.player.input);
         Vec3d target = this.getLadderSteerTarget(ladderPos);
 
         for (int tickAhead = 0; tickAhead <= 20; tickAhead++) {
-            Vec3 pos = simulation.getPosition();
-            if (simulation.onGround() || simulation.isInLiquid() || pos.y < ladderPos.getY()) {
-                return AutoLadder.EntryEstimate.invalid();
-            }
-
-            if (tickAhead >= ladderReadyTick
-                    && simulation.isOnLadder()
-                    && this.feetOccupyLadderCell(pos.x, pos.y, pos.z, ladderPos)) {
-                double dx = target.x - pos.x;
-                double dz = target.z - pos.z;
-                return new AutoLadder.EntryEstimate(tickAhead, dx * dx + dz * dz);
-            }
-
-            if (supportPlacementPos != null && tickAhead == supportReadyTick) {
-                double halfWidth = mc.player.width * 0.5;
-                Box playerBox = new Box(
-                        pos.x - halfWidth,
-                        pos.y,
-                        pos.z - halfWidth,
-                        pos.x + halfWidth,
-                        pos.y + mc.player.height,
-                        pos.z + halfWidth);
-                if (playerBox.intersects(new Box(supportPlacementPos, supportPlacementPos.add(1, 1, 1)))) {
-                    return AutoLadder.EntryEstimate.invalid();
-                }
-
-                simulation.setBlockState(supportPlacementPos, Blocks.STONE.defaultState());
+            Vec3d pos = simulation.getPos();
+            if (simulation.onGround || simulation.isInWater() || simulation.isInLava() || pos.y < ladderPos.getY()) {
+                return EntryEstimate.INVALID;
             }
 
             if (tickAhead == ladderReadyTick && !this.isLadderBlock(ladderPos)) {
@@ -1258,27 +1087,13 @@ public class AutoLadder extends Module {
                     && this.feetOccupyLadderCell(pos.x, pos.y, pos.z, ladderPos)) {
                 double dx = target.x - pos.x;
                 double dz = target.z - pos.z;
-                return new AutoLadder.EntryEstimate(tickAhead, dx * dx + dz * dz);
+                return new EntryEstimate(tickAhead, dx * dx + dz * dz);
             }
 
-            float[] input = this.chooseSteering(
-                    target,
-                    pos.x,
-                    pos.z,
-                    simulation.getMotion().x,
-                    simulation.getMotion().z,
-                    this.getSteeringYaw(),
-                    simulation.getAirAcceleration());
-            simulation.setForward(input[0]);
-            simulation.setStrafe(input[1]);
-            simulation.setYaw(this.getSteeringYaw());
-            simulation.setJump(false);
-            simulation.setSneak(false);
-            simulation.setSprinting(mc.options.sprintKey.isPressed());
-            simulation.tick();
+            this.session.step(simulation, target, pos, this.getSteeringYaw());
         }
 
-        return AutoLadder.EntryEstimate.invalid();
+        return EntryEstimate.INVALID;
     }
 
     private boolean feetOccupyLadderCell(double x, double y, double z, BlockPos pos) {
@@ -1297,136 +1112,46 @@ public class AutoLadder extends Module {
                     && this.estimateGroundEntry(this.activePlan).valid();
         }
 
-        if (this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT) {
-            if (this.activePlan.requiresSupportPlacement
-                    && this.activePlan.supportPlacePos != null
-                    && BlockUtils.replaceable(this.activePlan.supportPlacePos)
-                    && this.findSupportSlot() != -1
-                    && !this.doesPlayerIntersectPlacementNowOrNextTick(this.activePlan.supportPlacePos)
-                    && this.hasSupportPlacementAnchor(this.activePlan.supportPlacePos)) {
-                float[] aim = this.getFixedRotationsForVec(
-                        this.buildFaceHitVec(this.activePlan.supportPlacePos, this.activePlan.ladderFace, 0.5, 0.5),
-                        this.placementHit.yaw,
-                        this.placementHit.pitch);
-                int readyTick = this.rotationTicks(aim[0], aim[1], this.placementHit.yaw, this.placementHit.pitch);
-                AutoLadder.EntryEstimate estimate = this.estimateLadderEntry(
-                        this.activePlan.ladderPos,
-                        this.activePlan.ladderFace,
-                        this.activePlan.supportPlacePos,
-                        readyTick,
-                        0);
-                return estimate.valid();
-            } else {
-                return false;
-            }
-        } else if (this.stage == AutoLadder.ExecutionStage.PLACE_LADDER) {
-            if (this.findLadderSlot() != -1
-                    && this.isReplaceableOrLadder(this.activePlan.ladderPos)
-                    && this.canUseAsLadderSupport(
-                            this.activePlan.ladderPos, this.activePlan.ladderFace, this.activePlan.ladderSupportPos)) {
-                AutoLadder.EntryEstimate estimate =
-                        this.estimateLadderEntry(this.activePlan.ladderPos, this.activePlan.ladderFace, null, 0, 0);
-                return estimate.valid();
-            } else {
-                return false;
-            }
-        } else {
-            return true;
-        }
+        return this.findLadderSlot() != -1
+                && this.canUseAsLadderSupport(
+                        this.activePlan.ladderPos, this.activePlan.ladderFace, this.activePlan.ladderSupportPos)
+                && this.estimateLadderEntry(this.activePlan.ladderPos, this.activePlan.ladderFace, 0)
+                        .valid();
     }
 
     private boolean shouldAbortForMissingItems() {
-        if (this.activePlan == null) {
-            return false;
-        } else {
-            return this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT
-                    ? this.findSupportSlot() == -1 || this.findLadderSlot() == -1
-                    : this.stage == AutoLadder.ExecutionStage.PLACE_LADDER && this.findLadderSlot() == -1;
-        }
+        return this.findLadderSlot() == -1
+                || this.stage == ExecutionStage.PLACE_SUPPORT && this.findSupportSlot() == -1;
     }
 
     private void prepareHeldItemForStage() {
-        if (mc.player != null && this.activePlan != null) {
-            if (this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT) {
-                int supportSlot = this.findSupportSlot();
-                if (supportSlot != -1) {
-                    this.switchToSlot(supportSlot);
-                }
-            } else if (this.stage == AutoLadder.ExecutionStage.PLACE_LADDER) {
-                int ladderSlot = this.findLadderSlot();
-                if (ladderSlot != -1) {
-                    this.switchToSlot(ladderSlot);
-                }
-            }
-        }
+        if (this.stage == ExecutionStage.GUIDE_ENTRY) return;
+        int slot = this.stage == ExecutionStage.PLACE_SUPPORT ? this.findSupportSlot() : this.findLadderSlot();
+        if (slot != -1) this.session.select(slot);
     }
 
     private ItemStack resolveHeldStackForCurrentStage() {
-        if (mc.player == null) {
-            return null;
-        }
-
+        boolean support = this.stage == ExecutionStage.PLACE_SUPPORT;
         ItemStack held = mc.player.getDisplayItemInHand();
-        if (this.stage == AutoLadder.ExecutionStage.PLACE_SUPPORT) {
-            if (this.isSupportBlockStack(held)) {
-                return held;
-            }
-
-            int slot = this.findSupportSlot();
-            if (slot == -1) {
-                return null;
-            }
-
-            this.switchToSlot(slot);
-            held = mc.player.getDisplayItemInHand();
-            return this.isSupportBlockStack(held) ? held : null;
-        } else {
-            if (this.isLadderStack(held)) {
-                return held;
-            }
-
-            int ladderSlot = this.findLadderSlot();
-            if (ladderSlot == -1) {
-                return null;
-            }
-
-            this.switchToSlot(ladderSlot);
-            held = mc.player.getDisplayItemInHand();
-            return this.isLadderStack(held) ? held : null;
-        }
-    }
-
-    private void switchToSlot(int slot) {
-        this.session.select(slot);
-    }
-
-    private void restoreOriginalSlotIfNeeded() {
-        this.session.restore();
+        if (support ? this.isSupportBlockStack(held) : this.isLadderStack(held)) return held;
+        this.prepareHeldItemForStage();
+        held = mc.player.getDisplayItemInHand();
+        return (support ? this.isSupportBlockStack(held) : this.isLadderStack(held)) ? held : null;
     }
 
     private int findLadderSlot() {
-        if (mc.player == null) {
-            return -1;
-        }
-
         return Utils.findHotbarSlot(this::isLadderStack);
     }
 
     private int findSupportSlot() {
-        if (mc.player == null) {
-            return -1;
-        }
-
         return Utils.findHotbarSlot(this::isSupportBlockStack);
     }
 
     private boolean isLadderStack(ItemStack stack) {
-        if (stack != null && stack.size > 0 && stack.getItem() instanceof BlockItem) {
-            Block block = ((BlockItem) stack.getItem()).getBlock();
-            return block == Blocks.LADDER;
-        } else {
-            return false;
-        }
+        return stack != null
+                && stack.size > 0
+                && stack.getItem() instanceof BlockItem
+                && ((BlockItem) stack.getItem()).getBlock() == Blocks.LADDER;
     }
 
     private boolean isSupportBlockStack(ItemStack stack) {
@@ -1443,47 +1168,10 @@ public class AutoLadder extends Module {
         }
     }
 
-    private float[] steeringInput(Vec3d target, double x, double z, double motionX, double motionZ, float yaw) {
-        return this.chooseSteering(target, x, z, motionX, motionZ, yaw, mc.player.speedInAir);
-    }
-
-    private float[] chooseSteering(
-            Vec3d target, double x, double z, double motionX, double motionZ, float yaw, float acceleration) {
-        double dx = target.x - x;
-        double dz = target.z - z;
-        double best = Double.POSITIVE_INFINITY;
-        int bestForward = 0;
-        int bestStrafe = 0;
-        float sin = MathHelper.sin(yaw * (float) Math.PI / 180.0F);
-        float cos = MathHelper.cos(yaw * (float) Math.PI / 180.0F);
-
-        for (int forward = -1; forward <= 1; forward++) {
-            for (int strafe = -1; strafe <= 1; strafe++) {
-                float forwardInput = forward * 0.98F;
-                float strafeInput = strafe * 0.98F;
-                float scale = acceleration
-                        / Math.max(1.0F, MathHelper.sqrt(forwardInput * forwardInput + strafeInput * strafeInput));
-                double velocityX = motionX + (strafeInput * cos - forwardInput * sin) * scale;
-                double velocityZ = motionZ + (forwardInput * cos + strafeInput * sin) * scale;
-                double errorX = dx - velocityX * 5.0;
-                double errorZ = dz - velocityZ * 5.0;
-                double cost = errorX * errorX + errorZ * errorZ + (forward * forward + strafe * strafe) * 1.0E-6;
-                if (cost < best) {
-                    best = cost;
-                    bestForward = forward;
-                    bestStrafe = strafe;
-                }
-            }
-        }
-
-        return new float[] {bestForward, bestStrafe};
-    }
-
     private void applyMovementOverride(PrePlayerInputEvent e, Vec3d target) {
-        float[] input = this.steeringInput(
-                target, mc.player.x, mc.player.z, mc.player.velocityX, mc.player.velocityZ, this.getSteeringYaw());
-        e.setForward(input[0]);
-        e.setStrafe(input[1]);
+        Input input = this.session.steeringInput(target, this.getSteeringYaw());
+        e.setForward(input.movementForward);
+        e.setStrafe(input.movementSideways);
         e.setJump(false);
         e.setSneak(false);
     }
@@ -1536,16 +1224,8 @@ public class AutoLadder extends Module {
         return ModuleManager.antiVoidUsingItems() || Feral.lagHandler != null && Feral.lagHandler.isBuffering();
     }
 
-    private boolean shouldStartPlanningNow() {
-        return this.isCurrentlyFalling()
-                && (!this.onlyWhileHoldingLadder.isToggled() || this.isLadderStack(mc.player.getDisplayItemInHand()))
-                && this.findLadderSlot() != -1
-                && (this.fallQualified
-                        || this.minimumDropDistance.getInput() == 0.0
-                        || this.heightAboveGround() >= this.minimumDropDistance.getInput());
-    }
-
-    private double heightAboveGround() {
+    private boolean meetsMinimumDrop(double minimum) {
+        if (minimum == 0) return true;
         Box feet = mc.player.getShape();
         Box column = new Box(
                 feet.minX + 1.0E-7,
@@ -1554,27 +1234,25 @@ public class AutoLadder extends Module {
                 feet.maxX - 1.0E-7,
                 feet.minY + 1.0E-7,
                 feet.maxZ - 1.0E-7);
-        double surface = Double.NEGATIVE_INFINITY;
+        // Only collisions nearer than the threshold can disqualify the fall.
+        double threshold = feet.minY - minimum;
         List<Box> boxes = new ArrayList<>();
 
         for (int x = MathHelper.floor(column.minX); x <= MathHelper.floor(column.maxX); x++) {
             for (int z = MathHelper.floor(column.minZ); z <= MathHelper.floor(column.maxZ); z++) {
-                for (int y = MathHelper.floor(feet.minY); y >= 0 && y + 1.5 > surface; y--) {
+                for (int y = MathHelper.floor(feet.minY); y >= 0 && y + 1.5 > threshold; y--) {
                     BlockPos pos = new BlockPos(x, y, z);
                     BlockState state = mc.world.getBlockState(pos);
                     boxes.clear();
                     state.getBlock().addCollisions(mc.world, pos, state, column, boxes, mc.player);
 
                     for (Box box : boxes) {
-                        if (box.maxY <= feet.minY + 1.0E-7) {
-                            surface = Math.max(surface, box.maxY);
-                        }
+                        if (box.maxY <= feet.minY + 1.0E-7 && box.maxY > threshold) return false;
                     }
                 }
             }
         }
-
-        return feet.minY - surface;
+        return true;
     }
 
     private boolean isCurrentlyFalling() {
@@ -1592,19 +1270,19 @@ public class AutoLadder extends Module {
                 && !mc.player.hasItemInUse();
     }
 
-    private boolean isPlanWithinPlacementBounds(AutoLadder.PlacementPlan plan) {
+    private boolean isPlanWithinPlacementBounds(PlacementPlan plan) {
         if (plan == null || plan.ladderPos == null) {
             return false;
-        } else if (plan.groundCatch && this.stage != AutoLadder.ExecutionStage.GUIDE_ENTRY) {
+        } else if (plan.groundCatch && this.stage != ExecutionStage.GUIDE_ENTRY) {
             return this.getPlayerFeetY() >= plan.ladderPos.getY()
                     && this.getHorizontalDistanceSq(plan.ladderPos) <= 20.25;
-        } else if (this.stage == AutoLadder.ExecutionStage.GUIDE_ENTRY) {
+        } else if (this.stage == ExecutionStage.GUIDE_ENTRY) {
             double belowDelta = this.getPlayerFeetY() - plan.ladderPos.getY();
             return mc.player != null
                     && Math.abs(plan.ladderPos.getX() + 0.5 - mc.player.x) <= 4.5
                     && Math.abs(plan.ladderPos.getZ() + 0.5 - mc.player.z) <= 4.5
                     && belowDelta >= -1.0
-                    && belowDelta <= 3.0;
+                    && belowDelta <= MAX_PLACE_BELOW_PLAYER_Y;
         } else if (!this.isWithinPlacementBounds(plan.ladderPos)) {
             return false;
         } else {
@@ -1618,9 +1296,9 @@ public class AutoLadder extends Module {
         if (pos != null && mc.player != null) {
             double dx = Math.abs(pos.getX() + 0.5 - mc.player.x);
             double dz = Math.abs(pos.getZ() + 0.5 - mc.player.z);
-            if (dx <= 4.5 && dz <= 4.5) {
+            if (dx <= MAX_PLACE_XZ_DELTA && dz <= MAX_PLACE_XZ_DELTA) {
                 double belowDelta = this.getPlayerFeetY() - pos.getY();
-                return belowDelta > -1.0 && belowDelta <= 3.0;
+                return belowDelta > -1.0 && belowDelta <= MAX_PLACE_BELOW_PLAYER_Y;
             } else {
                 return false;
             }
@@ -1654,19 +1332,6 @@ public class AutoLadder extends Module {
                 && this.feetOccupyLadderCell(mc.player.x, this.getPlayerFeetY(), mc.player.z, ladderPos);
     }
 
-    private boolean doesPlayerIntersectPlacementNowOrNextTick(BlockPos pos) {
-        if (mc.player != null && pos != null) {
-            Box placementBox = new Box(pos, pos.add(1, 1, 1));
-            Box playerBox = mc.player.getShape();
-            return playerBox.intersects(placementBox)
-                    || playerBox
-                            .moved(mc.player.velocityX, mc.player.velocityY, mc.player.velocityZ)
-                            .intersects(placementBox);
-        } else {
-            return false;
-        }
-    }
-
     private boolean isLadderBlock(BlockPos pos) {
         return pos != null && BlockUtils.getBlock(pos) == Blocks.LADDER;
     }
@@ -1680,10 +1345,6 @@ public class AutoLadder extends Module {
         }
     }
 
-    private int getPlacementPlayerTick() {
-        return Utils.nullCheck() && mc.player != null ? this.currentPlacementTick : Integer.MIN_VALUE;
-    }
-
     private double getPlacementReach() {
         return mc.interactionManager == null ? 4.5 : mc.interactionManager.getReach();
     }
@@ -1691,11 +1352,12 @@ public class AutoLadder extends Module {
     private void resetExecutionState(boolean restoreOriginalSlot, String reason) {
         this.releaseMovement();
         if (this.activePlan != null || "no-valid-plan".equals(reason) || "control-conflict".equals(reason)) {
-            this.retryAfterTick = this.currentPlacementTick + 3;
+            this.retryAfterTick = this.currentPlacementTick
+                    + ("no-valid-plan".equals(reason) && (this.predictedLanding || mc.player.velocityY < -1) ? 1 : 3);
         }
 
         this.stableHit = null;
-        this.stage = AutoLadder.ExecutionStage.IDLE;
+        this.stage = ExecutionStage.IDLE;
         this.activePlan = null;
         this.placementHit = null;
         this.rotationTick = Integer.MIN_VALUE;
@@ -1704,7 +1366,7 @@ public class AutoLadder extends Module {
         this.guideInvalidTicks = 0;
         this.stageInvalidTicks = 0;
         if (restoreOriginalSlot) {
-            this.restoreOriginalSlotIfNeeded();
+            this.session.restore();
         }
     }
 
@@ -1717,9 +1379,7 @@ public class AutoLadder extends Module {
             this.entryAlignmentErrorSq = entryAlignmentErrorSq;
         }
 
-        private static AutoLadder.EntryEstimate invalid() {
-            return new AutoLadder.EntryEstimate(-1, Double.MAX_VALUE);
-        }
+        private static final EntryEstimate INVALID = new EntryEstimate(-1, Double.MAX_VALUE);
 
         private boolean valid() {
             return this.tickAhead >= 0;

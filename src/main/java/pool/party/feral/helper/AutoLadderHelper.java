@@ -3,6 +3,7 @@ package pool.party.feral.helper;
 import java.util.Map;
 import java.util.WeakHashMap;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.entity.living.player.Input;
 import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.network.Connection;
 import net.minecraft.network.packet.Packet;
@@ -14,6 +15,7 @@ import net.minecraft.network.packet.c2s.play.PlayerMovementActionC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerUseC2SPacket;
 import net.minecraft.network.packet.c2s.play.SelectSlotC2SPacket;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import pool.party.feral.Feral;
 import pool.party.feral.event.ClientRotationEvent;
@@ -21,6 +23,7 @@ import pool.party.feral.event.DispatchPacketEvent;
 import pool.party.feral.event.GameTickEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.RotationUtils;
+import pool.party.feral.utility.SimulatedPlayer;
 import pool.party.feral.utility.Utils;
 
 public final class AutoLadderHelper {
@@ -42,6 +45,101 @@ public final class AutoLadderHelper {
     private float holdPitch;
     private boolean aimed;
     private long slotRequestSequence = -1L;
+
+    // Simulation and live input run sequentially on the client thread.
+    private final Input input = new Input();
+
+    public void step(SimulatedPlayer simulation, Vec3d target, Vec3d pos, float yaw) {
+        Input movement = this.chooseSteering(
+                target,
+                pos.x,
+                pos.z,
+                pos.y,
+                simulation.motionY,
+                simulation.motionX,
+                simulation.motionZ,
+                yaw,
+                simulation.getAirAcceleration());
+        simulation.movementInput.movementForward = movement.movementForward;
+        simulation.movementInput.movementSideways = movement.movementSideways;
+        simulation.movementInput.jumping = false;
+        simulation.movementInput.sneaking = false;
+        simulation.rotationYaw = yaw;
+        simulation.setSprintRequested(mc.options.sprintKey.isPressed());
+        simulation.tick();
+    }
+
+    public Input steeringInput(Vec3d target, float yaw) {
+        return this.chooseSteering(
+                target,
+                mc.player.x,
+                mc.player.z,
+                mc.player.y,
+                mc.player.velocityY,
+                mc.player.velocityX,
+                mc.player.velocityZ,
+                yaw,
+                mc.player.speedInAir);
+    }
+
+    private Input chooseSteering(
+            Vec3d target,
+            double x,
+            double z,
+            double y,
+            double motionY,
+            double motionX,
+            double motionZ,
+            float yaw,
+            float acceleration) {
+        // Brake for the actual ladder entry tick, especially after lateral knockback.
+        double travel = 1.0;
+        double drag = 1.0;
+        for (int tick = 1; tick < 7 && y + motionY >= target.y + 0.5; tick++) {
+            y += motionY;
+            motionY = (motionY - 0.08) * 0.98;
+            drag *= 0.91;
+            travel += drag;
+        }
+        double dx = target.x - x;
+        double dz = target.z - z;
+        double best = Double.POSITIVE_INFINITY;
+        int bestForward = 0;
+        int bestStrafe = 0;
+        float sin = MathHelper.sin(yaw * (float) Math.PI / 180.0F);
+        float cos = MathHelper.cos(yaw * (float) Math.PI / 180.0F);
+        this.input.movementForward = Utils.forwardInput();
+        this.input.movementSideways = Utils.strafeInput();
+        RotationHelper.remapMovement(this.input, mc.player.yaw, yaw);
+
+        for (int forward = -1; forward <= 1; forward++) {
+            for (int strafe = -1; strafe <= 1; strafe++) {
+                float forwardInput = forward * 0.98F;
+                float strafeInput = strafe * 0.98F;
+                float scale = acceleration
+                        / Math.max(1.0F, MathHelper.sqrt(forwardInput * forwardInput + strafeInput * strafeInput));
+                double velocityX = motionX + (strafeInput * cos - forwardInput * sin) * scale;
+                double velocityZ = motionZ + (forwardInput * cos + strafeInput * sin) * scale;
+                double errorX = dx - velocityX * travel;
+                double errorZ = dz - velocityZ * travel;
+                // Leave clearance for the player's half-width (0.3) and the ladder (0.125).
+                if (forward == this.input.movementForward
+                        && strafe == this.input.movementSideways
+                        && Math.abs(errorX) < 0.055
+                        && Math.abs(errorZ) < 0.055) return this.input;
+                double cost = errorX * errorX + errorZ * errorZ + (forward * forward + strafe * strafe) * 1.0E-6;
+                if (cost < best) {
+                    best = cost;
+                    bestForward = forward;
+                    bestStrafe = strafe;
+                }
+            }
+        }
+
+        this.input.movementForward = bestForward;
+        this.input.movementSideways = bestStrafe;
+        return this.input;
+    }
 
     public void observe() {
         if (!this.registered) {
@@ -86,6 +184,12 @@ public final class AutoLadderHelper {
         this.updatePlayer();
         if (this.network != null && event.getNetworkManager() == this.network) {
             Packet<?> packet = event.getPacket();
+            boolean action = packet instanceof PlayerUseC2SPacket
+                    || packet instanceof PlayerInteractEntityC2SPacket
+                    || packet instanceof PlayerHandActionC2SPacket
+                    || packet instanceof PlayerMovementActionC2SPacket
+                    || packet instanceof ClientStatusC2SPacket;
+            if (!action && !(packet instanceof PlayerMoveC2SPacket) && !(packet instanceof SelectSlotC2SPacket)) return;
             if (this.dispatched.put(packet, Boolean.TRUE) == null) {
                 AutoLadderHelper.SentState old = this.sent;
                 if (packet instanceof PlayerUseC2SPacket) {
@@ -117,11 +221,7 @@ public final class AutoLadderHelper {
                             old.positionKnown,
                             old.rotationKnown,
                             ((SelectSlotC2SPacket) packet).getSlot());
-                } else if (packet instanceof PlayerUseC2SPacket
-                        || packet instanceof PlayerInteractEntityC2SPacket
-                        || packet instanceof PlayerHandActionC2SPacket
-                        || packet instanceof PlayerMovementActionC2SPacket
-                        || packet instanceof ClientStatusC2SPacket) {
+                } else if (old.actionSequence != old.sequence) {
                     this.sent = new AutoLadderHelper.SentState(
                             old.sequence,
                             old.sequence,
