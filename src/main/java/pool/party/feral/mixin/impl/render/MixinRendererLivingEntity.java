@@ -92,7 +92,7 @@ public abstract class MixinRendererLivingEntity<T extends LivingEntity> extends 
                             value = "INVOKE",
                             target =
                                     "Lnet/minecraft/client/render/model/Model;render(Lnet/minecraft/entity/Entity;FFFFFF)V"))
-    private void voidPreview$renderBody(
+    private void feral$renderBody(
             Model model,
             Entity entity,
             float limb,
@@ -105,6 +105,7 @@ public abstract class MixinRendererLivingEntity<T extends LivingEntity> extends 
         if (FrozenPlayerRenderer.isRendering(entity) && !this.renderMarker) {
             FrozenPlayerRenderer.renderBody(() -> original.call(model, entity, limb, stride, age, yaw, pitch, scale));
         } else {
+            if (ModuleManager.chams != null) ModuleManager.chams.renderHidden(entity, model, model, scale);
             original.call(model, entity, limb, stride, age, yaw, pitch, scale);
         }
     }
