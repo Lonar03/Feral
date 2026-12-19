@@ -1332,7 +1332,7 @@ public class SimulatedPlayer {
         return list;
     }
 
-    private Box getLadderCollisionBox(BlockPos pos, BlockState state) {
+    public Box getLadderCollisionBox(BlockPos pos, BlockState state) {
         Direction facing = (Direction) state.get(LadderBlock.FACING);
         double minX = facing == Direction.WEST ? 0.875 : 0.0;
         double maxX = facing == Direction.EAST ? 0.125 : 1.0;
