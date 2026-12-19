@@ -25,6 +25,7 @@ import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.other.AccountHider;
+import pool.party.feral.utility.RenderUtils.DepthLayer;
 
 public final class GlyphFontRenderer implements FeralFontRenderer {
     private static final int FIRST_GLYPH = 0;
@@ -276,7 +277,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
         GlStateManager.enableBlend();
         GL11.glEnable(GL11.GL_BLEND);
         GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-        GLX.blendFuncSeparate(770, 771, 1, 0);
+        GLX.blendFuncSeparate(770, 771, 1, DepthLayer.drawingTags() ? 771 : 0);
         GlStateManager.enableTexture();
         GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glTexEnvi(GL11.GL_TEXTURE_ENV, GL11.GL_TEXTURE_ENV_MODE, GL11.GL_MODULATE);

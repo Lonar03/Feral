@@ -5,6 +5,7 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.Buffer;
+import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.HashMap;
@@ -52,6 +53,7 @@ import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.util.glu.GLU;
 import pool.party.feral.Feral;
@@ -59,6 +61,7 @@ import pool.party.feral.clickgui.ClickGui;
 import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.module.impl.player.Freecam;
 import pool.party.feral.platform.ClientPlatform;
+import pool.party.feral.utility.shader.effects.Shader;
 
 public class RenderUtils implements IMinecraftInstance {
     public static int scaledWidth;
@@ -78,7 +81,6 @@ public class RenderUtils implements IMinecraftInstance {
     private static final int GUI_ITEM_LOGICAL_SIZE = 16;
     private static final RenderUtils.ProjectionContext GUI_ITEM_PROJECTION;
     private static final double[] GUI_ITEM_PROJECTED_POINT;
-    private static final IntBuffer GUI_ITEM_SCISSOR;
     private static final int SCISSOR_PUSH_STACK_DEPTH = 4;
     private static final IntBuffer SCISSOR_PUSH_BUF;
     private static final int[][] scissorPushStack;
@@ -1436,6 +1438,278 @@ public class RenderUtils implements IMinecraftInstance {
         return framebuffer == null || framebuffer.viewWidth != mc.width || framebuffer.viewHeight != mc.height;
     }
 
+    /** One scratch target shared by players and nametags. */
+    public static final class DepthLayer {
+        private static ProjectionContext projection;
+        private static RenderTarget target;
+        private static Shader shader;
+        private static int depth, destination, previousProgram, tagMode, opacity;
+        // A tag stores its atlas offset and four projected corners, including depth for tilted cameras.
+        private static final int TAG_STRIDE = 2 + 4 * 3;
+        private static final float[] corners = new float[12], tags = new float[128 * TAG_STRIDE];
+        private static int tagSize, rowX, rowY, nextRow, offsetX, offsetY;
+        private static float hiddenOpacity;
+        // Disjoint players can share one framebuffer switch. Cap the overlap search in crowded lobbies.
+        private static final int[] regions = new int[32 * 4];
+        private static int used;
+
+        private DepthLayer() {}
+
+        public static boolean prepare(float alpha) {
+            if (!GLX.useFbo() || !GLX.openGl21) return false;
+            hiddenOpacity = alpha;
+            destination = GL11.glGetInteger(0x8CA6); // GL_FRAMEBUFFER_BINDING
+            previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+            if (shader == null) {
+                shader = new Shader(
+                        "#version 120\n"
+                                + "uniform sampler2D image, surface;\n"
+                                + "uniform vec2 pixel;\n"
+                                + "uniform bool tag;\n"
+                                + "uniform float opacity;\n"
+                                + "void main() {\n"
+                                + "    vec2 uv = gl_FragCoord.xy * pixel;\n"
+                                + "    if (tag) {\n"
+                                + "        gl_FragColor = texture2D(image, uv + gl_TexCoord[0].xy * pixel) * opacity;\n"
+                                + "        gl_FragDepth = gl_FragCoord.z;\n"
+                                + "        return;\n"
+                                + "    }\n"
+                                + "    float z = texture2D(surface, uv).r;\n"
+                                + "    if (z >= 1.0) discard;\n"
+                                + "    gl_FragDepth = z;\n"
+                                + "    gl_FragColor = vec4(texture2D(image, uv).rgb, opacity);\n"
+                                + "}",
+                        "#version 120\nvoid main() { gl_Position = gl_Vertex; gl_TexCoord[0] = gl_MultiTexCoord0; }");
+                if (shader.program > 0 && GL20.glGetProgrami(shader.program, GL20.GL_LINK_STATUS) == 0) {
+                    GL20.glDeleteProgram(shader.program);
+                    shader.program = -1;
+                }
+                if (shader.program > 0) {
+                    shader.use();
+                    shader.uniformi("surface", 1);
+                    tagMode = GL20.glGetUniformLocation(shader.program, "tag");
+                    opacity = GL20.glGetUniformLocation(shader.program, "opacity");
+                    GLX.useProgram(previousProgram);
+                }
+            }
+            if (shader.program <= 0) return false;
+            if (needsNewFramebuffer(target)) {
+                int texture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+                try {
+                    target = createFrameBuffer(target);
+                    if (depth == 0) depth = TextureUtil.genTextures();
+                    GlStateManager.bindTexture(depth);
+                    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_NEAREST);
+                    GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
+                    GL11.glTexImage2D(
+                            GL11.GL_TEXTURE_2D,
+                            0,
+                            GL14.GL_DEPTH_COMPONENT24,
+                            mc.width,
+                            mc.height,
+                            0,
+                            GL11.GL_DEPTH_COMPONENT,
+                            GL11.GL_UNSIGNED_INT,
+                            (ByteBuffer) null);
+                    target.bindWrite(false);
+                    GLX.framebufferTexture2D(GLX.GL_FRAMEBUFFER, GLX.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, depth, 0);
+                    target.checkStatus();
+                    shader.use();
+                    shader.uniformf("pixel", 1f / mc.width, 1f / mc.height);
+                    GLX.useProgram(previousProgram);
+                } finally {
+                    GLX.bindFramebuffer(GLX.GL_FRAMEBUFFER, destination);
+                    GlStateManager.bindTexture(texture);
+                }
+            }
+            projection = captureProjectionContext(GUI_ITEM_PROJECTION, 1);
+            return true;
+        }
+
+        // More negative is farther away. The translation is identical for every player.
+        public static double viewZ(double x, double y, double z) {
+            FloatBuffer m = projection.modelView;
+            return m.get(2) * x + m.get(6) * y + m.get(10) * z;
+        }
+
+        public static boolean beginPlayer(double x, double y, double z) {
+            // Allow for swinging arms, crouching and armor outside the collision box.
+            return begin(x - 1.1, y - 0.4, z - 1.1, x + 1.1, y + 2.2, z + 1.1, false);
+        }
+
+        public static boolean beginTag(int halfWidth, int top, int bottom) {
+            // Only the model matrix changes per tag. Its equipment uses the same projection.
+            GL11.glGetFloat(GL11.GL_MODELVIEW_MATRIX, projection.modelView);
+            return begin(-halfWidth, top, 0, halfWidth, bottom, 0, true);
+        }
+
+        public static boolean drawingTags() {
+            return tagSize != 0;
+        }
+
+        private static boolean begin(double x0, double y0, double z0, double x1, double y1, double z1, boolean tag) {
+            float left = mc.width, right = 0, bottom = mc.height, top = 0;
+            FloatBuffer point = projection.screenCoords;
+            for (int i = 0; i < (tag ? 4 : 8); i++) {
+                if (!GLU.gluProject(
+                                (float) ((i & 1) == 0 ? x0 : x1),
+                                (float) ((i & 2) == 0 ? y0 : y1),
+                                (float) ((i & 4) == 0 ? z0 : z1),
+                                projection.modelView,
+                                projection.projection,
+                                projection.viewport,
+                                point)
+                        || point.get(2) < 0
+                        || point.get(2) >= 1) {
+                    if (tag) return false;
+                    // A box straddling the eye plane cannot be bounded by its projected corners.
+                    left = bottom = 0;
+                    right = mc.width;
+                    top = mc.height;
+                    break;
+                }
+                left = Math.min(left, point.get(0));
+                right = Math.max(right, point.get(0));
+                bottom = Math.min(bottom, point.get(1));
+                top = Math.max(top, point.get(1));
+                if (tag) {
+                    int j = (i < 2 ? i : 5 - i) * 3; // Walk the perimeter: 0, 1, 3, 2.
+                    corners[j] = 2 * point.get(0) / mc.width - 1;
+                    corners[j + 1] = 2 * point.get(1) / mc.height - 1;
+                    corners[j + 2] = 2 * point.get(2) - 1;
+                }
+            }
+            int x = Math.max(0, (int) left - 2), y = Math.max(0, (int) bottom - 2);
+            int w = Math.min(mc.width, (int) right + 3) - x, h = Math.min(mc.height, (int) top + 3) - y;
+            if (w <= 0 || h <= 0) return false;
+            if (tag) {
+                packTag(x, y, w, h);
+                return true;
+            }
+            if (used == regions.length) finish();
+            for (int i = 0; i < used; i += 4) {
+                if (x < regions[i] + regions[i + 2]
+                        && x + w > regions[i]
+                        && y < regions[i + 1] + regions[i + 3]
+                        && y + h > regions[i + 1]) {
+                    finish();
+                    break;
+                }
+            }
+            if (used == 0) {
+                GL11.glPushAttrib(GL11.GL_SCISSOR_BIT);
+                GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            }
+            regions[used++] = x;
+            regions[used++] = y;
+            regions[used++] = w;
+            regions[used++] = h;
+            GL11.glScissor(x, y, w, h);
+            if (used == 4) target.bindWrite(false);
+            // Never blend the skin or armor with pixels left by another player or nametag.
+            GlStateManager.disableBlend();
+            GlStateManager.alphaFunc(GL11.GL_GREATER, 0.1F);
+            GlStateManager.enableDepthTest();
+            GlStateManager.depthFunc(GL11.GL_LEQUAL);
+            GlStateManager.depthMask(true);
+            GlStateManager.clear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            return true;
+        }
+
+        // Pack even overlapping names into separate tiles, preserving the original subpixel positions.
+        private static void packTag(int x, int y, int w, int h) {
+            if (rowX + w > mc.width) {
+                rowX = 0;
+                rowY = nextRow;
+            }
+            if (rowY + h > mc.height || tagSize == tags.length) finish();
+            if (tagSize == 0) {
+                GL11.glPushAttrib(GL11.GL_SCISSOR_BIT | GL11.GL_VIEWPORT_BIT);
+                target.bindWrite(false);
+                GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                GL11.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT);
+                GL11.glClearColor(0, 0, 0, 0);
+                GlStateManager.clear(GL11.GL_COLOR_BUFFER_BIT);
+                GL11.glPopAttrib();
+                GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            }
+            offsetX = rowX - x;
+            offsetY = rowY - y;
+            GL11.glViewport(offsetX, offsetY, mc.width, mc.height);
+            GL11.glScissor(rowX, rowY, w, h);
+            rowX += w;
+            nextRow = Math.max(nextRow, rowY + h);
+            tags[tagSize++] = offsetX;
+            tags[tagSize++] = offsetY;
+            System.arraycopy(corners, 0, tags, tagSize, corners.length);
+            tagSize += corners.length;
+        }
+
+        private static void drawTags(int depthFunc, float alpha) {
+            GL11.glDepthFunc(depthFunc);
+            GL20.glUniform1f(opacity, alpha);
+            GL11.glBegin(GL11.GL_QUADS);
+            for (int i = 0; i < tagSize; i += TAG_STRIDE) {
+                GL11.glTexCoord2f(tags[i], tags[i + 1]);
+                for (int j = i + 2; j < i + TAG_STRIDE; j += 3) GL11.glVertex3f(tags[j], tags[j + 1], tags[j + 2]);
+            }
+            GL11.glEnd();
+        }
+
+        public static void finish() {
+            boolean tag = drawingTags();
+            if (used == 0 && !tag) return;
+            if (tag) GL11.glPopAttrib();
+            GLX.bindFramebuffer(GLX.GL_FRAMEBUFFER, destination);
+            GL11.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT
+                    | GL11.GL_DEPTH_BUFFER_BIT
+                    | GL11.GL_TEXTURE_BIT
+                    | GL11.GL_POLYGON_BIT
+                    | GL11.GL_CURRENT_BIT);
+            try {
+                GL13.glActiveTexture(GL13.GL_TEXTURE1);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, depth);
+                GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.colorTextureId);
+                GL11.glEnable(GL11.GL_DEPTH_TEST);
+                GL11.glDisable(GL11.GL_CULL_FACE);
+                GL11.glDepthMask(false);
+                GL11.glDisable(GL11.GL_ALPHA_TEST);
+                GL11.glEnable(GL11.GL_BLEND);
+                GL14.glBlendFuncSeparate(
+                        tag ? GL11.GL_ONE : GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ZERO, GL11.GL_ONE);
+                shader.use();
+                GL20.glUniform1i(tagMode, tag ? 1 : 0);
+                if (tag) {
+                    if (hiddenOpacity > 0) drawTags(GL11.GL_GREATER, hiddenOpacity);
+                    drawTags(GL11.GL_LEQUAL, 1);
+                } else if (hiddenOpacity > 0) {
+                    GL11.glDepthFunc(GL11.GL_GREATER);
+                    GL20.glUniform1f(opacity, hiddenOpacity);
+                    for (int i = 0; i < used; i += 4) {
+                        if (used > 4) GL11.glScissor(regions[i], regions[i + 1], regions[i + 2], regions[i + 3]);
+                        GL11.glRectf(-1, -1, 1, 1);
+                    }
+                }
+            } finally {
+                used = tagSize = rowX = rowY = nextRow = offsetX = offsetY = 0;
+                GLX.useProgram(previousProgram);
+                GL11.glPopAttrib();
+                if (!tag) GL11.glPopAttrib();
+            }
+        }
+
+        public static void release() {
+            if (target == null) return;
+            int framebuffer = GL11.glGetInteger(0x8CA6);
+            target.destroyBuffers();
+            GLX.bindFramebuffer(GLX.GL_FRAMEBUFFER, framebuffer);
+            TextureUtil.deleteTextures(depth);
+            depth = 0;
+            target = null;
+        }
+    }
+
     public static void drawFramebufferFullscreen(RenderTarget framebuffer) {
         if (framebuffer != null) {
             Window sr = new Window(mc);
@@ -1671,10 +1945,18 @@ public class RenderUtils implements IMinecraftInstance {
     }
 
     public static void renderItemAndEffectIntoGui3D(ItemStack stack, int xPos, int yPos) {
-        if (stack != null) {
-            if (!renderGuiItemInScreenSpace(stack, xPos, yPos)) {
-                renderGuiItemDirectFallback(stack, xPos, yPos);
-            }
+        if (stack == null) return;
+        captureItemProjection();
+        renderProjectedItem(stack, xPos, yPos);
+    }
+
+    public static void captureItemProjection() {
+        captureProjectionContext(GUI_ITEM_PROJECTION, 1);
+    }
+
+    public static void renderProjectedItem(ItemStack stack, int xPos, int yPos) {
+        if (!renderGuiItemInScreenSpace(stack, xPos, yPos)) {
+            renderGuiItemDirectFallback(stack, xPos, yPos);
         }
     }
 
@@ -1738,7 +2020,6 @@ public class RenderUtils implements IMinecraftInstance {
     }
 
     private static boolean renderGuiItemInScreenSpace(ItemStack stack, int xPos, int yPos) {
-        captureProjectionContext(GUI_ITEM_PROJECTION, 1);
         int viewportWidth = GUI_ITEM_PROJECTION.viewport.get(2);
         int viewportHeight = GUI_ITEM_PROJECTION.viewport.get(3);
         if (viewportWidth > 0 && viewportHeight > 0) {
@@ -1771,24 +2052,31 @@ public class RenderUtils implements IMinecraftInstance {
                 float previousBrightnessY = ClientPlatform.lastBrightnessY();
                 float previousZLevel = mc.getItemRenderer().zOffset;
                 boolean fogEnabled = GL11.glIsEnabled(GL11.GL_FOG);
-                boolean scissorEnabled = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
                 boolean projectionPushed = false;
                 boolean modelViewPushed = false;
-                if (scissorEnabled) {
-                    ((Buffer) GUI_ITEM_SCISSOR).clear();
-                    GL11.glGetInteger(GL11.GL_SCISSOR_BOX, GUI_ITEM_SCISSOR);
-                }
 
                 try {
                     if (GLX.usePostProcess) {
                         GLX.useProgram(0);
                     }
 
-                    GL11.glDisable(GL11.GL_SCISSOR_TEST);
                     GlStateManager.disableFog();
                     prepareGuiItemRenderState();
-                    GlStateManager.depthMask(true);
-                    GlStateManager.clear(256);
+                    // Bound the clear to the icon, including room for oversized 3D models.
+                    int radius = (int) renderPixelSize + 2;
+                    GL11.glPushAttrib(GL11.GL_SCISSOR_BIT);
+                    GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                    GL11.glScissor(
+                            GUI_ITEM_PROJECTION.viewport.get(0) + DepthLayer.offsetX + (int) centerX - radius,
+                            GUI_ITEM_PROJECTION.viewport.get(1)
+                                    + DepthLayer.offsetY
+                                    + viewportHeight
+                                    - (int) centerY
+                                    - radius,
+                            radius * 2,
+                            radius * 2);
+                    GlStateManager.clear(GL11.GL_DEPTH_BUFFER_BIT);
+                    GL11.glPopAttrib();
                     GlStateManager.matrixMode(GL11.GL_PROJECTION);
                     GlStateManager.pushMatrix();
                     projectionPushed = true;
@@ -1829,17 +2117,6 @@ public class RenderUtils implements IMinecraftInstance {
                         GlStateManager.enableFog();
                     } else {
                         GlStateManager.disableFog();
-                    }
-
-                    if (scissorEnabled) {
-                        GL11.glEnable(GL11.GL_SCISSOR_TEST);
-                        GL11.glScissor(
-                                GUI_ITEM_SCISSOR.get(0),
-                                GUI_ITEM_SCISSOR.get(1),
-                                GUI_ITEM_SCISSOR.get(2),
-                                GUI_ITEM_SCISSOR.get(3));
-                    } else {
-                        GL11.glDisable(GL11.GL_SCISSOR_TEST);
                     }
 
                     prepareGuiTextureRenderState();
@@ -2712,7 +2989,6 @@ public class RenderUtils implements IMinecraftInstance {
         SCREEN_COORDS = BufferUtils.createFloatBuffer(3);
         GUI_ITEM_PROJECTION = new RenderUtils.ProjectionContext();
         GUI_ITEM_PROJECTED_POINT = new double[3];
-        GUI_ITEM_SCISSOR = BufferUtils.createIntBuffer(16);
         SCISSOR_PUSH_BUF = BufferUtils.createIntBuffer(16);
         scissorPushStack = new int[4][5];
         scissorPushDepth = 0;

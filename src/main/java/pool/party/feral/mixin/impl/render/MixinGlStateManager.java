@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pool.party.feral.utility.GhostHandRenderState;
+import pool.party.feral.utility.RenderUtils.DepthLayer;
 
 @Mixin(GlStateManager.class)
 public abstract class MixinGlStateManager {
@@ -27,7 +28,10 @@ public abstract class MixinGlStateManager {
 
     @Inject(method = "blendFunc", at = @At("HEAD"), cancellable = true)
     private static void ghostHand$blendSeparate(int source, int destination, CallbackInfo ci) {
-        if (GhostHandRenderState.isActive()) {
+        if (DepthLayer.drawingTags()) {
+            GlStateManager.blendFuncSeparate(source, destination, 1, destination);
+            ci.cancel();
+        } else if (GhostHandRenderState.isActive()) {
             GlStateManager.blendFuncSeparate(source, destination, 1, 0);
             ci.cancel();
         }
@@ -50,6 +54,8 @@ public abstract class MixinGlStateManager {
 
     @ModifyVariable(method = "blendFuncSeparate", at = @At("HEAD"), argsOnly = true, ordinal = 3)
     private static int ghostHand$destinationAlphaFactor(int factor) {
+        // Accumulate coverage across the background, glyphs and equipment on the transparent atlas.
+        if (DepthLayer.drawingTags() && factor == 0) return 771;
         return GhostHandRenderState.isActive() ? 32772 : factor;
     }
 

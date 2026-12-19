@@ -2143,6 +2143,13 @@ public final class BigCatGui extends ScriptDefaults {
             float y,
             float w) {
         double value = ss.getInput();
+        int steps = ss.getScrollSteps(frameWheel);
+        if (steps != 0 && dragSlider == null && inside(x - 2f * s, y, w + 4f * s, 34f * s)) {
+            frameWheel = 0;
+            double previous = value;
+            value = ss.setValue(value + steps * ss.getInterval());
+            if (value != previous) markUnsaved(mod);
+        }
         boolean disabled = ss.canBeDisabled && value == -1.0D;
 
         String valueText;

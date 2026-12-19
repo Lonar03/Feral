@@ -22,6 +22,7 @@ public class SliderSetting extends Setting {
     public GroupSetting groupSetting;
     private String[] legacyProfileKeys;
     private boolean allowOutOfRangeProfileValues;
+    private boolean scrollable;
     private String profileKeyOverride;
 
     public SliderSetting(
@@ -340,6 +341,18 @@ public class SliderSetting extends Setting {
 
     public double getInterval() {
         return this.intervals;
+    }
+
+    public SliderSetting scrollable() {
+        this.scrollable = true;
+        return this;
+    }
+
+    /** Leave the wheel to the surrounding panel unless this slider opts in. */
+    public int getScrollSteps(int wheelDelta) {
+        if (!this.scrollable) return 0;
+        int steps = wheelDelta / 120;
+        return steps != 0 ? steps : Integer.signum(wheelDelta);
     }
 
     public double setValue(double newValue) {

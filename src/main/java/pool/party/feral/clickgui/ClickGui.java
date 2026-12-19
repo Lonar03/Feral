@@ -471,6 +471,15 @@ public class ClickGui extends Screen {
             int mouseX = Mouse.getEventX() * this.width / this.minecraft.width;
             int mouseY = this.height - Mouse.getEventY() * this.height / this.minecraft.height - 1;
 
+            SliderComponent slider = this.getHoveredSlider(mouseX, mouseY);
+            if (slider != null && !slider.heldDown && !this.binding()) {
+                int steps = slider.sliderSetting.getScrollSteps(wheelInput);
+                if (steps != 0) {
+                    slider.adjustValue(steps);
+                    return;
+                }
+            }
+
             for (CategoryComponent category : categories) {
                 category.onScroll(wheelInput, mouseX, mouseY);
             }

@@ -174,6 +174,29 @@ public final class OrnitheClientHooks {
                 method = "render(IFJ)V",
                 at =
                         @At(
+                                value = "INVOKE",
+                                target =
+                                        "Lnet/minecraft/client/render/world/WorldRenderer;renderEntities(Lnet/minecraft/entity/Entity;Lnet/minecraft/client/render/Culler;F)V"))
+        private void feral$beginEntities(int pass, float partialTicks, long finishTime, CallbackInfo ci) {
+            if (ModuleManager.chams != null) ModuleManager.chams.beginEntities();
+        }
+
+        @Inject(
+                method = "render(IFJ)V",
+                at =
+                        @At(
+                                value = "INVOKE",
+                                target =
+                                        "Lnet/minecraft/client/render/world/WorldRenderer;renderEntities(Lnet/minecraft/entity/Entity;Lnet/minecraft/client/render/Culler;F)V",
+                                shift = At.Shift.AFTER))
+        private void feral$endEntities(int pass, float partialTicks, long finishTime, CallbackInfo ci) {
+            if (ModuleManager.chams != null) ModuleManager.chams.renderHidden();
+        }
+
+        @Inject(
+                method = "render(IFJ)V",
+                at =
+                        @At(
                                 value = "FIELD",
                                 opcode = 180,
                                 target = "Lnet/minecraft/client/render/GameRenderer;newCamPitch:Z"))

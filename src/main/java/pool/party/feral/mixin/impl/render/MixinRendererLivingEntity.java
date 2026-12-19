@@ -27,6 +27,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.other.AccountHider;
+import pool.party.feral.module.impl.render.Chams;
 import pool.party.feral.module.impl.render.DamageTint;
 import pool.party.feral.module.impl.render.MobESP;
 import pool.party.feral.module.impl.render.PlayerESP;
@@ -68,6 +69,7 @@ public abstract class MixinRendererLivingEntity<T extends LivingEntity> extends 
     private void ghostHand$beginTransparency(
             T entity, double x, double y, double z, float entityYaw, float partialTicks, CallbackInfo ci) {
         if (!FrozenPlayerRenderer.isRendering(entity)
+                && !Chams.renderingHidden
                 && !this.renderMarker
                 && !PlayerESP.renderingOutlinePass
                 && !MobESP.renderingOutlinePass
@@ -92,7 +94,7 @@ public abstract class MixinRendererLivingEntity<T extends LivingEntity> extends 
                             value = "INVOKE",
                             target =
                                     "Lnet/minecraft/client/render/model/Model;render(Lnet/minecraft/entity/Entity;FFFFFF)V"))
-    private void voidPreview$renderBody(
+    private void feral$renderBody(
             Model model,
             Entity entity,
             float limb,

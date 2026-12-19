@@ -38,6 +38,7 @@ import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.OverlayEntityScans;
 import pool.party.feral.utility.RenderUtils;
+import pool.party.feral.utility.RenderUtils.DepthLayer;
 import pool.party.feral.utility.Utils;
 import pool.party.feral.utility.WorldEntityScan.Kind;
 import pool.party.feral.utility.font.FeralFontRenderer;
@@ -48,6 +49,7 @@ public class Nametags extends Module {
     private static final Comparator<Nametags.NametagRenderState> FAR_TO_NEAR =
             (a, b) -> Double.compare(b.distanceSq, a.distanceSq);
     private static final int ITEM_SPACING = 14;
+    private static final int[] EQUIPMENT_ORDER = {0, 4, 3, 2, 1}; // Hand, then armor from head to feet.
     private static final int ENCHANT_LINE_HEIGHT = 8;
     private static final int ENCHANT_Y_OFFSET = 24;
     private SliderSetting scale;
@@ -55,6 +57,8 @@ public class Nametags extends Module {
     private ButtonSetting autoScale;
     private ButtonSetting onlyRenderName;
     private SliderSetting background;
+    private final ButtonSetting seeThrough = new ButtonSetting("See through", false);
+    private final SliderSetting opacity = new SliderSetting("Opacity", "%", 40, 0, 100, 1).scrollable();
     private ButtonSetting bgBorder;
     private ButtonSetting showHealth;
     private ButtonSetting textShadow;
@@ -91,6 +95,8 @@ public class Nametags extends Module {
         this.registerSetting(this.scale = new SliderSetting("Scale", 1.0, 0.1, 2.0, 0.1));
         this.registerSetting(this.font = FontManager.createFontSetting("Font"));
         this.registerSetting(this.autoScale = new ButtonSetting("Auto-scale", false));
+        this.registerSetting(this.seeThrough);
+        this.registerSetting(this.opacity);
         this.registerSetting(this.onlyRenderName = new ButtonSetting("Only render name", false));
         this.registerSetting(this.renderSelf = new ButtonSetting("Render self", false));
         this.registerSetting(this.showMobs = new ButtonSetting("Show mobs", false));
@@ -107,6 +113,23 @@ public class Nametags extends Module {
         this.registerSetting(this.showEnchants = new ButtonSetting("Show enchants", false));
         this.registerSetting(this.showDurability = new ButtonSetting("Show durability", false));
         this.registerSetting(this.showStackSize = new ButtonSetting("Show stack size", false));
+        this.guiUpdate();
+    }
+
+    @Override
+    public void guiUpdate() {
+        this.opacity.setVisible(this.seeThrough.isToggled(), this);
+    }
+
+    @Override
+    public void onDisable() {
+        this.setRenderStateCount(0);
+        DepthLayer.release();
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        this.setRenderStateCount(0);
     }
 
     @ForgeEvents.SubscribeEvent
@@ -115,16 +138,22 @@ public class Nametags extends Module {
             if (Utils.nullCheck() && mc.world != null) {
                 this.updateRenderStates(event);
             } else {
-                this.renderStateCount = 0;
+                this.setRenderStateCount(0);
             }
         }
     }
 
+    // GUI overlays can clear world depth. Only move the depth-aware pass ahead of them.
+    @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGHEST)
+    public void onRenderWithDepth(ForgeEvents.RenderWorldLastEvent event) {
+        if (this.seeThrough.isToggled() && this.opacity.getInput() < 100 && Utils.nullCheck())
+            this.renderNametags(event.partialTicks, (float) (this.opacity.getInput() / 100));
+    }
+
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onRenderWorldLast(ForgeEvents.RenderWorldLastEvent event) {
-        if (Utils.nullCheck()) {
-            this.renderNametags(event.partialTicks);
-        }
+        if ((!this.seeThrough.isToggled() || this.opacity.getInput() >= 100) && Utils.nullCheck())
+            this.renderNametags(event.partialTicks, 1);
     }
 
     @ForgeEvents.SubscribeEvent
@@ -147,12 +176,12 @@ public class Nametags extends Module {
         FeralFontRenderer fontRenderer = this.getNametagFontRenderer();
         Entity viewer = mc.getCamera();
         if (viewer == null) {
-            this.renderStateCount = 0;
+            this.setRenderStateCount(0);
         } else {
             boolean renderDistance = this.showDistance.isToggled();
             boolean renderArmor = this.showArmor.isToggled();
             float baseScale = this.computeBaseScaleValue();
-            this.renderStateCount = 0;
+            int count = 0;
 
             // Show mobs: every living entity instead of only players
             List<? extends Entity> candidates =
@@ -164,75 +193,36 @@ public class Nametags extends Module {
                     double dy = player.y - viewer.y;
                     double dz = player.z - viewer.z;
                     double distanceSq = dx * dx + dy * dy + dz * dz;
-                    float distance = (float) Math.sqrt(distanceSq);
-                    String displayName = this.buildDisplayName(player, renderDistance, distance);
-                    int stringHalfWidth = fontRenderer.getStringWidth(displayName) / 2;
-                    int relationshipColor = this.resolveRelationshipColor(player);
-                    int[] playerNameRange = this.findVisiblePlayerNameRange(displayName, player.getName());
-                    ItemStack heldItem = null;
-                    ItemStack boots = null;
-                    ItemStack leggings = null;
-                    ItemStack chestplate = null;
-                    ItemStack helmet = null;
-                    int totalItems = 0;
-                    if (renderArmor) {
-                        heldItem = player.getEquipment(0);
-                        if (heldItem != null) {
-                            totalItems++;
-                        }
-
-                        boots = player.getEquipment(1);
-                        if (boots != null) {
-                            totalItems++;
-                        }
-
-                        leggings = player.getEquipment(2);
-                        if (leggings != null) {
-                            totalItems++;
-                        }
-
-                        chestplate = player.getEquipment(3);
-                        if (chestplate != null) {
-                            totalItems++;
-                        }
-
-                        helmet = player.getEquipment(4);
-                        if (helmet != null) {
-                            totalItems++;
-                        }
-                    }
-
-                    if (this.renderStateCount >= this.renderStates.size()) {
-                        this.renderStates.add(new Nametags.NametagRenderState());
-                    }
-
-                    this.renderStates
-                            .get(this.renderStateCount++)
-                            .set(
-                                    player,
-                                    displayName,
-                                    stringHalfWidth,
-                                    Utils.getColorFromEntity(player),
-                                    relationshipColor,
-                                    distanceSq,
-                                    baseScale,
-                                    (player.isSneaking() ? player.height - 0.3F : player.height) + 0.3F,
-                                    heldItem,
-                                    boots,
-                                    leggings,
-                                    chestplate,
-                                    helmet,
-                                    totalItems);
+                    if (count == this.renderStates.size()) this.renderStates.add(new NametagRenderState());
+                    NametagRenderState state = this.renderStates.get(count++);
+                    state.player = player;
+                    state.distanceSq = distanceSq;
+                    state.displayName = this.buildDisplayName(player, renderDistance, (float) Math.sqrt(distanceSq));
+                    state.stringHalfWidth = fontRenderer.getStringWidth(state.displayName) / 2;
+                    state.relationshipColor = this.resolveRelationshipColor(player);
+                    state.teamColor = Utils.getColorFromEntity(player);
+                    state.baseScale = baseScale;
+                    state.yOffset = (player.isSneaking() ? player.height - 0.3F : player.height) + 0.3F;
+                    state.updateItems(renderArmor);
                 }
             }
 
-            if (this.renderStateCount > 1) {
-                this.renderStates.subList(0, this.renderStateCount).sort(FAR_TO_NEAR);
-            }
+            this.setRenderStateCount(count);
+            if (count > 1) this.renderStates.subList(0, count).sort(FAR_TO_NEAR);
         }
     }
 
-    private void renderNametags(float partialTicks) {
+    private void setRenderStateCount(int count) {
+        for (int i = count; i < this.renderStateCount; i++) {
+            NametagRenderState state = this.renderStates.get(i);
+            state.player = null;
+            state.displayName = null;
+            state.updateItems(false);
+        }
+        this.renderStateCount = count;
+    }
+
+    private void renderNametags(float partialTicks, float hiddenOpacity) {
         EntityRenderDispatcher renderManager = mc.getEntityRenderDispatcher();
         TextRenderer itemFontRenderer = mc.textRenderer;
         FeralFontRenderer textRenderer = this.getNametagFontRenderer();
@@ -242,13 +232,18 @@ public class Nametags extends Module {
             if (frontView) {
                 this.updateFrontNametagRotation();
             }
+            boolean layered = hiddenOpacity < 1 && DepthLayer.prepare(hiddenOpacity);
 
-            for (int i = 0; i < this.renderStateCount; i++) {
-                Nametags.NametagRenderState renderState = this.renderStates.get(i);
-                if (renderState.player != null && RenderUtils.isInViewFrustum(renderState.player)) {
-                    this.renderCustomName(
-                            renderState, partialTicks, renderManager, textRenderer, itemFontRenderer, frontView);
+            try {
+                for (int i = 0; i < this.renderStateCount; i++) {
+                    NametagRenderState state = this.renderStates.get(i);
+                    if (state.player != null && RenderUtils.isInViewFrustum(state.player)) {
+                        this.renderCustomName(
+                                state, partialTicks, renderManager, textRenderer, itemFontRenderer, frontView, layered);
+                    }
                 }
+            } finally {
+                if (layered) DepthLayer.finish();
             }
 
             GlStateManager.enableDepthTest();
@@ -366,7 +361,8 @@ public class Nametags extends Module {
             EntityRenderDispatcher renderManager,
             FeralFontRenderer textRenderer,
             TextRenderer itemFontRenderer,
-            boolean frontView) {
+            boolean frontView,
+            boolean layered) {
         LivingEntity entity = state.player;
         if (entity != null && !entity.removed && entity.deathTicks <= 0) {
             double x = RenderUtils.lerpX(entity, partialTicks) - renderManager.cameraX;
@@ -387,46 +383,31 @@ public class Nametags extends Module {
             }
 
             GlStateManager.scalef(-renderScale, -renderScale, renderScale);
-            GlStateManager.disableLighting();
-            GlStateManager.depthMask(false);
-            GlStateManager.disableDepthTest();
-            GlStateManager.enableBlend();
-            GlStateManager.blendFuncSeparate(770, 771, 1, 0);
             GlStateManager.translatef(0.0F, -10.0F, 0.0F);
-            if (this.background.getInput() > 0.01 || this.bgBorder.isToggled() || state.relationshipColor != -1) {
-                this.renderBackground(
-                        state.stringHalfWidth, 0.0F, state.teamColor, state.relationshipColor, textRenderer);
-                RenderUtils.prepareWorldTextState();
+            if (layered
+                    && !DepthLayer.beginTag(
+                            Math.max(state.stringHalfWidth, state.totalItems * ITEM_SPACING / 2) + 6,
+                            state.totalItems == 0 ? -8 : -32,
+                            (int) textRenderer.getTextBottomOffset() + 6)) {
+                GlStateManager.popMatrix();
+                return;
             }
-
-            this.drawDisplayName(state, textRenderer);
-            RenderUtils.prepareWorldTextState();
-            if (state.totalItems > 0) {
-                int iconX = -(state.totalItems * 14) / 2;
-                int iconY = -20;
-                if (state.heldItem != null) {
-                    this.renderItemStack(state.heldItem, iconX, iconY, itemFontRenderer);
-                    iconX += 14;
+            try {
+                RenderUtils.prepareWorldTextState();
+                if (this.background.getInput() > 0.01 || this.bgBorder.isToggled() || state.relationshipColor != -1) {
+                    this.renderBackground(
+                            state.stringHalfWidth, 0.0F, state.teamColor, state.relationshipColor, textRenderer);
                 }
-
-                if (state.helmet != null) {
-                    this.renderItemStack(state.helmet, iconX, iconY, itemFontRenderer);
-                    iconX += 14;
+                this.drawDisplayName(state, textRenderer);
+                RenderUtils.prepareWorldTextState();
+                if (state.totalItems > 0 && !layered) RenderUtils.captureItemProjection();
+                int iconX = -(state.totalItems * ITEM_SPACING) / 2;
+                for (int i = 0; i < state.totalItems; i++) {
+                    this.renderItemStack(state.items[i], iconX, -20, itemFontRenderer);
+                    iconX += ITEM_SPACING;
                 }
-
-                if (state.chestplate != null) {
-                    this.renderItemStack(state.chestplate, iconX, iconY, itemFontRenderer);
-                    iconX += 14;
-                }
-
-                if (state.leggings != null) {
-                    this.renderItemStack(state.leggings, iconX, iconY, itemFontRenderer);
-                    iconX += 14;
-                }
-
-                if (state.boots != null) {
-                    this.renderItemStack(state.boots, iconX, iconY, itemFontRenderer);
-                }
+            } finally {
+                GlStateManager.popMatrix();
             }
 
             GlStateManager.enableDepthTest();
@@ -435,7 +416,6 @@ public class Nametags extends Module {
             GlStateManager.disableBlend();
             GlStateManager.blendFuncSeparate(770, 771, 1, 0);
             GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GlStateManager.popMatrix();
         }
     }
 
@@ -568,27 +548,6 @@ public class Nametags extends Module {
         GlStateManager.enableTexture();
     }
 
-    private int[] findVisiblePlayerNameRange(String formattedText, String playerName) {
-        String strippedText = this.stripFormattingCodes(formattedText);
-        int nameStart = strippedText.indexOf(playerName);
-        return nameStart < 0 ? new int[] {-1, -1} : new int[] {nameStart, nameStart + playerName.length()};
-    }
-
-    private String stripFormattingCodes(String text) {
-        StringBuilder builder = new StringBuilder(text.length());
-
-        for (int i = 0; i < text.length(); i++) {
-            char character = text.charAt(i);
-            if (character == 167 && i + 1 < text.length()) {
-                i++;
-            } else {
-                builder.append(character);
-            }
-        }
-
-        return builder.toString();
-    }
-
     private FeralFontRenderer getNametagFontRenderer() {
         return FontManager.getNametagRenderer(FontManager.getSelectedFont(this.font));
     }
@@ -632,7 +591,7 @@ public class Nametags extends Module {
 
     private void renderItemStack(ItemStack stack, int xPos, int yPos, TextRenderer fontRenderer) {
         if (stack != null) {
-            RenderUtils.renderItemAndEffectIntoGui3D(stack, xPos, yPos);
+            RenderUtils.renderProjectedItem(stack, xPos, yPos);
             if (this.showEnchants.isToggled()) {
                 GlStateManager.pushMatrix();
                 GlStateManager.scaled(0.5, 0.5, 0.5);
@@ -732,44 +691,19 @@ public class Nametags extends Module {
         private double distanceSq;
         private float baseScale;
         private float yOffset;
-        private ItemStack heldItem;
-        private ItemStack boots;
-        private ItemStack leggings;
-        private ItemStack chestplate;
-        private ItemStack helmet;
+        private final ItemStack[] items = new ItemStack[EQUIPMENT_ORDER.length];
         private int totalItems;
 
-        private NametagRenderState() {}
-
-        private void set(
-                LivingEntity player,
-                String displayName,
-                int stringHalfWidth,
-                int teamColor,
-                int relationshipColor,
-                double distanceSq,
-                float baseScale,
-                float yOffset,
-                ItemStack heldItem,
-                ItemStack boots,
-                ItemStack leggings,
-                ItemStack chestplate,
-                ItemStack helmet,
-                int totalItems) {
-            this.player = player;
-            this.displayName = displayName;
-            this.stringHalfWidth = stringHalfWidth;
-            this.teamColor = teamColor;
-            this.relationshipColor = relationshipColor;
-            this.distanceSq = distanceSq;
-            this.baseScale = baseScale;
-            this.yOffset = yOffset;
-            this.heldItem = heldItem;
-            this.boots = boots;
-            this.leggings = leggings;
-            this.chestplate = chestplate;
-            this.helmet = helmet;
-            this.totalItems = totalItems;
+        private void updateItems(boolean renderArmor) {
+            int count = 0;
+            if (renderArmor) {
+                for (int slot : EQUIPMENT_ORDER) {
+                    ItemStack item = player.getEquipment(slot);
+                    if (item != null) items[count++] = item;
+                }
+            }
+            for (int i = count; i < totalItems; i++) items[i] = null;
+            totalItems = count;
         }
     }
 }

@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import pool.party.feral.module.impl.render.Chams;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 
 public final class OrnitheEntityHooks {
@@ -58,6 +59,7 @@ public final class OrnitheEntityHooks {
                 cancellable = true)
         private void feral$renderLivingPre(
                 LivingEntity entity, double x, double y, double z, float yaw, float partialTicks, CallbackInfo ci) {
+            if (Chams.renderingHidden) return;
             LivingEntityRenderer<?> renderer = (LivingEntityRenderer<?>) (Object) this;
             if (ForgeEvents.MinecraftForge.EVENT_BUS.post(
                     new ForgeEvents.RenderLivingEvent.Pre(entity, renderer, x, y, z))) {
@@ -68,6 +70,7 @@ public final class OrnitheEntityHooks {
         @Inject(method = "render(Lnet/minecraft/entity/living/LivingEntity;DDDFF)V", at = @At("RETURN"))
         private void feral$renderLivingPost(
                 LivingEntity entity, double x, double y, double z, float yaw, float partialTicks, CallbackInfo ci) {
+            if (Chams.renderingHidden) return;
             LivingEntityRenderer<?> renderer = (LivingEntityRenderer<?>) (Object) this;
             ForgeEvents.MinecraftForge.EVENT_BUS.post(
                     new ForgeEvents.RenderLivingEvent.Post(entity, renderer, x, y, z));
@@ -78,6 +81,10 @@ public final class OrnitheEntityHooks {
                 at = @At("HEAD"),
                 cancellable = true)
         private void feral$renderNamePre(LivingEntity entity, double x, double y, double z, CallbackInfo ci) {
+            if (Chams.renderingHidden) {
+                ci.cancel();
+                return;
+            }
             LivingEntityRenderer<?> renderer = (LivingEntityRenderer<?>) (Object) this;
             if (ForgeEvents.MinecraftForge.EVENT_BUS.post(
                     new ForgeEvents.RenderLivingEvent.Specials.Pre(entity, renderer, x, y, z))) {
@@ -143,6 +150,7 @@ public final class OrnitheEntityHooks {
                 float yaw,
                 float partialTicks,
                 CallbackInfo ci) {
+            if (Chams.renderingHidden) return;
             if (ForgeEvents.MinecraftForge.EVENT_BUS.post(new ForgeEvents.RenderPlayerEvent.Pre(
                     player,
                     (net.minecraft.client.render.entity.PlayerRenderer) (Object) this,
@@ -165,6 +173,7 @@ public final class OrnitheEntityHooks {
                 float yaw,
                 float partialTicks,
                 CallbackInfo ci) {
+            if (Chams.renderingHidden) return;
             ForgeEvents.MinecraftForge.EVENT_BUS.post(new ForgeEvents.RenderPlayerEvent.Post(
                     player, (net.minecraft.client.render.entity.PlayerRenderer) (Object) this, partialTicks, x, y, z));
         }
