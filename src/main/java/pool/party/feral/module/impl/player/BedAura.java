@@ -29,6 +29,7 @@ import pool.party.feral.event.PreAttackEvent;
 import pool.party.feral.event.PrePlayerInteractEvent;
 import pool.party.feral.event.PreSlotScrollEvent;
 import pool.party.feral.event.SlotUpdateEvent;
+import pool.party.feral.helper.LocrawHelper;
 import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.mixin.impl.accessor.IAccessorEntityRenderer;
 import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
@@ -162,14 +163,14 @@ public class BedAura extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGH)
     public void onMouse(ForgeEvents.MouseEvent e) {
-        if (this.shouldSuppressManualMouse() && (e.button == 0 || e.button == 1)) {
+        if ((e.button == 0 || e.button == 1) && this.isActivelyMining()) {
             e.setCanceled(true);
         }
     }
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGH)
     public void onPreAttack(PreAttackEvent e) {
-        if (this.shouldSuppressManualMouse()) {
+        if (this.isActivelyMining()) {
             e.setCanceled(true);
         }
     }
@@ -180,10 +181,10 @@ public class BedAura extends Module {
         if (this.tryPauseForExceptionSlot(nextSlot)) {
             return;
         }
-        if (!this.shouldSuppressManualMouse()) {
+        if (!this.isActivelyMining()) {
             return;
         }
-        if (this.hasSwapped && this.overrideSwapBack.isToggled() && Utils.nullCheck()) {
+        if (this.hasSwapped && this.overrideSwapBack.isToggled()) {
             int slot = Integer.compare(e.slot, 0);
             this.previousSlot = Math.floorMod(mc.player.inventory.selectedSlot - slot, PlayerInventory.getHotbarSize());
         }
@@ -195,24 +196,13 @@ public class BedAura extends Module {
         if (this.tryPauseForExceptionSlot(e.slot)) {
             return;
         }
-        if (!this.shouldSuppressManualMouse() || this.hotbarProgrammaticDepth > 0) {
+        if (!this.isActivelyMining() || this.hotbarProgrammaticDepth > 0) {
             return;
         }
         if (this.hasSwapped && this.overrideSwapBack.isToggled()) {
             this.previousSlot = e.slot;
         }
         e.setCanceled(true);
-    }
-
-    private boolean shouldSuppressManualMouse() {
-        return this.miningActive
-                && this.isEnabled()
-                && Utils.nullCheck()
-                && mc.screen == null
-                && this.canMineBlocks()
-                && !this.shouldYieldToRotationModules()
-                && !this.isManualBreakOverrideActive()
-                && !this.exceptionPauseActive;
     }
 
     private boolean isManualBreakOverrideActive() {
@@ -242,7 +232,7 @@ public class BedAura extends Module {
                 || this.hotbarProgrammaticDepth > 0
                 || slot < 0
                 || slot >= PlayerInventory.getHotbarSize()
-                || !Utils.nullCheck()) {
+                || !this.canMineBlocks()) {
             return false;
         }
         ItemStack stack = mc.player.inventory.getItem(slot);
@@ -267,7 +257,7 @@ public class BedAura extends Module {
             }
             return;
         }
-        if (!(this.miningActive && this.isEnabled() && Utils.nullCheck() && mc.screen == null)) {
+        if (!(this.miningActive && this.isEnabled() && mc.screen == null)) {
             this.restoreInput();
             return;
         }
@@ -303,14 +293,7 @@ public class BedAura extends Module {
     }
 
     public boolean isActivelyMining() {
-        return this.miningActive
-                && this.isEnabled()
-                && Utils.nullCheck()
-                && mc.screen == null
-                && this.canMineBlocks()
-                && !this.shouldYieldToRotationModules()
-                && !this.isManualBreakOverrideActive()
-                && !this.exceptionPauseActive;
+        return this.isEnabled() && mc.screen == null && this.getAuraTargetPos() != null;
     }
 
     public boolean isPrioritizingKillAura() {
@@ -339,7 +322,7 @@ public class BedAura extends Module {
     }
 
     public float getAuraBreakProgress() {
-        if (!this.canMineBlocks() || !this.miningActive || mc.interactionManager == null) {
+        if (!this.miningActive || !this.canMineBlocks()) {
             return 0.0F;
         }
         IAccessorPlayerControllerMP pc = (IAccessorPlayerControllerMP) mc.interactionManager;
@@ -351,15 +334,7 @@ public class BedAura extends Module {
     }
 
     public boolean shouldOverrideMouseOver() {
-        return this.isEnabled()
-                && this.miningActive
-                && Utils.nullCheck()
-                && this.canMineBlocks()
-                && this.targetPos != null
-                && this.targetHitVec != null
-                && !this.shouldYieldToRotationModules()
-                && !this.isManualBreakOverrideActive()
-                && !this.exceptionPauseActive;
+        return this.isEnabled() && this.targetHitVec != null && this.getAuraTargetPos() != null;
     }
 
     public boolean tryOverrideMouseOver() {
@@ -384,8 +359,8 @@ public class BedAura extends Module {
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
     public void onClientRotation(ClientRotationEvent e) {
-        this.updateManualBreakState();
-        if (!(this.isEnabled() && Utils.nullCheck() && mc.screen == null && this.canMineBlocks())) {
+        if (!this.isEnabled() || !this.canMineBlocks() || mc.screen != null) {
+            this.exceptionPauseActive = this.manualBreakButtonDown = this.manualBreakIdleUntilRelease = false;
             this.finishManualBreakTool();
             this.resetMining();
             this.resetRotationSmoothing();
@@ -518,7 +493,6 @@ public class BedAura extends Module {
                 && (this.renderOutline.isToggled() || this.visualise.isToggled())
                 && this.miningActive
                 && this.targetPos != null
-                && Utils.nullCheck()
                 && this.canMineBlocks())) {
             return;
         }
@@ -547,12 +521,7 @@ public class BedAura extends Module {
 
     private void resetMining() {
         this.miningActive = false;
-        if (this.swapToTools.isToggled()
-                && this.switchBackWhenDone.isToggled()
-                && this.previousSlot != -1
-                && Utils.nullCheck()) {
-            this.setSlot(this.previousSlot);
-        }
+        if (this.switchBackWhenDone.isToggled()) this.setSlot(this.previousSlot);
         this.restoreInput();
         this.hotbarProgrammaticDepth = 0;
         this.targetPos = null;
@@ -940,13 +909,14 @@ public class BedAura extends Module {
         }
         int restoreSlot = this.manualBreakPreviousSlot;
         this.manualBreakPreviousSlot = -1;
-        if (this.swapToTools.isToggled() && this.switchBackWhenDone.isToggled() && Utils.nullCheck()) {
-            this.setSlot(restoreSlot);
-        }
+        if (this.switchBackWhenDone.isToggled()) this.setSlot(restoreSlot);
     }
 
     private void setSlot(int slot) {
-        if (!this.swapToTools.isToggled() || slot == -1 || slot == mc.player.inventory.selectedSlot) {
+        if (slot == -1
+                || !this.swapToTools.isToggled()
+                || !LocrawHelper.canPlay()
+                || slot == mc.player.inventory.selectedSlot) {
             return;
         }
         ++this.hotbarProgrammaticDepth;
@@ -960,11 +930,7 @@ public class BedAura extends Module {
     }
 
     private boolean canMineBlocks() {
-        return Utils.nullCheck()
-                && mc.interactionManager != null
-                && mc.player.abilities.canModifyWorld
-                && !mc.player.abilities.creativeMode
-                && !mc.player.isSpectator();
+        return LocrawHelper.canPlay() && mc.player.abilities.canModifyWorld && !mc.player.abilities.creativeMode;
     }
 
     private boolean isHoldingExceptionItem() {

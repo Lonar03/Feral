@@ -5,9 +5,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import pool.party.feral.helper.LocrawHelper;
 import pool.party.feral.helper.zombies.ZombiesGameHelper;
+import pool.party.feral.utility.Utils;
 
-/** Feeds Hypixel Zombies round titles into {@link ZombiesGameHelper}. */
 @Mixin(GameGui.class)
 public abstract class MixinGuiIngame {
     @Inject(method = "setTitles", at = @At("RETURN"))
@@ -17,6 +18,7 @@ public abstract class MixinGuiIngame {
             return;
         }
         try {
+            LocrawHelper.readGameMessage(Utils.stripColor(title).trim());
             ZombiesGameHelper.onTitle(title);
         } catch (Exception ignored) {
             // A malformed title must never break the HUD.

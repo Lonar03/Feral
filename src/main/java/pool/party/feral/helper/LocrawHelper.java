@@ -5,7 +5,6 @@ import static pool.party.feral.Feral.mc;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import java.util.Locale;
 import java.util.Objects;
 import net.minecraft.text.Text;
 import pool.party.feral.Feral;
@@ -39,9 +38,9 @@ public class LocrawHelper {
 
     private static String buildMap;
     private static int buildRevision = -1, minBuild, maxBuild, spawnY;
-    private static boolean finished, announced, rising;
+    private static boolean bedWars, finished, announced, rising;
     private static double lastY = Double.POSITIVE_INFINITY;
-    private static long sampleAt;
+    private static long sampleAt, respawnUntil;
 
     private static boolean waitingForJoin;
     private static long joinTime;
@@ -124,6 +123,18 @@ public class LocrawHelper {
         return rising;
     }
 
+    public static boolean canPlay() {
+        return Utils.nullCheck()
+                && !finished
+                && respawnUntil == 0
+                && mc.player.isAlive()
+                && mc.getCamera() == mc.player
+                && !(bedWars && mc.player.abilities.canFly)
+                && mc.interactionManager != null
+                && !mc.interactionManager.isSpectator()
+                && !mc.player.isSpectator();
+    }
+
     /** True while /locraw or the /map fallback is still waiting for an answer. */
     public static boolean isPending() {
         return waitingForJoin || locrawPending || mapPending;
@@ -182,6 +193,7 @@ public class LocrawHelper {
             return;
         }
         long now = System.currentTimeMillis();
+        if (respawnUntil != 0 && now >= respawnUntil) respawnUntil = 0;
 
         if (waitingForJoin) {
             if (now - joinTime < JOIN_DELAY_MS) {
@@ -232,7 +244,7 @@ public class LocrawHelper {
             }
             return;
         }
-        if ((hypixel || isPending()) && !finished && trackingFalls()) readGameMessage(plain);
+        readGameMessage(plain);
         if (mapPending && !e.isCanceled()) {
             HypixelMaps.MapInfo info = HypixelMaps.findInText(plain, null);
             if (info != null) {
@@ -267,20 +279,33 @@ public class LocrawHelper {
         Utils.sendRawMessage("&b" + buildMap + " &7| " + status);
     }
 
-    private static void readGameMessage(String plain) {
-        String text = plain.toLowerCase(Locale.ROOT);
-        if (text.contains("you have won")
-                || text.contains("won the game")
-                || text.contains("you are the winner")
-                || text.contains("victory!")) {
-            finished = true;
+    /** Plain system chat and titles. A death is temporary; a match result survives the title fading. */
+    public static void readGameMessage(String text) {
+        if (text.isEmpty() || text.indexOf(':') >= 0) return;
+        boolean start = text.startsWith("Protect your bed and destroy the enemy bed")
+                || text.startsWith("Destroy the enemy bed and then eliminate them");
+        if (!bedWars && !start && (gameType != null || !Utils.sidebarTitleContainsBedWars())) return;
+        bedWars = true;
+        start = start || text.equalsIgnoreCase("Game started!");
+        if (start) finished = false;
+        if (finished) return;
+        if (start || text.startsWith("You have respawned!") || text.startsWith("RESPAWNED")) {
+            respawnUntil = 0;
+            if (antiVoidEnabled() && spawnY == 0 && sampleAt == 0) sampleAt = System.currentTimeMillis() + 2000;
+        } else if (text.startsWith("YOU DIED") || text.startsWith("You will respawn ")) {
+            // Fall back to the live player checks if the respawn notice never arrives.
+            respawnUntil = System.currentTimeMillis() + 12000;
             sampleAt = 0;
-        } else if (antiVoidEnabled()
-                && spawnY == 0
-                && sampleAt == 0
-                && (text.contains("protect your bed and destroy the enemy beds")
-                        || text.contains("you have respawned!"))) {
-            sampleAt = System.currentTimeMillis() + 2000;
+        } else if (text.startsWith("You have been eliminated!")
+                || text.endsWith("you are now a spectator.")
+                || text.startsWith("1st Killer -")
+                || text.startsWith("GAME OVER")
+                || text.startsWith("VICTORY")
+                || text.startsWith("You have won")
+                || text.startsWith("You are the winner")
+                || text.endsWith(" won the game!")) {
+            finished = true;
+            sampleAt = respawnUntil = 0;
         }
     }
 
@@ -290,7 +315,7 @@ public class LocrawHelper {
         minBuild = maxBuild = spawnY = 0;
         finished = announced = rising = false;
         lastY = Double.POSITIVE_INFINITY;
-        sampleAt = 0;
+        sampleAt = respawnUntil = 0;
     }
 
     private static void sendLocraw(long now) {
@@ -317,6 +342,7 @@ public class LocrawHelper {
         lobbyName = field(root, "lobbyname");
         mapFromCommand = null;
         received = true;
+        bedWars = isGameType("BEDWARS") && !isLobby();
         return true;
     }
 
@@ -350,6 +376,7 @@ public class LocrawHelper {
 
     private static void resetLocation() {
         resetBuildLimits();
+        bedWars = false;
         received = false;
         server = null;
         gameType = null;

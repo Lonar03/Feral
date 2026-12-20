@@ -30,6 +30,7 @@ import pool.party.feral.event.PreMotionEvent;
 import pool.party.feral.event.RightClickMouseEvent;
 import pool.party.feral.event.SendPacketEvent;
 import pool.party.feral.helper.KeyInputTracker;
+import pool.party.feral.helper.LocrawHelper;
 import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
@@ -192,10 +193,11 @@ public final class AntiFireball extends Module {
     public void onGameTick(GameTickEvent event) {
         this.actionThisTick = false;
         this.claimed = null;
-        World world = Utils.nullCheck() ? mc.world : null;
+        World world = LocrawHelper.canPlay() ? mc.world : null;
         PlayerEntity player = world == null ? null : mc.player;
         if (world != this.indexedWorld || player != this.indexedPlayer) this.indexWorld(world, player);
-        if (!canAct()) {
+        if (world == null) return;
+        if (mc.screen != null || player.abilities.flying) {
             this.clearTarget();
             return;
         }
@@ -409,7 +411,7 @@ public final class AntiFireball extends Module {
     @SubscribeEvent
     public void onPostInput(PostPlayerInputEvent event) {
         float[] facing = this.claimed;
-        if (facing == null || this.moveFix.getInput() != SILENT_MOVE_FIX) return;
+        if (facing == null || this.moveFix.getInput() != SILENT_MOVE_FIX || !canAct()) return;
         RotationHelper helper = RotationHelper.get();
         if (helper.ownsServerRelativeMovement()
                 && Float.valueOf(facing[0]).equals(helper.getServerYaw())
@@ -518,12 +520,7 @@ public final class AntiFireball extends Module {
     }
 
     private static boolean canAct() {
-        return Utils.nullCheck()
-                && mc.screen == null
-                && mc.getCamera() == mc.player
-                && !mc.player.abilities.flying
-                && !mc.player.isSpectator()
-                && mc.player.isAlive();
+        return mc.screen == null && LocrawHelper.canPlay() && !mc.player.abilities.flying;
     }
 
     private boolean busy() {

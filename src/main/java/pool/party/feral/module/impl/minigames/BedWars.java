@@ -1058,17 +1058,16 @@ public class BedWars extends Module {
 
             Vec3d spawnPosition = new Vec3d(e.entity.x, e.entity.y, e.entity.z);
 
-            for (SkyWars.SpawnEggInfo eggInfo : this.entitySpawnQueue) {
-                if (eggInfo.spawnPos.distanceTo(spawnPosition) > 3.0
-                        || Utils.timeBetween(mc.player.ticks, eggInfo.tickSpawned) > 60L) {
-                    return;
+            Iterator<SkyWars.SpawnEggInfo> eggs = this.entitySpawnQueue.iterator();
+            while (eggs.hasNext()) {
+                SkyWars.SpawnEggInfo eggInfo = eggs.next();
+                if (Utils.timeBetween(mc.player.ticks, eggInfo.tickSpawned) > 60L) {
+                    eggs.remove();
+                } else if (eggInfo.spawnPos.distanceTo(spawnPosition) <= 3.0) {
+                    eggs.remove();
+                    this.spawnedMobs.add(e.entity.getNetworkId());
+                    break;
                 }
-
-                if (!this.entitySpawnQueue.remove(eggInfo)) {
-                    return;
-                }
-
-                this.spawnedMobs.add(e.entity.getNetworkId());
             }
         }
     }
@@ -1076,6 +1075,7 @@ public class BedWars extends Module {
     @Override
     public void onUpdate() {
         if (Utils.nullCheck()) {
+            this.entitySpawnQueue.removeIf(egg -> Utils.timeBetween(mc.player.ticks, egg.tickSpawned) > 60L);
             this.mapHeight = LocrawHelper.getMaxBuild();
             this.updateWoolOverlay(true);
             boolean tracking = this.bedTracker.enabled.isToggled();
@@ -1095,6 +1095,8 @@ public class BedWars extends Module {
                 if (this.diamondStealWarning.isToggled()) {
                     this.diamondGens.getThefts().forEach(this::warnAboutSteal);
                 }
+            } else {
+                this.diamondGens.expirePickups();
             }
 
             this.updateArmorReminder(bedWarsStatus);
@@ -1228,6 +1230,8 @@ public class BedWars extends Module {
 
             if (event.type != 2 && BedTracker.isRoundStart(strippedMessage, this.bedTracker.ranked.isToggled())) {
                 if (this.bedTracker.enabled.isToggled()) this.bedTracker.startRound();
+                this.entitySpawnQueue.clear();
+                this.spawnedMobs.clear();
                 this.resetSpawnTracking();
                 this.resetDiamondGens();
                 this.pendingSpawnAnchorCapture = true;

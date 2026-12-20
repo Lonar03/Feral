@@ -165,7 +165,7 @@ public final class AntiVoid extends Module {
     public void onFrame(TickEvent.RenderTickEvent event) {
         if (event.phase != TickEvent.Phase.START || !currentPlayer() || mc.isPaused()) return;
         long ns = System.nanoTime();
-        if (ns < nextFrame || !player.isAlive()) return;
+        if (ns < nextFrame) return;
         nextFrame = nextFrame == 0 ? ns + FRAME_NS : Math.max(ns, nextFrame + FRAME_NS);
         long now = System.currentTimeMillis();
         boolean pressed = key.isPressed();
@@ -208,11 +208,11 @@ public final class AntiVoid extends Module {
     }
 
     private boolean currentPlayer() {
-        return player != null && player == mc.player;
+        return player != null && player == mc.player && LocrawHelper.canPlay();
     }
 
     private boolean canAct() {
-        return mc.screen == null && !player.abilities.flying && !player.isSpectator();
+        return mc.screen == null && !player.abilities.flying;
     }
 
     private boolean eggArmed(int min) {
@@ -220,12 +220,12 @@ public final class AntiVoid extends Module {
     }
 
     boolean saving() {
-        return phase != Phase.IDLE && player == mc.player;
+        return phase != Phase.IDLE && currentPlayer();
     }
 
     // Let the restored slot survive the rest of this update, even if a builder runs later.
     public boolean usingItems() {
-        return player == mc.player && (anchor != null || ownsInventory() || restoringSlot);
+        return (anchor != null || ownsInventory() || restoringSlot) && currentPlayer();
     }
 
     boolean allowsFireball(ProjectileEntity target) {
@@ -328,10 +328,11 @@ public final class AntiVoid extends Module {
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void onTick(PreUpdateEvent event) {
-        LocalClientPlayerEntity current = Utils.nullCheck() && mc.player.isAlive() ? mc.player : null;
+        LocalClientPlayerEntity current = LocrawHelper.canPlay() ? mc.player : null;
         if (player != current) {
             reset();
             player = current;
+            keyDown = key.isPressed();
         }
         if (player == null) return;
         if (player.onGround || LocrawHelper.isRising()) protectedFall = false;
@@ -422,7 +423,7 @@ public final class AntiVoid extends Module {
     }
 
     private boolean frozen() {
-        return anchor != null && player == mc.player;
+        return anchor != null && currentPlayer();
     }
 
     private void pin() {
@@ -438,7 +439,7 @@ public final class AntiVoid extends Module {
     private void unfreeze() {
         if (anchor == null) return;
         sampleTime = nextScan = 0;
-        if (player == mc.player) {
+        if (currentPlayer()) {
             player.velocityX = motion.x;
             player.velocityY = motion.y;
             player.velocityZ = motion.z;

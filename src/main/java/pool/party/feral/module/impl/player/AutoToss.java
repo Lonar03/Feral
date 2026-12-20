@@ -94,11 +94,15 @@ public class AutoToss extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onPreUpdate(PreUpdateEvent e) {
-        if (!Utils.nullCheck()) return;
+        boolean keyNow = this.tossKey.isPressed();
+        if (!LocrawHelper.canPlay()) {
+            if (this.tossing) this.onDisable();
+            this.prevKey = keyNow;
+            return;
+        }
         long now = System.currentTimeMillis();
         AntiVoid rescue = ModuleManager.antiVoid;
         boolean saving = rescue != null && rescue.saving();
-        boolean keyNow = this.tossKey.isPressed();
         if (keyNow && !this.prevKey && now - this.lastKeyToss > KEY_DEBOUNCE_MS) {
             this.lastKeyToss = now;
             if (!saving && !this.tossing && this.hasTossableItem(false)) this.startToss(false);

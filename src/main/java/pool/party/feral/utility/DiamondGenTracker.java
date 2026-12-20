@@ -65,6 +65,12 @@ public final class DiamondGenTracker {
         this.pickups.put(entityId, new Pickup(collectorId, System.currentTimeMillis()));
     }
 
+    /** Expire records even when generator tracking is not currently running. */
+    public void expirePickups() {
+        long now = System.currentTimeMillis();
+        this.pickups.values().removeIf(pickup -> now - pickup.time > PICKUP_MEMORY_MS);
+    }
+
     /** One HUD line per own generator; empty until one has been seen. */
     public List<String> getLines() {
         return this.lines;
@@ -78,7 +84,7 @@ public final class DiamondGenTracker {
     /** @param base own bed or spawn, null when unknown */
     public void tick(Vec3d base, boolean eightTeams, int elapsed) {
         long now = System.currentTimeMillis();
-        this.pickups.values().removeIf(pickup -> now - pickup.time > PICKUP_MEMORY_MS);
+        this.expirePickups();
 
         double moved = Math.max(Math.abs(mc.player.x - this.lastX), Math.abs(mc.player.z - this.lastZ));
         this.lastX = mc.player.x;
