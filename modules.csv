@@ -174,17 +174,18 @@ Aim through blocks [on]: Can track a fireball behind blocks; a clear hit ray is 
 Only incoming [off]: Filters by whether the fireball's path crosses the incoming zone
 Customize incoming zone (Only incoming): Edits the size and position of the zone around you
 Return to sender [off]: Tries to deflect fireballs back toward the sender",Made by Tnop. Holding left click lifts Only incoming.
-Player,Anti Void,"Tries to catch you over the void in Bed Wars with a bridge egg or a pearl and fireball. Aims the egg from your momentum",High,"Holding position mid-fall, silent turns and timed item use","Auto Save > Egg Save [on]: Throws a bridge egg near the map's min build
-Automatic freeze: Ends when support appears after the throw or after 1 second from activation (1.25 seconds when falling faster than 32 b/s). Includes inventory preparation
+Player,Anti Void,"Tries to save you in Bed Wars with a bridge egg, a pearl back to the map or a pearl and fireball. Aims the egg from your momentum",High,"Holding position mid-fall, silent turns and timed item use","Auto Save > Egg Save [on]: Throws a bridge egg near the map's min build
+Automatic egg freeze: Ends when support appears after the throw or after 1 second from activation (1.25 seconds when falling faster than 32 b/s). Includes inventory preparation
 Slow offset / Fast offset [3 / 5 blocks]: How far above min build to throw. Locks below Slow offset minus one
 Fast threshold [20 b/s]: Fall speed that switches to Fast offset
 Release dist [8 blocks]: Checks below you and the four neighboring columns for a landing
 Water after egg [off]: Uses a water bucket when the bridge appears
 Fallback drop [4 blocks]: On unknown maps, subtracts this from your Y two seconds after the start or respawn message. Resets on a new map
-Pearl > Pearl Catch Save [off] / Pearl offset [3 blocks]: Throws a pearl upward this far below min build, then uses a fireball
-Aim wait / Fireball delay [2 / 5 ticks]: How long to aim before the pearl and wait before the fireball
+Pearl > Pearl Back [on] / Pearl offset [3 blocks]: Starts a two-tick search this far below minimum build. Prefers a supported 3x3 floor, then a ledge, then a wall with room for Clutch. Restores the slot one tick after throwing and unfreezes on teleport
+Pearl Catch Save [off]: Uses a pearl and fireball at the offset if Pearl Back is off or no safe return beats Y5. Without Catch, Pearl Back tries a longer safe throw, then the best remaining shot even within 15 blocks of enemies
+Aim wait / Fireball delay [2 / 5 ticks]: Pearl Catch only. How long to aim before the pearl and wait before the fireball
 Egg After Pearl Catch [on]: After an automatic catch, uses an egg once you've risen three blocks and moved one more
-Pearl guard delay [1500 ms]: Pauses automatic saves while holding a pearl and for this long after using it (0 = off)
+Pearl guard delay [1500 ms]: Holding a pearl blocks automatic saves. Adds a delay after manual use (0 = no extra delay)
 Items > Pull from inv [on]: Moves missing items to your hotbar
 Egg hotbar slot / Water hotbar slot / Pearl slot / Fireball slot [3 / 4 / 6 / 3]: Where to move each item (1–9, 0 = hotbar only)
 Manual & Timer > Manual key [none]: Tries an egg above Fast offset, then a pearl catch, then Timer. Press again to stop Timer

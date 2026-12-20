@@ -662,7 +662,7 @@ public class Clutch extends Module {
         return this.itemBlacklist.matches(stack);
     }
 
-    private int pickBlockSlot() {
+    int pickBlockSlot() {
         boolean playingBedwars = Utils.getBedwarsStatus() == 2;
         if (!playingBedwars) {
             int current = mc.player.inventory.selectedSlot;

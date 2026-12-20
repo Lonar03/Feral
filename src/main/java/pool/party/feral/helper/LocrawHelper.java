@@ -38,7 +38,7 @@ public class LocrawHelper {
 
     private static String buildMap;
     private static int buildRevision = -1, minBuild, maxBuild, spawnY;
-    private static boolean bedWars, finished, announced, rising;
+    private static boolean bedWars, finished, announced, rising, localPractice;
     private static double lastY = Double.POSITIVE_INFINITY;
     private static long sampleAt, respawnUntil;
 
@@ -110,13 +110,20 @@ public class LocrawHelper {
         return finished ? 0 : minBuild;
     }
 
+    /** Keep practice limits and spawn estimates out of Auto Toss. */
+    public static int getRescueMinBuild(int fallbackDrop) {
+        if (finished) return 0;
+        if (localPractice) return 16;
+        if (minBuild > 0) return minBuild;
+        return buildMap != null && isGameType("BEDWARS") ? Math.max(0, spawnY - fallbackDrop) : 0;
+    }
+
     public static int getMaxBuild() {
         return maxBuild;
     }
 
-    /** Sampled separately so an estimate can never trigger Auto Toss. */
-    public static int getSpawnY() {
-        return !finished && buildMap != null && isGameType("BEDWARS") ? spawnY : 0;
+    public static int getRescueMaxBuild() {
+        return localPractice ? 40 : maxBuild;
     }
 
     public static boolean isRising() {
@@ -237,6 +244,12 @@ public class LocrawHelper {
             return;
         }
         String plain = Utils.stripColor(e.message.getString()).trim();
+        if (plain.equals("Lost Temple practice | Build: 16-40 | Void: 5")
+                && mc.getCurrentServerEntry() != null
+                && mc.getCurrentServerEntry().ip.matches("(?:localhost|127\\.0\\.0\\.1)(?::\\d+)?")) {
+            localPractice = true;
+            return;
+        }
         if (plain.startsWith("{") && plain.contains("\"server\"")) {
             if (parseLocraw(plain) && locrawPending && !e.isCanceled()) {
                 locrawPending = false;
@@ -313,7 +326,7 @@ public class LocrawHelper {
         buildMap = null;
         buildRevision = -1;
         minBuild = maxBuild = spawnY = 0;
-        finished = announced = rising = false;
+        finished = announced = rising = localPractice = false;
         lastY = Double.POSITIVE_INFINITY;
         sampleAt = respawnUntil = 0;
     }
