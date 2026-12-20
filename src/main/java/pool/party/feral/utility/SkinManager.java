@@ -47,9 +47,7 @@ public final class SkinManager {
 
     public static synchronized ReloadResult reloadSkins() {
         ensureSkinDirectory();
-        for (Identifier texture : skinTextures) {
-            Minecraft.getInstance().getTextureManager().close(texture);
-        }
+        RenderUtils.releaseDynamicTextures(skinTextures);
 
         List<String> names = new ArrayList<>();
         List<Identifier> textures = new ArrayList<>();

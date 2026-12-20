@@ -27,12 +27,21 @@ public class TNTTimer extends Module {
     private final SliderSetting scale;
     private final DecimalFormat timeFormatter = new DecimalFormat("0.0");
     private final ArrayList<PrimedTntEntity> trackedTnt = new ArrayList<>();
-    private int trackedTntCount = 0;
     private boolean trackedBedwars = false;
 
     public TNTTimer() {
         super("TNT Timer", Module.category.render, 0);
         this.registerSetting(this.scale = new SliderSetting("Scale", 1.0, 0.5, 3.0, 0.1));
+    }
+
+    @Override
+    public void onDisable() {
+        this.trackedTnt.clear();
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        this.trackedTnt.clear();
     }
 
     @ForgeEvents.SubscribeEvent
@@ -44,16 +53,16 @@ public class TNTTimer extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onRenderWorldLast(ForgeEvents.RenderWorldLastEvent e) {
-        if (Utils.nullCheck() && this.trackedTntCount != 0) {
+        if (Utils.nullCheck() && !this.trackedTnt.isEmpty()) {
             EntityRenderDispatcher rm = mc.getEntityRenderDispatcher();
             TextRenderer fr = mc.textRenderer;
             float partialTicks = e.partialTicks;
             boolean bedwars = this.trackedBedwars;
 
-            for (int i = 0; i < this.trackedTntCount; i++) {
+            for (int i = 0; i < this.trackedTnt.size(); i++) {
                 PrimedTntEntity tnt = this.trackedTnt.get(i);
-                if (tnt != null && !tnt.removed) {
-                    int fuse = bedwars ? tnt.fuseTimer - 28 : tnt.fuseTimer;
+                if (!tnt.removed) {
+                    int fuse = bedwars ? tnt.fuseTimer - BEDWARS_FUSE_OFFSET : tnt.fuseTimer;
                     if (fuse >= 1) {
                         double x = RenderUtils.lerpX(tnt, partialTicks) - rm.cameraX;
                         double y = RenderUtils.lerpY(tnt, partialTicks) - rm.cameraY;
@@ -66,26 +75,14 @@ public class TNTTimer extends Module {
     }
 
     private void updateTrackedTnt(ForgeEvents.TickEvent.ClientTickEvent event) {
-        this.trackedTntCount = 0;
-        this.trackedBedwars = false;
-        if (Utils.nullCheck() && mc.world != null) {
-            this.trackedBedwars = Utils.sidebarTitleContainsBedWars();
-
-            for (Entity entity : OverlayEntityScans.tick(event, mc, Kind.PRIMED_TNT)) {
-                if (entity instanceof PrimedTntEntity) {
-                    PrimedTntEntity tnt = (PrimedTntEntity) entity;
-                    int fuse = this.trackedBedwars ? tnt.fuseTimer - 28 : tnt.fuseTimer;
-                    if (fuse >= 1 && !(tnt.squaredDistanceTo(mc.player) > 4096.0)) {
-                        if (this.trackedTntCount >= this.trackedTnt.size()) {
-                            this.trackedTnt.add(tnt);
-                        } else {
-                            this.trackedTnt.set(this.trackedTntCount, tnt);
-                        }
-
-                        this.trackedTntCount++;
-                    }
-                }
-            }
+        this.trackedTnt.clear();
+        if (!Utils.nullCheck() || mc.world == null) return;
+        this.trackedBedwars = Utils.sidebarTitleContainsBedWars();
+        int offset = this.trackedBedwars ? BEDWARS_FUSE_OFFSET : 0;
+        for (Entity entity : OverlayEntityScans.tick(event, mc, Kind.PRIMED_TNT)) {
+            if (!(entity instanceof PrimedTntEntity)) continue;
+            PrimedTntEntity tnt = (PrimedTntEntity) entity;
+            if (tnt.fuseTimer > offset && tnt.squaredDistanceTo(mc.player) <= 4096.0) this.trackedTnt.add(tnt);
         }
     }
 
@@ -100,7 +97,7 @@ public class TNTTimer extends Module {
             float partialTicks,
             boolean bedwars) {
         String time = this.timeFormatter.format((fuse - partialTicks) / 20.0F);
-        float maxFuse = bedwars ? 52.0F : 80.0F;
+        float maxFuse = bedwars ? BEDWARS_MAX_FUSE : NORMAL_MAX_FUSE;
         float green = Math.min(fuse / maxFuse, 1.0F);
         Color color = new Color(1.0F - green, green, 0.0F);
         float s = 0.02666667F * (float) this.scale.getInput();

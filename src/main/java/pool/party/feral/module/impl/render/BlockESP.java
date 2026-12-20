@@ -87,13 +87,21 @@ public class BlockESP extends Module {
             boolean doShade = this.shade.isToggled();
             int max = (int) this.maxRenders.getInput();
             int rendered = 0;
+            BlockPos.Mutable neighbor = new BlockPos.Mutable();
 
             for (Entry<Long, Set<BlockPos>> entry : cache.entriesBlockList()) {
                 if (rendered >= max) {
                     break;
                 }
 
-                for (BlockPos pos : entry.getValue()) {
+                long chunkKey = entry.getKey();
+                double minX = ((int) (chunkKey >> 32) << 4) + 0.5;
+                double minZ = ((int) chunkKey << 4) + 0.5;
+                double chunkDx = Math.max(0.0, Math.max(minX - px, px - (minX + 15.0)));
+                double chunkDz = Math.max(0.0, Math.max(minZ - pz, pz - (minZ + 15.0)));
+                if (chunkDx * chunkDx + chunkDz * chunkDz > rangeSq) continue;
+
+                for (BlockPos pos : SharedBlockHighlightCache.renderPositions(entry.getValue())) {
                     if (rendered >= max) {
                         break;
                     }
@@ -102,17 +110,20 @@ public class BlockESP extends Module {
                     double dy = pos.getY() + 0.5 - py;
                     double dz = pos.getZ() + 0.5 - pz;
                     if (!(dx * dx + dy * dy + dz * dz > rangeSq)) {
-                        Box box = BlockUtils.getBlockSelectionBox(pos);
-                        if (box == null || RenderUtils.isInViewFrustum(box)) {
-                            EnumSet<Direction> visibleFaces = EnumSet.noneOf(Direction.class);
-
-                            for (Direction f : Direction.ALL) {
-                                if (!cache.containsBlockList(pos.offset(f))) {
-                                    visibleFaces.add(f);
-                                }
+                        EnumSet<Direction> visibleFaces = null;
+                        for (Direction f : Direction.ALL) {
+                            neighbor.set(
+                                    pos.getX() + f.getOffsetX(),
+                                    pos.getY() + f.getOffsetY(),
+                                    pos.getZ() + f.getOffsetZ());
+                            if (!cache.containsBlockList(neighbor)) {
+                                if (visibleFaces == null) visibleFaces = EnumSet.noneOf(Direction.class);
+                                visibleFaces.add(f);
                             }
-
-                            if (!visibleFaces.isEmpty()) {
+                        }
+                        if (visibleFaces != null) {
+                            Box box = BlockUtils.getBlockSelectionBox(pos);
+                            if (box == null || RenderUtils.isInViewFrustum(box)) {
                                 BlockState state = mc.world.getBlockState(pos);
                                 MapColor mapColor = state.getBlock().getMapColor(state);
                                 int rgb = mapColor != null ? 0xFF000000 | mapColor.color : -65536;

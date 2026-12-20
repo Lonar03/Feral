@@ -409,6 +409,7 @@ public class SpeedBuilders extends Module {
             String nextLine = Utils.stripColor(sidebar.get(i + 1));
             if (currentLine.startsWith("Round:")) {
                 if (nextLine.startsWith("Starts In: 00:03")
+                        && i + 3 < sidebar.size()
                         && Utils.stripColor(sidebar.get(i + 3)).startsWith("Theme:")) {
                     return 4;
                 }

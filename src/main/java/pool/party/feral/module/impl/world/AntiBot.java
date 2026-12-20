@@ -10,7 +10,6 @@ import net.minecraft.text.HoverEvent;
 import net.minecraft.text.HoverEvent.Action;
 import net.minecraft.text.LiteralText;
 import net.minecraft.text.Style;
-import pool.party.feral.Feral;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.player.Freecam;
@@ -44,8 +43,8 @@ public class AntiBot extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onEntityJoin(ForgeEvents.EntityJoinWorldEvent e) {
-        if ((e.entity instanceof PlayerEntity || Feral.DEBUG) && e.entity != mc.player) {
-            if (spawnDelay.getInput() != -1.0 && e.entity instanceof PlayerEntity) {
+        if (e.entity instanceof PlayerEntity && e.entity != mc.player) {
+            if (spawnDelay.getInput() != -1.0) {
                 entities.put((PlayerEntity) e.entity, System.currentTimeMillis());
             }
 

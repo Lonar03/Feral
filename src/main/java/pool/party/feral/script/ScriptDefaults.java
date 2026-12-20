@@ -111,7 +111,7 @@ import pool.party.feral.utility.shader.BlurUtils;
 import pool.party.feral.utility.shader.RoundedUtils;
 
 public class ScriptDefaults {
-    private static ExecutorService cachedExecutor;
+    private static final ExecutorService cachedExecutor = Executors.newCachedThreadPool();
     private static final Minecraft mc = Minecraft.getInstance();
     public static final Bridge bridge = new Bridge();
     private static final LinkedHashMap<String, Module> modulesMap = new LinkedHashMap<>();
@@ -180,10 +180,6 @@ public class ScriptDefaults {
         }
 
         public static void async(Runnable method) {
-            if (ScriptDefaults.cachedExecutor == null) {
-                ScriptDefaults.cachedExecutor = Executors.newCachedThreadPool();
-            }
-
             ScriptDefaults.cachedExecutor.execute(method);
         }
 
@@ -1719,7 +1715,7 @@ public class ScriptDefaults {
                     DynamicTexture dynamicTexture = new DynamicTexture(image.bufferedImage);
                     GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_NEAREST);
                     dynamicTexture.upload();
-                    image.textureId = dynamicTexture.getGlId();
+                    image.trackTexture(dynamicTexture.getGlId());
                 }
 
                 GlStateManager.pushMatrix();

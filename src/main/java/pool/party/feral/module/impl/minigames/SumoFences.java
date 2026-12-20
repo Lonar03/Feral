@@ -1,14 +1,16 @@
 package pool.party.feral.module.impl.minigames;
 
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Timer;
-import java.util.TimerTask;
+import java.util.Map;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.HitResult;
 import net.minecraft.world.HitResult.Type;
+import net.minecraft.world.World;
 import org.lwjgl.input.Mouse;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.setting.impl.DescriptionSetting;
@@ -23,7 +25,9 @@ public class SumoFences extends Module {
     private static final int BLOCK_TYPE_BARRIER = 3;
     public SliderSetting fenceHeight;
     public SliderSetting blockType;
-    private Timer timer;
+    private long nextRefresh;
+    private WeakReference<World> fenceWorld = new WeakReference<>(null);
+    private final Map<BlockPos, BlockState> placed = new HashMap<>();
     private final List<String> MAPS = Arrays.asList("Sumo", "Space Mine", "White Crystal", "Fort");
     private BlockState fenceState;
     private final List<BlockPos> f_p = Arrays.asList(
@@ -111,25 +115,20 @@ public class SumoFences extends Module {
 
     @Override
     public void onEnable() {
-        (this.timer = new Timer()).scheduleAtFixedRate(this.t(), 0L, 500L);
+        this.nextRefresh = 0L;
     }
 
     @Override
     public void onDisable() {
-        if (this.timer != null) {
-            this.timer.cancel();
-            this.timer.purge();
-            this.timer = null;
-        }
-
-        for (BlockPos p : this.f_p) {
-            for (int i = 0; i < this.fenceHeight.getInput(); i++) {
-                BlockPos p2 = new BlockPos(p.getX(), p.getY() + i, p.getZ());
-                if (mc.world.getBlockState(p2).getBlock() == this.fenceState) {
-                    mc.world.setBlockState(p2, Blocks.AIR.defaultState());
+        if (mc.world != null && mc.world == this.fenceWorld.get()) {
+            for (Map.Entry<BlockPos, BlockState> entry : this.placed.entrySet()) {
+                if (mc.world.getBlockState(entry.getKey()).equals(entry.getValue())) {
+                    mc.world.setBlockState(entry.getKey(), Blocks.AIR.defaultState());
                 }
             }
         }
+        this.placed.clear();
+        this.fenceWorld = new WeakReference<>(null);
     }
 
     @ForgeEvents.SubscribeEvent
@@ -155,29 +154,34 @@ public class SumoFences extends Module {
         }
     }
 
-    public TimerTask t() {
-        return new TimerTask() {
-            @Override
-            public void run() {
-                if (SumoFences.this.isSumo()) {
-                    for (BlockPos p : SumoFences.this.f_p) {
-                        for (int i = 0; i < SumoFences.this.fenceHeight.getInput(); i++) {
-                            BlockPos p2 = new BlockPos(p.getX(), p.getY() + i, p.getZ());
-                            if (SumoFences.mc.world.getBlockState(p2).getBlock() == Blocks.AIR) {
-                                SumoFences.mc.world.setBlockState(p2, SumoFences.this.fenceState);
-                            }
-                        }
+    @Override
+    public void onUpdate() {
+        if (mc.world != this.fenceWorld.get()) {
+            this.placed.clear();
+            this.fenceWorld = new WeakReference<>(mc.world);
+            this.nextRefresh = 0L;
+        }
+        long now = System.currentTimeMillis();
+        if (!Utils.nullCheck() || now < this.nextRefresh) return;
+        this.nextRefresh = now + 500L;
+        if (this.isSumo()) {
+            for (BlockPos p : this.f_p) {
+                for (int i = 0; i < this.fenceHeight.getInput(); i++) {
+                    BlockPos p2 = new BlockPos(p.getX(), p.getY() + i, p.getZ());
+                    if (mc.world.getBlockState(p2).getBlock() == Blocks.AIR) {
+                        mc.world.setBlockState(p2, this.fenceState);
+                        this.placed.put(p2, this.fenceState);
                     }
                 }
             }
-        };
+        }
     }
 
     private boolean isSumo() {
         if (Utils.isHypixel()) {
             for (String l : Utils.getScoreBoardOld()) {
                 String s = Utils.stripColor(l);
-                if (s.startsWith("Map:")) {
+                if (s.startsWith("Map: ")) {
                     if (this.MAPS.contains(s.substring(5))) {
                         return true;
                     }

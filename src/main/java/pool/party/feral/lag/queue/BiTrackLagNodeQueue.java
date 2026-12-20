@@ -3,6 +3,8 @@ package pool.party.feral.lag.queue;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -25,8 +27,8 @@ public final class BiTrackLagNodeQueue {
     private final BiTrackLagNodeQueue.TrackState outgoingState;
 
     public BiTrackLagNodeQueue(@NotNull AbstractFastTrackProvider fastTrackProvider) {
-        this.incomingState = new BiTrackLagNodeQueue.TrackState(new ArrayList(), fastTrackProvider);
-        this.outgoingState = new BiTrackLagNodeQueue.TrackState(new ArrayList(), fastTrackProvider);
+        this.incomingState = new BiTrackLagNodeQueue.TrackState(fastTrackProvider);
+        this.outgoingState = new BiTrackLagNodeQueue.TrackState(fastTrackProvider);
     }
 
     public void clear() {
@@ -159,7 +161,7 @@ public final class BiTrackLagNodeQueue {
 
     private static final class TrackState {
         @NotNull
-        private final List<AbstractLagNode> track;
+        private final LinkedList<AbstractLagNode> track = new LinkedList<>();
 
         @NotNull
         private final AbstractFastTrackProvider fastTrackProvider;
@@ -170,8 +172,7 @@ public final class BiTrackLagNodeQueue {
         private LagRequest recovery;
         private Set<PacketLagNode> recoveryPackets;
 
-        private TrackState(@NotNull List<AbstractLagNode> track, @NotNull AbstractFastTrackProvider fastTrackProvider) {
-            this.track = track;
+        private TrackState(@NotNull AbstractFastTrackProvider fastTrackProvider) {
             this.fastTrackProvider = fastTrackProvider;
         }
 
@@ -201,8 +202,8 @@ public final class BiTrackLagNodeQueue {
                 try {
                     while (awaiting == null || awaiting.getTimeout().isTimedOut()) {
                         if (!this.track.isEmpty()
-                                && this.track.get(0) instanceof PacketLagNode
-                                && ((PacketLagNode) this.track.get(0)).needsClientThread()
+                                && this.track.getFirst() instanceof PacketLagNode
+                                && ((PacketLagNode) this.track.getFirst()).needsClientThread()
                                 && !this.fastTrackProvider.canTransformNow()) {
                             this.fastTrackProvider.scheduleDrain();
                             break;
@@ -242,19 +243,19 @@ public final class BiTrackLagNodeQueue {
             long cutoff = System.currentTimeMillis() - maxAgeMs;
             List<PacketLagNode> toRelease = new ArrayList<>();
 
-            for (AbstractLagNode node : this.track) {
+            for (Iterator<AbstractLagNode> iterator = this.track.iterator(); iterator.hasNext(); ) {
+                AbstractLagNode node = iterator.next();
                 if (node instanceof PacketLagNode) {
                     PacketLagNode pkt = (PacketLagNode) node;
                     if (pkt.getQueuedAtMs() <= cutoff
                             && (this.recoveryPackets == null || !this.recoveryPackets.contains(node))) {
                         toRelease.add(pkt);
+                        iterator.remove();
                     }
                 }
             }
 
             if (!toRelease.isEmpty()) {
-                this.track.removeAll(toRelease);
-
                 for (PacketLagNode pkt : toRelease) {
                     pkt.goThrough(this.fastTrackProvider);
                 }
@@ -262,8 +263,8 @@ public final class BiTrackLagNodeQueue {
         }
 
         private synchronized void releaseNextPacket() {
-            for (int i = 0; i < this.track.size(); i++) {
-                AbstractLagNode node = this.track.get(i);
+            for (Iterator<AbstractLagNode> iterator = this.track.iterator(); iterator.hasNext(); ) {
+                AbstractLagNode node = iterator.next();
                 if (node instanceof PacketLagNode) {
                     if (this.recoveryPackets != null && this.recoveryPackets.contains(node)) return;
                     PacketLagNode packetLagNode = (PacketLagNode) node;
@@ -271,7 +272,7 @@ public final class BiTrackLagNodeQueue {
                         this.fastTrackProvider.scheduleRelease(this::releaseNextPacket);
                         return;
                     }
-                    this.track.remove(i);
+                    iterator.remove();
                     packetLagNode.goThrough(this.fastTrackProvider);
                     return;
                 }
@@ -288,7 +289,7 @@ public final class BiTrackLagNodeQueue {
 
         @Nullable
         private AbstractLagNode pop() {
-            return this.track.isEmpty() ? null : this.track.remove(0);
+            return this.track.pollFirst();
         }
     }
 }

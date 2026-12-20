@@ -1,7 +1,9 @@
 package pool.party.feral.helper.zombies;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.entity.Entity;
@@ -28,6 +30,7 @@ import pool.party.feral.platform.ornithe.ForgeEvents.EntityJoinWorldEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.ClientTickEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
+import pool.party.feral.platform.ornithe.ForgeEvents.WorldEvent.Unload;
 import pool.party.feral.utility.IMinecraftInstance;
 import pool.party.feral.utility.zombies.MobType;
 import pool.party.feral.utility.zombies.ZombiesMap;
@@ -45,12 +48,13 @@ public final class ZombiesSpawnHelper implements IMinecraftInstance {
     private static final double AA_WOLF_RADIUS_SQ = 36.0;
 
     private static boolean collecting = true;
-    private static Set<LivingEntity> powerupEnsured = new HashSet<>();
-    private static Set<LivingEntity> powerupPredicted = new HashSet<>();
+    private static final Set<LivingEntity> powerupEnsured = new HashSet<>();
+    private static final Set<LivingEntity> powerupPredicted = new HashSet<>();
     /** Tracked mobs in spawn order; the last one is the bad-headshot mob. */
-    private static List<LivingEntity> spawnOrder = new ArrayList<>();
+    private static final List<LivingEntity> spawnOrder = new ArrayList<>();
 
-    private static Set<LivingEntity> allMobs = new HashSet<>();
+    private static final Set<LivingEntity> allMobs = new HashSet<>();
+    private static final Set<Entity> loaded = Collections.newSetFromMap(new IdentityHashMap<>());
 
     ZombiesSpawnHelper() {}
 
@@ -86,11 +90,7 @@ public final class ZombiesSpawnHelper implements IMinecraftInstance {
 
         LivingEntity mob = (LivingEntity) event.entity;
         if (mob.equals(mc.player)) {
-            powerupEnsured = new HashSet<>();
-            powerupPredicted = new HashSet<>();
-            spawnOrder = new ArrayList<>();
-            allMobs = new HashSet<>();
-            collecting = true;
+            onNewRound();
             return;
         }
         if (!isTrackedMob(mob)) {
@@ -100,10 +100,16 @@ public final class ZombiesSpawnHelper implements IMinecraftInstance {
         if (collecting && canCarryPowerup(mob)) {
             assignPowerup(mob);
         }
-        if (!spawnOrder.contains(mob)) {
+        if (allMobs.add(mob)) {
             spawnOrder.add(mob);
         }
-        allMobs.add(mob);
+    }
+
+    @SubscribeEvent
+    public void onWorldUnload(Unload event) {
+        if (event.world == mc.world) {
+            onNewRound();
+        }
     }
 
     @SubscribeEvent
@@ -112,15 +118,22 @@ public final class ZombiesSpawnHelper implements IMinecraftInstance {
             return;
         }
 
-        List<LivingEntity> tracked = new ArrayList<>(allMobs);
-        tracked.addAll(spawnOrder);
-        for (LivingEntity mob : tracked) {
-            if (mob.removed || mob.getHealth() == 0.0F) {
+        if (spawnOrder.isEmpty()) {
+            return;
+        }
+        // A chunk can detach an entity without marking it removed. Check the loaded entity
+        // collection, not just the world's entity-id map, and retain spawn order for survivors.
+        try {
+            loaded.addAll(mc.world.entities);
+            spawnOrder.removeIf(mob -> {
+                if (!mob.removed && mob.getHealth() != 0.0F && loaded.contains(mob)) return false;
                 allMobs.remove(mob);
-                spawnOrder.remove(mob);
                 powerupEnsured.remove(mob);
                 powerupPredicted.remove(mob);
-            }
+                return true;
+            });
+        } finally {
+            loaded.clear();
         }
     }
 

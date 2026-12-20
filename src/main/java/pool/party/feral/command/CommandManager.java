@@ -45,6 +45,9 @@ import pool.party.feral.utility.Utils;
 
 public class CommandManager {
     private final List<Command> commands = new ArrayList<>();
+    private String lastPrefix;
+    private String lastQuery;
+    private String[] lastLabels;
     public final Track trackCommand;
 
     public CommandManager() {
@@ -231,22 +234,30 @@ public class CommandManager {
     }
 
     private String[] prefixSuggestions(String query) {
+        // Labels are fixed after registration. Argument suggestions can depend on live game state.
+        String prefix = this.getPrefix();
+        if (prefix.equals(this.lastPrefix) && query.equals(this.lastQuery)) {
+            return this.lastLabels.clone();
+        }
         Set<String> suggestions = new LinkedHashSet<>();
-        String loweredQuery = query == null ? "" : query.toLowerCase();
+        String loweredQuery = query.toLowerCase();
 
         for (Command command : this.commands) {
             if (command.getName().toLowerCase().startsWith(loweredQuery)) {
-                suggestions.add(this.getPrefix() + command.getName());
+                suggestions.add(prefix + command.getName());
             }
 
             for (String alias : command.getAliases()) {
                 if (alias.toLowerCase().startsWith(loweredQuery)) {
-                    suggestions.add(this.getPrefix() + alias);
+                    suggestions.add(prefix + alias);
                 }
             }
         }
 
-        return suggestions.toArray(new String[0]);
+        this.lastPrefix = prefix;
+        this.lastQuery = query;
+        this.lastLabels = suggestions.toArray(new String[0]);
+        return this.lastLabels.clone();
     }
 
     private Command findCommand(String label) {

@@ -45,10 +45,15 @@ public abstract class MixinGuiChat extends MixinGuiScreen {
 
     @Inject(method = "keyPressed", at = @At("RETURN"))
     private void updateLength(CallbackInfo callbackInfo) {
-        if (Feral.commandManager != null && Feral.commandManager.isCommand(this.chatField.getText())) {
-            this.chatField.setMaxLength(256);
-        } else {
-            this.chatField.setMaxLength(100);
+        boolean command = Feral.commandManager != null && Feral.commandManager.isCommand(this.chatField.getText());
+        int limit = command ? 256 : 100;
+        this.chatField.setMaxLength(limit);
+        // 1.8.9 truncates the text but leaves both selection endpoints past the new end.
+        int cursor = this.chatField.getCursor();
+        int selection = this.chatField.getSelectionEnd();
+        if (cursor > limit || selection > limit) {
+            this.chatField.setCursor(Math.min(cursor, limit));
+            this.chatField.setSelectionEnd(Math.min(selection, limit));
         }
     }
 

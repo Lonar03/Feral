@@ -195,18 +195,20 @@ public class AutoGG extends Module {
 
     // Never the same message twice in a row when there's a choice.
     private static String pickRandom(List<String> messages, String last) {
-        if (messages.isEmpty()) {
-            return "";
-        } else if (messages.size() == 1) {
-            return messages.get(0);
+        int choices = 0;
+        String fallback = "";
+        for (String message : messages) {
+            if (message != null) {
+                fallback = message;
+                if (!message.equals(last)) choices++;
+            }
         }
-
-        String next;
-        do {
-            next = messages.get(RANDOM.nextInt(messages.size()));
-        } while (next.equals(last));
-
-        return next;
+        if (choices == 0) return fallback;
+        int choice = RANDOM.nextInt(choices);
+        for (String message : messages) {
+            if (message != null && !message.equals(last) && choice-- == 0) return message;
+        }
+        return fallback;
     }
 
     // ============================== message lists (.autogg / .autogl) ==============================

@@ -1,6 +1,8 @@
 package pool.party.feral.utility;
 
+import java.util.AbstractSet;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -11,6 +13,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -137,7 +140,7 @@ public final class SharedBlockHighlightCache {
         if (indexed != null) return indexed;
         long key = key(chunk.chunkX, chunk.chunkZ);
         // A Water Drain miss can finish an already queued highlight scan, not just reuse its results.
-        this.scanChunk(chunk, this.scanQueue.remove(key), true);
+        this.scanChunk(chunk, this.scanQueue.remove(key), true, Integer.MAX_VALUE);
         return this.waterByChunk.get(key).sources;
     }
 
@@ -168,11 +171,13 @@ public final class SharedBlockHighlightCache {
         while (maxSections > 0 && !this.scanQueue.isEmpty()) {
             Iterator<Long> pending = this.scanQueue.iterator();
             long key = pending.next();
-            pending.remove();
             WorldChunk chunk = mc.world.getChunkAt((int) (key >> 32), (int) key);
             if (!(chunk instanceof EmptyChunk) && this.needsHighlights(chunk)) {
-                maxSections -= this.scanChunk(chunk, true, false);
+                maxSections -= this.scanChunk(chunk, true, false, maxSections);
+                // Finish this chunk first next tick, without retaining partially built sets for every chunk.
+                if (this.needsHighlights(chunk)) continue;
             }
+            pending.remove();
         }
     }
 
@@ -185,7 +190,7 @@ public final class SharedBlockHighlightCache {
     private void clearBlockLayer() {
         this.blockListByChunk.clear();
         for (HighlightChunk chunk : this.highlights.values()) {
-            chunk.blocks.clear();
+            chunk.blocks = ConcurrentHashMap.newKeySet();
             chunk.blocksReady = 0;
         }
         this.trimHighlightWork();
@@ -223,8 +228,11 @@ public final class SharedBlockHighlightCache {
         }
         if (highlights != null) {
             if ((highlights.blocksReady & section) != 0 && this.isBlockListActive()) {
-                setMatch(highlights.blocks, pos, this.blockListMatcher.matchesBlock(state));
-                publish(this.blockListByChunk, key, highlights.blocks);
+                boolean match = this.blockListMatcher.matchesBlock(state);
+                if (match != highlights.blocks.contains(pos)) {
+                    setMatch(highlights.mutableBlocks(), pos, match);
+                    publish(this.blockListByChunk, key, highlights.blocks);
+                }
             }
             if ((highlights.bedsReady & section) != 0) {
                 boolean bed = state.getBlock() instanceof BedBlock;
@@ -256,7 +264,7 @@ public final class SharedBlockHighlightCache {
             } else {
                 matches.blocksReady &= ~sections;
                 matches.bedsReady &= ~sections;
-                removeSections(matches.blocks, sections);
+                removeSections(matches.mutableBlocks(), sections);
                 removeSections(matches.beds, sections);
                 removeSections(matches.feet, sections);
                 publish(this.blockListByChunk, key, matches.blocks);
@@ -342,7 +350,7 @@ public final class SharedBlockHighlightCache {
         output.addAll(query.matches);
     }
 
-    private int scanChunk(WorldChunk chunk, boolean scanHighlights, boolean scanWater) {
+    private int scanChunk(WorldChunk chunk, boolean scanHighlights, boolean scanWater, int maxSections) {
         long key = key(chunk.chunkX, chunk.chunkZ);
         HighlightChunk found = scanHighlights ? this.highlights.get(key) : null;
         if (scanHighlights && (found == null || found.chunk != chunk)) {
@@ -361,11 +369,13 @@ public final class SharedBlockHighlightCache {
             if (water == null || water.chunk != chunk) water = new WaterChunk(chunk);
         }
         int sources = water == null ? 0 : ALL_SECTIONS & ~water.ready;
-        int walked = 0;
+        int walked = 0, processed = 0;
         WorldChunkSection[] sections = chunk.getSections();
         int baseX = chunk.chunkX << 4, baseZ = chunk.chunkZ << 4;
         for (int mask = blocks | beds | sources; mask != 0; mask &= mask - 1) {
+            if (walked >= maxSections) break;
             int si = Integer.numberOfTrailingZeros(mask);
+            processed |= 1 << si;
             WorldChunkSection section = sections[si];
             boolean findBlocks = (blocks & (1 << si)) != 0;
             if (section == null || section.isEmpty() && !(findBlocks && airMatches)) continue;
@@ -392,15 +402,18 @@ public final class SharedBlockHighlightCache {
             }
         }
         if (blocks != 0) {
-            found.blocksReady |= blocks;
+            found.blocksReady |= blocks & processed;
+            if (found.blocksReady == ALL_SECTIONS && found.blocks.size() >= 1024) {
+                found.blocks = new PackedBlocks(baseX, baseZ, found.blocks);
+            }
             publish(this.blockListByChunk, key, found.blocks);
         }
         if (beds != 0) {
-            found.bedsReady |= beds;
+            found.bedsReady |= beds & processed;
             publish(this.bedFootByChunk, key, found.feet);
         }
         if (sources != 0) {
-            water.ready |= sources;
+            water.ready |= sources & processed;
             this.waterByChunk.put(key, water);
             if (this.waterByChunk.size() > WATER_CACHE_SIZE)
                 this.waterByChunk.remove(this.waterByChunk.keySet().iterator().next());
@@ -422,8 +435,9 @@ public final class SharedBlockHighlightCache {
     }
 
     private static void setMatch(Set<BlockPos> matches, BlockPos pos, boolean match) {
-        if (match) matches.add(new BlockPos(pos));
-        else matches.remove(pos);
+        if (match) {
+            if (!matches.contains(pos)) matches.add(new BlockPos(pos));
+        } else matches.remove(pos);
     }
 
     private static void removeSections(Set<BlockPos> matches, int sections) {
@@ -432,6 +446,12 @@ public final class SharedBlockHighlightCache {
 
     public Iterable<Entry<Long, Set<BlockPos>>> entriesBlockList() {
         return this.blockListByChunk.entrySet();
+    }
+
+    /** Render-only iterator. The returned position may be reused on the next step. */
+    public static Iterable<BlockPos> renderPositions(Set<BlockPos> blocks) {
+        if (!(blocks instanceof PackedBlocks)) return blocks;
+        return () -> ((PackedBlocks) blocks).iterator(new BlockPos.Mutable());
     }
 
     public Iterable<Entry<Long, Set<BlockPos>>> entriesBedFeet() {
@@ -464,7 +484,8 @@ public final class SharedBlockHighlightCache {
 
     private static final class HighlightChunk {
         final WorldChunk chunk;
-        final Set<BlockPos> blocks = ConcurrentHashMap.newKeySet(), feet = ConcurrentHashMap.newKeySet();
+        Set<BlockPos> blocks = ConcurrentHashMap.newKeySet();
+        final Set<BlockPos> feet = ConcurrentHashMap.newKeySet();
         final Set<BlockPos> beds = new HashSet<>();
         int blocksReady, bedsReady;
 
@@ -472,10 +493,83 @@ public final class SharedBlockHighlightCache {
             this.chunk = chunk;
         }
 
+        Set<BlockPos> mutableBlocks() {
+            if (this.blocks instanceof PackedBlocks) this.blocks = ((PackedBlocks) this.blocks).expand();
+            return this.blocks;
+        }
+
         void clearBeds() {
             this.bedsReady = 0;
             this.beds.clear();
             this.feet.clear();
+        }
+    }
+
+    // One 16x256x16 chunk. A bit per block for neighbor tests, two bytes per match for draw order.
+    private static final class PackedBlocks extends AbstractSet<BlockPos> {
+        final int baseX, baseZ;
+        final BitSet members = new BitSet(65536);
+        final char[] order;
+
+        PackedBlocks(int baseX, int baseZ, Set<BlockPos> blocks) {
+            this.baseX = baseX;
+            this.baseZ = baseZ;
+            this.order = new char[blocks.size()];
+            int i = 0;
+            for (BlockPos pos : blocks) {
+                int index = index(pos);
+                members.set(index);
+                order[i++] = (char) index;
+            }
+        }
+
+        private static int index(BlockPos pos) {
+            return pos.getY() << 8 | (pos.getZ() & 15) << 4 | pos.getX() & 15;
+        }
+
+        private BlockPos unpack(int index, BlockPos.Mutable cursor) {
+            int x = baseX + (index & 15), y = index >> 8, z = baseZ + (index >> 4 & 15);
+            return cursor == null ? new BlockPos(x, y, z) : cursor.set(x, y, z);
+        }
+
+        public int size() {
+            return order.length;
+        }
+
+        public boolean contains(Object obj) {
+            if (!(obj instanceof BlockPos)) return false;
+            BlockPos pos = (BlockPos) obj;
+            return (pos.getX() & ~15) == baseX
+                    && (pos.getZ() & ~15) == baseZ
+                    && pos.getY() >= 0
+                    && pos.getY() < 256
+                    && members.get(index(pos));
+        }
+
+        public Iterator<BlockPos> iterator() {
+            return iterator(null);
+        }
+
+        Iterator<BlockPos> iterator(BlockPos.Mutable cursor) {
+            return new Iterator<BlockPos>() {
+                int i;
+
+                public boolean hasNext() {
+                    return i < order.length;
+                }
+
+                public BlockPos next() {
+                    if (!hasNext()) throw new NoSuchElementException();
+                    return unpack(order[i++], cursor);
+                }
+            };
+        }
+
+        Set<BlockPos> expand() {
+            // Recreate scanChunk's Y/Z/X insertion order before applying a live change.
+            Set<BlockPos> blocks = ConcurrentHashMap.newKeySet();
+            for (int i = members.nextSetBit(0); i >= 0; i = members.nextSetBit(i + 1)) blocks.add(unpack(i, null));
+            return blocks;
         }
     }
 

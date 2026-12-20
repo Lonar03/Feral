@@ -69,6 +69,7 @@ import pool.party.feral.platform.ornithe.ForgeEvents.RenderWorldLastEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.ClientTickEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
+import pool.party.feral.platform.ornithe.ForgeEvents.WorldEvent.Unload;
 import pool.party.feral.utility.BlockUtils;
 import pool.party.feral.utility.RenderInventory;
 import pool.party.feral.utility.RotationUtils;
@@ -281,6 +282,14 @@ public class GunAimbot extends Module {
         this.playerLeadsActive = false;
         this.badHsBoxes.clear();
         ZombiesMobs.setBadHsLine(null);
+    }
+
+    @SubscribeEvent
+    public void onWorldUnload(Unload event) {
+        if (event.world == mc.world) {
+            this.playerLeads.reset();
+            this.playerLeadsActive = false;
+        }
     }
 
     private static String fmt3(double v) {

@@ -8,6 +8,7 @@ import pool.party.feral.platform.ornithe.ForgeEvents.MinecraftForge;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.ClientTickEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
+import pool.party.feral.platform.ornithe.ForgeEvents.WorldEvent.Unload;
 import pool.party.feral.utility.IMinecraftInstance;
 import pool.party.feral.utility.Utils;
 import pool.party.feral.utility.zombies.ZombiesLanguage;
@@ -119,11 +120,23 @@ public final class ZombiesGameHelper implements IMinecraftInstance {
     @SubscribeEvent
     public void onEntityJoinWorld(EntityJoinWorldEvent event) {
         if (event.world.isClient && !mc.isSingleplayer() && event.entity == mc.player) {
-            scoreboardTitle = "";
-            scoreboardRows = new ArrayList<>();
-            roundStartMs = 0L;
-            setRound(0);
+            reset();
         }
+    }
+
+    @SubscribeEvent
+    public void onWorldUnload(Unload event) {
+        if (event.world == mc.world) {
+            reset();
+        }
+    }
+
+    private static void reset() {
+        scoreboardTitle = "";
+        scoreboardRows = new ArrayList<>();
+        roundStartMs = 0L;
+        currentRound = 0;
+        waveTimes = new int[0];
     }
 
     private static void setRound(int round) {

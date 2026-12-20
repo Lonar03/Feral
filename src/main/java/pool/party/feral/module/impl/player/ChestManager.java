@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.game.inventory.ChestScreen;
 import net.minecraft.inventory.menu.ChestMenu;
 import net.minecraft.item.Item;
@@ -43,6 +44,8 @@ public class ChestManager extends Module {
     private Transfer active, pending;
     private boolean bypass;
     private long expiresAt, nextAt;
+    private Screen scrollScreen;
+    private volatile int horizontalWheel;
 
     public ChestManager() {
         super("Chest Manager", Module.category.player);
@@ -104,6 +107,8 @@ public class ChestManager extends Module {
     }
 
     private void reset() {
+        this.horizontalWheel = 0;
+        this.scrollScreen = null;
         this.chest = null;
         this.active = this.pending = null;
         this.slots.clear();
@@ -111,30 +116,52 @@ public class ChestManager extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onMouse(ForgeEvents.MouseEvent event) {
-        if (event.button != -1
-                || event.dwheel == 0
-                || mc.screen != null
-                || !this.remember.isToggled()
-                || !Utils.nullCheck()) return;
-        this.reset();
-        this.pending = event.dwheel > 0 ? this.deposit : this.steal;
-        this.bypass = this.bypassKey.isPressed();
-        this.expiresAt = Minecraft.getTime() + (long) this.rememberTime.getInput();
+        if (event.button == -1 && mc.screen == null) this.handleScroll(event.dwheel, false);
+    }
+
+    // Pylon polls input after pumping SDL events. Check the configured bind on the client tick,
+    // and only use the gesture on the screen that received it.
+    public void captureHorizontalWheel(float delta) {
+        if (delta == 0 || !this.isEnabled()) return;
+        this.scrollScreen = mc.screen;
+        this.horizontalWheel = delta > 0 ? 120 : -120;
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onClientTick(ForgeEvents.TickEvent.ClientTickEvent event) {
+        if (event.phase != ForgeEvents.TickEvent.Phase.START || this.horizontalWheel == 0) return;
+        int wheel = this.horizontalWheel;
+        Screen screen = this.scrollScreen;
+        this.horizontalWheel = 0;
+        this.scrollScreen = null;
+        if (screen == mc.screen) this.handleScroll(wheel, true);
     }
 
     @ForgeEvents.SubscribeEvent
     public void onChestMouse(ForgeEvents.GuiScreenEvent.MouseInputEvent.Pre event) {
         if (!(event.gui instanceof ChestScreen) || event.gui != mc.screen) return;
-        int wheel = Mouse.getEventDWheel();
+        this.handleScroll(Mouse.getEventDWheel(), false);
+    }
+
+    private void handleScroll(int wheel, boolean horizontal) {
         if (wheel == 0) return;
+        boolean bypass = this.bypassKey.isPressedForScroll(wheel);
+        if (horizontal && !bypass) return;
+        Transfer direction = wheel > 0 ? this.deposit : this.steal;
+        if (mc.screen == null) {
+            if (!this.remember.isToggled() || !Utils.nullCheck()) return;
+            this.reset();
+            this.pending = direction;
+            this.bypass = bypass;
+            this.expiresAt = Minecraft.getTime() + (long) this.rememberTime.getInput();
+            return;
+        }
         ChestMenu menu = openChest();
         if (menu == null) return;
-        Transfer direction = wheel > 0 ? this.deposit : this.steal;
-        boolean bypass = this.bypassKey.isPressed();
         if (menu == this.chest && this.active != null) {
             // Extra notches in the same gesture must not cancel a scheduled close.
             if (direction == this.active && (!bypass || this.bypass)) return;
-            if (direction != this.active && !this.slots.isEmpty() && Math.abs(wheel) < 240) {
+            if (!bypass && direction != this.active && !this.slots.isEmpty() && Math.abs(wheel) < 240) {
                 this.reset();
                 return;
             }
@@ -217,7 +244,7 @@ public class ChestManager extends Module {
         int size = this.chest.getChest().getSize();
         if (direction == this.deposit) {
             // Chest menus store the hotbar after the 27 inventory slots. Deposit it first.
-            if (this.hotbar.isToggled()) this.enqueue(size + 27, size + 36, direction);
+            if (this.bypass || this.hotbar.isToggled()) this.enqueue(size + 27, size + 36, direction);
             this.enqueue(size, size + 27, direction);
         } else if (!this.enqueue(0, size, direction) && this.pending != null) {
             // Only a completely empty chest may still be waiting for its initial contents.

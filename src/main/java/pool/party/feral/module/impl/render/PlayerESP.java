@@ -91,6 +91,11 @@ public class PlayerESP extends Module {
     }
 
     @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        this.clearRenderStates();
+    }
+
+    @ForgeEvents.SubscribeEvent
     public void onClientTick(ForgeEvents.TickEvent.ClientTickEvent event) {
         if (event.phase == ForgeEvents.TickEvent.Phase.END) {
             if (Utils.nullCheck() && mc.world != null) {
@@ -310,13 +315,19 @@ public class PlayerESP extends Module {
     }
 
     private void clearRenderStates() {
+        for (int i = 0; i < this.renderStateCount; i++) {
+            this.renderStates.get(i).entity = null;
+        }
         this.renderStateCount = 0;
+        this.visibleRenderStates.clear();
         this.visibleRenderStateCount = 0;
         this.playerRenderStates.clear();
     }
 
     private void updateRenderStates() {
+        int previousCount = this.renderStateCount;
         this.renderStateCount = 0;
+        // The visible list only aliases pooled states; retiring their entity below also clears those references.
         this.visibleRenderStateCount = 0;
         this.playerRenderStates.clear();
         double maxDistSq = this.maxDistance.getInput() * this.maxDistance.getInput();
@@ -341,6 +352,9 @@ public class PlayerESP extends Module {
                     this.addRenderState(player, this.resolveStaticColor(player));
                 }
             }
+        }
+        for (int i = this.renderStateCount; i < previousCount; i++) {
+            this.renderStates.get(i).entity = null;
         }
     }
 

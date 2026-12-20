@@ -1,6 +1,5 @@
 package pool.party.feral.module.impl.render;
 
-import java.awt.Color;
 import java.util.Iterator;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -8,7 +7,9 @@ import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.BlockPos.Mutable;
-import pool.party.feral.Feral;
+import net.minecraft.world.World;
+import net.minecraft.world.chunk.WorldChunkSection;
+import net.minecraft.world.gen.WorldGeneratorType;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
@@ -29,8 +30,11 @@ public class Xray extends Module {
     private ButtonSetting coal;
     private ButtonSetting spawner;
     private ButtonSetting obsidian;
-    private Set<BlockPos> blocks = ConcurrentHashMap.newKeySet();
+    private final Set<BlockPos> blocks = ConcurrentHashMap.newKeySet();
     private long lastCheck = 0L;
+    private static final long SCAN_BUDGET_NS = 2_000_000L;
+    private World scanWorld;
+    private int scanX, scanZ, scanRange, minY, nextY = -1;
 
     public Xray() {
         super("Xray", Module.category.render);
@@ -49,46 +53,70 @@ public class Xray extends Module {
 
     @Override
     public void onDisable() {
+        this.resetScan();
+    }
+
+    private void resetScan() {
         this.blocks.clear();
+        this.nextY = -1;
+        this.scanWorld = null;
+        this.lastCheck = 0L;
     }
 
     @Override
     public void onUpdate() {
-        if (!(System.currentTimeMillis() - this.lastCheck < this.rate.getInput() * 1000.0)) {
-            this.lastCheck = System.currentTimeMillis();
-            Feral.getCachedExecutor().execute(() -> {
-                int n = (int) this.range.getInput();
-                int playerX = (int) mc.player.x;
-                int playerY = (int) mc.player.y;
-                int playerZ = (int) mc.player.z;
-                int minY = Math.max(-n, -playerY);
-                Mutable mutablePos = new Mutable();
+        if (this.scanWorld != mc.world) this.resetScan();
+        if (!Utils.nullCheck()) return;
+        if (this.nextY < this.minY) {
+            long now = System.currentTimeMillis();
+            if (now - this.lastCheck < this.rate.getInput() * 1000.0) return;
+            this.lastCheck = now;
+            this.scanWorld = mc.world;
+            this.scanRange = (int) this.range.getInput();
+            this.scanX = (int) mc.player.x;
+            this.scanZ = (int) mc.player.z;
+            this.minY = Math.max(0, (int) mc.player.y - this.scanRange);
+            this.nextY = Math.min(255, (int) mc.player.y + this.scanRange);
+        }
 
-                for (int y = n; y >= minY; y--) {
-                    for (int x = -n; x <= n; x++) {
-                        for (int z = -n; z <= n; z++) {
-                            int blockY = playerY + y;
-                            if (blockY >= 0) {
-                                mutablePos.set(playerX + x, blockY, playerZ + z);
-                                if (!this.blocks.contains(mutablePos)) {
-                                    Block blockState = BlockUtils.getBlock(mutablePos);
-                                    if (blockState != null && this.canBreak(blockState)) {
-                                        this.blocks.add(
-                                                new BlockPos(mutablePos.getX(), mutablePos.getY(), mutablePos.getZ()));
-                                    }
-                                }
-                            }
+        // Keep the original Y/X/Z order. Resume between planes rather than queuing world reads on workers.
+        long start = System.nanoTime();
+        boolean debug = this.scanWorld.getGeneratorType() == WorldGeneratorType.DEBUG_ALL_BLOCK_STATES;
+        Mutable pos = new Mutable();
+        while (this.nextY >= this.minY) {
+            int y = this.nextY--;
+            for (int x = this.scanX - this.scanRange; x <= this.scanX + this.scanRange; x++) {
+                for (int z = this.scanZ - this.scanRange; z <= this.scanZ + this.scanRange; ) {
+                    int end = Math.min(z | 15, this.scanZ + this.scanRange);
+                    WorldChunkSection section =
+                            this.scanWorld.getChunkAt(x >> 4, z >> 4).getSections()[y >> 4];
+                    if (!debug && (section == null || section.isEmpty())) {
+                        z = end + 1;
+                        continue;
+                    }
+                    for (; z <= end; z++) {
+                        Block block = debug
+                                ? BlockUtils.getBlock(pos.set(x, y, z))
+                                : section.getBlockState(x & 15, y & 15, z & 15).getBlock();
+                        if (block != Blocks.AIR && this.canBreak(block) && !this.blocks.contains(pos.set(x, y, z))) {
+                            this.blocks.add(new BlockPos(x, y, z));
                         }
                     }
                 }
-            });
+            }
+            if (System.nanoTime() - start >= SCAN_BUDGET_NS) break;
         }
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        this.resetScan();
     }
 
     @ForgeEvents.SubscribeEvent
     public void onEntityJoin(ForgeEvents.EntityJoinWorldEvent e) {
         if (e.entity == mc.player) {
-            this.blocks.clear();
+            this.resetScan();
         }
     }
 
@@ -102,7 +130,8 @@ public class Xray extends Module {
                     BlockPos blockPos = iterator.next();
                     Block block = BlockUtils.getBlock(blockPos);
                     if (block != null && this.canBreak(block)) {
-                        this.drawBox(blockPos);
+                        int color = this.getColor(block);
+                        if (color != 0) RenderUtils.renderBlock(blockPos, color, false, true);
                     } else {
                         iterator.remove();
                     }
@@ -111,43 +140,15 @@ public class Xray extends Module {
         }
     }
 
-    private void drawBox(BlockPos p) {
-        if (p != null) {
-            int[] rgb = this.getColor(BlockUtils.getBlock(p));
-            if (rgb[0] + rgb[1] + rgb[2] != 0) {
-                RenderUtils.renderBlock(p, new Color(rgb[0], rgb[1], rgb[2]).getRGB(), false, true);
-            }
-        }
-    }
-
-    private int[] getColor(Block b) {
-        int red = 0;
-        int green = 0;
-        int blue = 0;
-        if (b.equals(Blocks.IRON_ORE)) {
-            red = 255;
-            green = 255;
-            blue = 255;
-        } else if (b.equals(Blocks.GOLD_ORE)) {
-            red = 255;
-            green = 255;
-        } else if (b.equals(Blocks.DIAMOND_ORE)) {
-            green = 220;
-            blue = 255;
-        } else if (b.equals(Blocks.EMERALD_ORE)) {
-            red = 35;
-            green = 255;
-        } else if (b.equals(Blocks.LAPIS_ORE)) {
-            green = 50;
-            blue = 255;
-        } else if (b.equals(Blocks.REDSTONE_ORE)) {
-            red = 255;
-        } else if (b.equals(Blocks.MOB_SPAWNER)) {
-            red = 30;
-            blue = 135;
-        }
-
-        return new int[] {red, green, blue};
+    private int getColor(Block block) {
+        if (block == Blocks.IRON_ORE) return 0xFFFFFFFF;
+        if (block == Blocks.GOLD_ORE) return 0xFFFFFF00;
+        if (block == Blocks.DIAMOND_ORE) return 0xFF00DCFF;
+        if (block == Blocks.EMERALD_ORE) return 0xFF23FF00;
+        if (block == Blocks.LAPIS_ORE) return 0xFF0032FF;
+        if (block == Blocks.REDSTONE_ORE) return 0xFFFF0000;
+        if (block == Blocks.MOB_SPAWNER) return 0xFF1E0087;
+        return 0;
     }
 
     public boolean canBreak(Block block) {

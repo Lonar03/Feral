@@ -56,7 +56,8 @@ public final class CapeManager {
 
     public static synchronized ReloadResult reloadCustomCapes() {
         ensureCapeDirectory();
-        deleteOldCustomTextures();
+        RenderUtils.releaseDynamicTextures(customCapeTextures);
+        customCapeTextures = Collections.emptyList();
         List<String> optionNames = new ArrayList<>();
         List<Identifier> textures = new ArrayList<>();
         List<Identifier> dynamicTextures = new ArrayList<>();
@@ -141,14 +142,6 @@ public final class CapeManager {
         }
 
         return false;
-    }
-
-    private static void deleteOldCustomTextures() {
-        for (Identifier texture : customCapeTextures) {
-            Minecraft.getInstance().getTextureManager().close(texture);
-        }
-
-        customCapeTextures = Collections.emptyList();
     }
 
     private static void ensureCapeDirectory() {

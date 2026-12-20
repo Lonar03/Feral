@@ -343,7 +343,10 @@ public class ItemESP extends Module {
     }
 
     private void draw(Window window, TextRenderer font, boolean boxes, boolean edges, float alpha, boolean names) {
-        this.layoutLabels();
+        // Number labels already merge every overlapping neighbor in addLabel.
+        if (names) {
+            this.layoutLabels();
+        }
         int matrix = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
         int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         GlStateManager.activeTexture(GLX.GL_TEXTURE0);
@@ -451,13 +454,18 @@ public class ItemESP extends Module {
     }
 
     private void layoutLabels() {
+        // Name labels retain the world-Y sort order. Moving text only changes screen Y.
+        int first = 0;
         for (int i = 0; i < this.labels.size(); i++) {
             Group label = this.labels.get(i);
-            for (int j = 0; j < i; ) {
+            while (first < i && label.y - this.labels.get(first).y > 1.5) {
+                first++;
+            }
+            for (int j = first; j < i; ) {
                 Group prior = this.labels.get(j++);
                 if (label.near(prior) && label.overlaps(prior)) {
                     label.labelY = prior.labelY - label.height - 2;
-                    j = 0;
+                    j = first;
                 }
             }
         }

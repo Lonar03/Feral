@@ -392,6 +392,12 @@ public class BedAura extends Module {
             return;
         }
         boolean manualBreak = this.isManualBreakOverrideActive();
+        // Holding an exception item can set the pause flag even when there was never a bed.
+        // Let ordinary clicks stay manual until release, including if the bed disappeared.
+        if (manualBreak && !this.hasNearbyCachedBed()) {
+            this.manualBreakIdleUntilRelease = true;
+            manualBreak = false;
+        }
         if (!manualBreak) {
             this.finishManualBreakTool();
         }
@@ -976,6 +982,21 @@ public class BedAura extends Module {
         }
         Module clutch = ModuleManager.getModule(Clutch.class);
         return clutch instanceof Clutch && ((Clutch) clutch).isActiveWindow();
+    }
+
+    private boolean hasNearbyCachedBed() {
+        if (this.bedPairsCache.isEmpty()) return false;
+        double range = this.range.getInput() + BED_FIND_EXTRA_BLOCKS;
+        Vec3d eye = mc.player.getEyePosition(1.0F);
+        for (BlockPos[] pair : this.bedPairsCache) {
+            if (!(BlockUtils.getBlock(pair[0]) instanceof BedBlock)
+                    || !(BlockUtils.getBlock(pair[1]) instanceof BedBlock)) continue;
+            Box bounds = BlockUtils.unionBlockBounds(pair[0], pair[1]);
+            if (eye.squaredDistanceTo(RotationUtils.closestPointOnAabb(bounds, eye)) <= range * range + 1.0E-4) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean isManualBreakStartedOnDefense() {

@@ -1,19 +1,25 @@
 package pool.party.feral.utility;
 
+import com.google.common.io.ByteStreams;
 import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.minecraft.client.render.texture.TextureUtil;
-import org.apache.commons.io.IOUtils;
 
 public class NetworkUtils {
     public static String API_KEY = "";
+    private static final int MAX_TEXT_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_IMAGE_HOPS = 10;
     private static final Pattern OGP_IMAGE_REGEX =
             Pattern.compile("<meta property=\"(?:og:image|twitter:image)\" content=\"(?<url>.+?)\".*?/?>");
     private static final Pattern IMG_TAG_REGEX = Pattern.compile("<img.*?src=\"(?<url>.+?)\".*?>");
@@ -25,161 +31,91 @@ public class NetworkUtils {
         return !contents.isEmpty() && !contents.contains("Invalid");
     }
 
-    public static String getTextFromURL(String _url, boolean appendNewline) {
-        String contents = "";
-        HttpURLConnection con = null;
+    private static void setTimeouts(HttpURLConnection connection) {
+        if (connection.getConnectTimeout() == 0) connection.setConnectTimeout(5000);
+        if (connection.getReadTimeout() == 0) connection.setReadTimeout(10000);
+    }
 
+    private static byte[] readTextBody(InputStream input) throws IOException {
+        // Check a byte past the limit so a truncated response is never executed as a script.
+        byte[] body = ByteStreams.toByteArray(ByteStreams.limit(input, MAX_TEXT_BYTES + 1));
+        if (body.length > MAX_TEXT_BYTES) throw new IOException("Text response too large");
+        return body;
+    }
+
+    public static String getTextFromURL(String url, boolean appendNewline) {
         try {
-            URL url = new URL(_url);
-            con = (HttpURLConnection) url.openConnection();
-            contents = getTextFromConnection(con, appendNewline);
-        } catch (IOException var9) {
-        } finally {
-            if (con != null) {
-                con.disconnect();
-            }
+            return getTextFromConnection((HttpURLConnection) new URL(url).openConnection(), appendNewline);
+        } catch (IOException | ClassCastException ignored) {
+            return "";
         }
-
-        return contents;
     }
 
     public static String getTextFromConnection(HttpURLConnection connection, boolean appendIndent) {
-        if (connection != null) {
-            try {
-                BufferedReader bufferedReader = new BufferedReader(new InputStreamReader(connection.getInputStream()));
-
-                String result;
-                try {
-                    StringBuilder stringBuilder = new StringBuilder();
-
-                    String input;
-                    while ((input = bufferedReader.readLine()) != null) {
-                        stringBuilder.append(input + (appendIndent ? "\n" : ""));
-                    }
-
-                    String res = stringBuilder.toString();
-                    connection.disconnect();
-                    result = res;
-                } finally {
-                    bufferedReader.close();
+        if (connection == null) return "";
+        try {
+            setTimeouts(connection);
+            try (InputStream input = connection.getInputStream();
+                    BufferedReader reader =
+                            new BufferedReader(new InputStreamReader(new ByteArrayInputStream(readTextBody(input))))) {
+                StringBuilder result = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    result.append(line);
+                    if (appendIndent) result.append('\n');
                 }
-
-                return result;
-            } catch (Exception var11) {
+                return result.toString();
             }
+        } catch (IOException ignored) {
+            return "";
+        } finally {
+            connection.disconnect();
         }
-
-        return "";
     }
 
     public static BufferedImage getImageFromURL(String urlString) {
         try {
             URL url = new URL(urlString);
-
-            while (true) {
+            Set<String> visited = new HashSet<>();
+            while (visited.size() < MAX_IMAGE_HOPS && visited.add(url.toExternalForm())) {
                 HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-                connection.setRequestMethod("GET");
-                connection.setUseCaches(true);
-                connection.setInstanceFollowRedirects(true);
-                connection.setRequestProperty(
-                        "User-Agent",
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-                connection.setRequestProperty("Accept", "text/html, image/*");
-                if (url.getHost().contains("imgur")) {
-                    connection.setRequestProperty("Referer", "https://imgur.com/");
-                }
-
-                int responseCode = connection.getResponseCode();
-                if (responseCode >= 300 && responseCode < 400) {
-                    String newLocation = connection.getHeaderField("Location");
-                    if (newLocation == null || newLocation.isEmpty()) {
-                        return null;
+                try {
+                    setTimeouts(connection);
+                    connection.setUseCaches(true);
+                    connection.setInstanceFollowRedirects(false);
+                    connection.setRequestProperty("User-Agent", CHROME_USER_AGENT);
+                    connection.setRequestProperty("Accept", "text/html, image/*");
+                    if (url.getHost().contains("imgur")) {
+                        connection.setRequestProperty("Referer", "https://imgur.com/");
                     }
 
-                    url = new URL(url, newLocation);
-                    connection.disconnect();
-                } else {
-                    String contentType = connection.getContentType();
-                    if (contentType != null && contentType.startsWith("image")) {
-                        InputStream inputStream = connection.getInputStream();
-
-                        BufferedImage var18;
-                        try {
-                            BufferedImage image = TextureUtil.readImage(inputStream);
-                            connection.disconnect();
-                            var18 = image;
-                        } catch (Throwable var12) {
-                            if (inputStream != null) {
-                                try {
-                                    inputStream.close();
-                                } catch (Throwable var11) {
-                                    var12.addSuppressed(var11);
-                                }
-                            }
-
-                            throw var12;
-                        }
-
-                        if (inputStream != null) {
-                            inputStream.close();
-                        }
-
-                        return var18;
-                    }
-
-                    InputStream inputStream = connection.getInputStream();
-
-                    Object var9;
-                    label93:
-                    {
-                        try {
-                            String body = IOUtils.toString(inputStream, "UTF-8");
-                            String imageURL = "";
-                            Matcher matcher = OGP_IMAGE_REGEX.matcher(body);
-                            if (matcher.find()) {
-                                imageURL = matcher.group("url");
-                            } else {
-                                matcher = IMG_TAG_REGEX.matcher(body);
-                                if (matcher.find()) {
-                                    imageURL = matcher.group("url");
-                                }
-                            }
-
-                            if (imageURL.isEmpty()) {
-                                var9 = null;
-                                break label93;
-                            }
-
-                            url = new URL(url, imageURL);
-                            connection.disconnect();
-                        } catch (Throwable var13) {
-                            if (inputStream != null) {
-                                try {
-                                    inputStream.close();
-                                } catch (Throwable var10) {
-                                    var13.addSuppressed(var10);
-                                }
-                            }
-
-                            throw var13;
-                        }
-
-                        if (inputStream != null) {
-                            inputStream.close();
-                        }
+                    int responseCode = connection.getResponseCode();
+                    if (responseCode >= 300 && responseCode < 400) {
+                        String location = connection.getHeaderField("Location");
+                        if (location == null || location.isEmpty()) return null;
+                        url = new URL(url, location);
                         continue;
                     }
-
-                    if (inputStream != null) {
-                        inputStream.close();
+                    try (InputStream input = connection.getInputStream()) {
+                        String contentType = connection.getContentType();
+                        if (contentType != null && contentType.startsWith("image")) {
+                            return TextureUtil.readImage(input);
+                        }
+                        String body = new String(readTextBody(input), StandardCharsets.UTF_8);
+                        Matcher matcher = OGP_IMAGE_REGEX.matcher(body);
+                        if (!matcher.find()) {
+                            matcher = IMG_TAG_REGEX.matcher(body);
+                            if (!matcher.find()) return null;
+                        }
+                        url = new URL(url, matcher.group("url"));
                     }
-
-                    return (BufferedImage) var9;
+                } finally {
+                    connection.disconnect();
                 }
             }
-        } catch (Exception e) {
-            e.printStackTrace();
+        } catch (IOException | ClassCastException ignored) {
             return null;
         }
+        return null;
     }
 }

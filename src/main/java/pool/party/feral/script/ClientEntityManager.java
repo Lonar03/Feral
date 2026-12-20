@@ -3,6 +3,7 @@ package pool.party.feral.script;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -11,6 +12,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.world.ClientWorld;
 import net.minecraft.entity.Entities;
 import net.minecraft.entity.living.LivingEntity;
+import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.script.model.Entity;
 
 public final class ClientEntityManager {
@@ -21,6 +23,21 @@ public final class ClientEntityManager {
     private static int nextEntityId = -1;
 
     private ClientEntityManager() {}
+
+    static {
+        ForgeEvents.MinecraftForge.EVENT_BUS.register(new ClientEntityManager());
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        Iterator<ClientEntityManager.ClientEntity> iterator =
+                clientEntities.values().iterator();
+        while (iterator.hasNext()) {
+            if (iterator.next().world == event.world) {
+                iterator.remove();
+            }
+        }
+    }
 
     public static Entity spawnMob(String type, double x, double y, double z) {
         return callOnClientThread(() -> spawnMobNow(type, x, y, z), null);

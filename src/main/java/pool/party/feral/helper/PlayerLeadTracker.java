@@ -1,5 +1,6 @@
 package pool.party.feral.helper;
 
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -36,7 +37,8 @@ public final class PlayerLeadTracker {
     private final Map<Integer, PlayerEntity> tracked = new HashMap<>();
     private final Set<Integer> seen = new HashSet<>();
     private final Set<Integer> retired = new HashSet<>();
-    private World lastWorld;
+    // Remember identity across resets without keeping a disconnected world alive.
+    private WeakReference<World> lastWorld = new WeakReference<>(null);
     private double smoothedPingMs;
     private int fallbackPingTicks;
 
@@ -60,7 +62,7 @@ public final class PlayerLeadTracker {
         double time = System.nanoTime() / 5.0E7;
         // Inspect the old block state on the client thread, ahead of the packet's own world update.
         this.mc.executeTask(() -> {
-            if (world != this.mc.world || world != this.lastWorld) return;
+            if (world != this.mc.world || world != this.lastWorld.get()) return;
             if (packet instanceof BlockUpdateS2CPacket) {
                 BlockUpdateS2CPacket update = (BlockUpdateS2CPacket) packet;
                 this.recordSupport(world, time, update.getPos(), update.getBlockState());
@@ -99,8 +101,8 @@ public final class PlayerLeadTracker {
 
     /** Returns whether the current target retained its sample history and still belongs to this world. */
     public boolean tick(boolean trackBow, PlayerEntity target, double fallbackPingMs) {
-        if (this.lastWorld != this.mc.world) {
-            this.lastWorld = this.mc.world;
+        if (this.lastWorld.get() != this.mc.world) {
+            this.lastWorld = new WeakReference<>(this.mc.world);
             this.reset();
         }
         if (this.mc.player == null || this.mc.world == null) return false;

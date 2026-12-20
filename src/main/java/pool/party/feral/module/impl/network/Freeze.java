@@ -56,7 +56,7 @@ public class Freeze extends Module {
     public final ButtonSetting updateScoreboard;
     public final ButtonSetting updateSoundEffects;
     private final Object packetLock = new Object();
-    private final List<Packet<?>> heldPackets = new ArrayList<>();
+    private List<Packet<?>> heldPackets = new ArrayList<>();
     private volatile boolean frozen;
     private volatile boolean releasing;
     private volatile boolean disableNext;
@@ -295,8 +295,9 @@ public class Freeze extends Module {
 
     private void discardPackets() {
         synchronized (this.packetLock) {
-            this.heldPackets.clear();
+            this.heldPackets = new ArrayList<>();
             this.frozen = false;
+            this.packetHandler = null;
             this.packetWorld = null;
         }
 
@@ -314,8 +315,8 @@ public class Freeze extends Module {
 
             this.releasing = true;
             this.frozen = false;
-            packets = new ArrayList<>(this.heldPackets);
-            this.heldPackets.clear();
+            packets = this.heldPackets;
+            this.heldPackets = new ArrayList<>();
             handler = this.packetHandler;
             world = this.packetWorld;
             this.packetHandler = null;

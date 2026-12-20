@@ -5,11 +5,13 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import net.minecraft.entity.living.ArmorStandEntity;
 import pool.party.feral.platform.ornithe.ForgeEvents.ClientChatReceivedEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.EntityJoinWorldEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.ClientTickEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
+import pool.party.feral.platform.ornithe.ForgeEvents.WorldEvent.Unload;
 import pool.party.feral.utility.IMinecraftInstance;
 import pool.party.feral.utility.Utils;
 import pool.party.feral.utility.zombies.ZombiesLanguage;
@@ -53,24 +55,30 @@ public final class ZombiesPowerupHelper implements IMinecraftInstance {
     /** Called with each armor stand name received from the server. */
     public static void onArmorStandName(String name, int networkId) {
         int round = ZombiesGameHelper.getCurrentRound();
-        if (!processedArmorStands.add(networkId) || round == 0) {
+        if (round == 0) {
+            return;
+        }
+        boolean maxAmmo = ZombiesLanguage.equals(name, "zombies.game.maxammo.upper");
+        boolean instaKill = ZombiesLanguage.equals(name, "zombies.game.instakill.upper");
+        boolean shoppingSpree = ZombiesLanguage.equals(name, "zombies.game.shoppingspree.upper");
+        if ((!maxAmmo && !instaKill && !shoppingSpree) || !processedArmorStands.add(networkId)) {
             return;
         }
 
         int ms = ZombiesGameHelper.getRoundTimeMs();
         boolean early = ms <= ARMOR_STAND_GRACE_MS;
         ZombiesMap aa = ZombiesMap.ALIEN_ARCADIUM;
-        if (ZombiesLanguage.equals(name, "zombies.game.maxammo.upper")) {
+        if (maxAmmo) {
             int pattern = patternFromArmorStand(aa.maxAmmoRounds(2), aa.maxAmmoRounds(3), round, early);
             if (pattern != 0) {
                 maxAmmoRounds = rounds(ZombiesMap.current().maxAmmoRounds(pattern));
             }
-        } else if (ZombiesLanguage.equals(name, "zombies.game.instakill.upper")) {
+        } else if (instaKill) {
             int pattern = patternFromArmorStand(aa.instaKillRounds(2), aa.instaKillRounds(3), round, early);
             if (pattern != 0) {
                 instaKillRounds = rounds(ZombiesMap.current().instaKillRounds(pattern));
             }
-        } else if (ZombiesLanguage.equals(name, "zombies.game.shoppingspree.upper")) {
+        } else if (shoppingSpree) {
             int pattern = shoppingSpreePatternFromArmorStand(round, early);
             if (pattern != 0) {
                 shoppingSpreeRounds = rounds(ZombiesMap.shoppingSpreeRounds(pattern));
@@ -117,7 +125,11 @@ public final class ZombiesPowerupHelper implements IMinecraftInstance {
 
     @SubscribeEvent
     public void onClientTick(ClientTickEvent event) {
-        if (event.phase == Phase.START && Utils.nullCheck() && ZombiesGameHelper.getCurrentRound() > 0) {
+        if (event.phase != Phase.START || !Utils.nullCheck()) {
+            return;
+        }
+        processedArmorStands.removeIf(id -> !(mc.world.getEntity(id) instanceof ArmorStandEntity));
+        if (ZombiesGameHelper.getCurrentRound() > 0) {
             applyDefaultPatterns();
             updateIncomingPowerups();
         }
@@ -126,11 +138,23 @@ public final class ZombiesPowerupHelper implements IMinecraftInstance {
     @SubscribeEvent
     public void onEntityJoinWorld(EntityJoinWorldEvent event) {
         if (event.world.isClient && event.entity == mc.player) {
-            instaKillRounds = new ArrayList<>();
-            maxAmmoRounds = new ArrayList<>();
-            shoppingSpreeRounds = new ArrayList<>();
-            processedArmorStands.clear();
+            reset();
         }
+    }
+
+    @SubscribeEvent
+    public void onWorldUnload(Unload event) {
+        if (event.world == mc.world) {
+            reset();
+        }
+    }
+
+    private static void reset() {
+        instaKillRounds = new ArrayList<>();
+        maxAmmoRounds = new ArrayList<>();
+        shoppingSpreeRounds = new ArrayList<>();
+        processedArmorStands.clear();
+        incomingPowerups = 0;
     }
 
     /** No Insta Kill / Max Ammo by round 3 means pattern 3; no Shopping Spree by round 7 means 7. */

@@ -7,6 +7,7 @@
     "ornithe.OrnitheClientHooks$ClientWorld",
     "ornithe.OrnitheClientHooks$Spawn",
     "ornithe.OrnitheClientHooks$Renderer",
+    "ornithe.OrnitheClientHooks$MouseWheel",
     "ornithe.OrnitheClientHooks$Screen",
     "ornithe.OrnitheClientHooks$ChatPacket",
     "ornithe.OrnitheClientHooks$Chat",

@@ -2019,6 +2019,14 @@ public class RenderUtils implements IMinecraftInstance {
         }
     }
 
+    static void releaseDynamicTextures(List<Identifier> ids) {
+        TextureManager manager = mc.getTextureManager();
+        for (Identifier id : ids) {
+            manager.close(id);
+            manager.textures.remove(id); // 1.8.9 close frees the GL texture but retains the pixels.
+        }
+    }
+
     public static Identifier buildWhiteMaskedTexture(String resourcePath, String registryName, Identifier fallback) {
         try {
             InputStream stream = Feral.class.getResourceAsStream(resourcePath);

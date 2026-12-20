@@ -10,6 +10,8 @@ import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.ClientTickEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
 
 public class KeySetting extends Setting {
+    private static final int SCROLL_UP = 1069, SCROLL_DOWN = 1070;
+
     /** Client ticks, counted at the start of each tick by {@link Ticker}. */
     private static long tick;
 
@@ -71,10 +73,17 @@ public class KeySetting extends Setting {
         } else if (this.getKey() < 1000) {
             return Keyboard.isKeyDown(this.getKey());
         } else {
-            return this.getKey() != 1069 && this.getKey() != 1070
+            return this.getKey() != SCROLL_UP && this.getKey() != SCROLL_DOWN
                     ? Mouse.isButtonDown(this.getKey() - 1000)
                     : MouseHelper.isScrollDown(this.getKey());
         }
+    }
+
+    /** Use the current wheel event rather than the accumulated movement for the whole tick. */
+    public boolean isPressedForScroll(int wheel) {
+        if (this.key == SCROLL_UP) return wheel > 0 || this.isPulsing();
+        if (this.key == SCROLL_DOWN) return wheel < 0 || this.isPulsing();
+        return this.isPressed();
     }
 
     @Override

@@ -19,6 +19,7 @@ import net.minecraft.world.HitResult;
 import net.minecraft.world.World;
 import org.lwjgl.input.Mouse;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.gen.Accessor;
@@ -29,6 +30,8 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
+import pool.party.feral.module.ModuleManager;
+import pool.party.feral.module.impl.player.ChestManager;
 import pool.party.feral.platform.ClientPlatform;
 import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.RenderInventory;
@@ -203,6 +206,21 @@ public final class OrnitheClientHooks {
             screen.render(mouseX, mouseY, partialTicks);
             ForgeEvents.MinecraftForge.EVENT_BUS.post(
                     new ForgeEvents.GuiScreenEvent.DrawScreenEvent.Post(screen, mouseX, mouseY, partialTicks));
+        }
+    }
+
+    @Pseudo
+    @Mixin(targets = "org.lwjgl.sdl.SDL_MouseWheelEvent", remap = false)
+    public abstract static class MouseWheel {
+        @Shadow
+        public abstract float x();
+
+        // Pylon drops horizontal-only wheel events. SDL negates macOS's horizontal delta.
+        @Inject(method = "y()F", at = @At("RETURN"), remap = false, require = 0)
+        private void feral$captureHorizontalScroll(CallbackInfoReturnable<Float> cir) {
+            if (!Minecraft.IS_MAC || cir.getReturnValue() != 0) return;
+            ChestManager manager = (ChestManager) ModuleManager.getModule(ChestManager.class);
+            if (manager != null) manager.captureHorizontalWheel(-this.x());
         }
     }
 

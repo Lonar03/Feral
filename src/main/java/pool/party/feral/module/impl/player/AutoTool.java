@@ -124,6 +124,12 @@ public class AutoTool extends Module {
     }
 
     @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        this.previousSlot = -1;
+        this.resetState(true);
+    }
+
+    @ForgeEvents.SubscribeEvent
     public void onScrollSlot(PreSlotScrollEvent e) {
         if (this.hasSwapped) {
             if (this.overrideSwapBack.isToggled()) {
@@ -148,7 +154,7 @@ public class AutoTool extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onPrePlayerInteract(PrePlayerInteractEvent e) {
-        if (!Utils.nullCheck()) {
+        if (!Utils.nullCheck() || mc.interactionManager == null) {
             this.resetState(true);
         } else {
             if (this.spoofItem.isToggled()
@@ -170,9 +176,11 @@ public class AutoTool extends Module {
                         mc.interactionManager.getReach(), mc.player.yaw, mc.player.pitch);
                 BlockPos hoverPos = hoverResult != null && hoverResult.type == Type.BLOCK ? hoverResult.getPos() : null;
                 this.updateHoverState(hoverPos, currentTick);
-                if (hoverPos == null || this.isUnsupportedBlock(hoverPos)) {
-                    this.resetSlot();
-                } else if (this.onlyWhileCrouching.isToggled() && !mc.player.isSneaking()) {
+                // The player flag can come from movement assists or still reflect the previous tick.
+                boolean crouchRequired = this.onlyWhileCrouching.isToggled();
+                if (hoverPos == null
+                        || this.isUnsupportedBlock(hoverPos)
+                        || crouchRequired && (!mc.player.isSneaking() || !Utils.isBindDown(mc.options.sneakKey))) {
                     this.resetSlot();
                 } else {
                     if (this.requireLeftMouse.isToggled()) {
@@ -348,7 +356,10 @@ public class AutoTool extends Module {
     }
 
     private void resetSlot() {
-        if (this.previousSlot != -1 && this.switchBackWhenDone.isToggled()) {
+        if (this.previousSlot != -1
+                && this.switchBackWhenDone.isToggled()
+                && Utils.nullCheck()
+                && mc.interactionManager != null) {
             this.setSlot(this.previousSlot);
         }
 

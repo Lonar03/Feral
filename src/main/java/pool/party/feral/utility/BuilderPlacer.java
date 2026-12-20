@@ -464,6 +464,9 @@ public final class BuilderPlacer {
 
     private static void sample(
             Vec3d eyes, Box box, float accuracy, float[] rotation, Float gridYaw, List<float[]> out) {
+        // A flat collision box gives a zero step and no usable volume to sample.
+        if (box.maxX <= box.minX || box.maxY <= box.minY || box.maxZ <= box.minZ) return;
+        int steps = Math.max(1, Math.min(8, Math.round(accuracy)));
         double cx = (box.minX + box.maxX) / 2.0;
         double cy = (box.minY + box.maxY) / 2.0;
         double cz = (box.minZ + box.maxZ) / 2.0;
@@ -471,14 +474,17 @@ public final class BuilderPlacer {
         double xRadius = (box.maxX - box.minX) * scale / 2.0;
         double yRadius = (box.maxY - box.minY) * scale / 2.0;
         double zRadius = (box.maxZ - box.minZ) * scale / 2.0;
-        double xStep = xRadius * 2.0 / accuracy;
-        double yStep = yRadius * 2.0 / accuracy;
-        double zStep = zRadius * 2.0 / accuracy;
-        for (double x = -xRadius; x <= xRadius + 1.0E-6; x += xStep) {
+        double xStep = xRadius * 2.0 / steps;
+        double yStep = yRadius * 2.0 / steps;
+        double zStep = zRadius * 2.0 / steps;
+        for (int i = 0; i <= steps; i++) {
+            double x = i * xStep - xRadius;
             double px = cx + x, dx = px - eyes.x, xWeight = sampleWeight(px, box.minX, box.maxX);
-            for (double y = -yRadius; y <= yRadius + 1.0E-6; y += yStep) {
+            for (int j = 0; j <= steps; j++) {
+                double y = j * yStep - yRadius;
                 double py = cy + y, dy = py - eyes.y, yWeight = sampleWeight(py, box.minY, box.maxY);
-                for (double z = -zRadius; z <= zRadius + 1.0E-6; z += zStep) {
+                for (int k = 0; k <= steps; k++) {
+                    double z = k * zStep - zRadius;
                     double pz = cz + z, dz = pz - eyes.z;
                     double horizontal = Math.sqrt(dx * dx + dz * dz);
                     float yaw = (float) (Math.atan2(dz, dx) * 180.0 / Math.PI - 90.0);

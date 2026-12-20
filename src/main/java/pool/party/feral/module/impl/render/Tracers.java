@@ -21,7 +21,6 @@ public class Tracers extends Module {
     public SliderSetting lineWidth;
     private boolean viewBobbingEnabled;
     private final ArrayList<Entity> trackedEntities = new ArrayList<>();
-    private int trackedEntityCount = 0;
 
     public Tracers() {
         super("Tracers", Module.category.render);
@@ -42,6 +41,12 @@ public class Tracers extends Module {
     @Override
     public void onDisable() {
         mc.options.viewBobbing = this.viewBobbingEnabled;
+        this.trackedEntities.clear();
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        this.trackedEntities.clear();
     }
 
     @Override
@@ -60,25 +65,23 @@ public class Tracers extends Module {
 
     @ForgeEvents.SubscribeEvent
     public void onRenderWorldLast(ForgeEvents.RenderWorldLastEvent e) {
-        if (Utils.nullCheck() && this.trackedEntityCount != 0) {
+        if (Utils.nullCheck() && !this.trackedEntities.isEmpty()) {
             int rgb = this.rainbow.isToggled() ? Utils.getChroma(2L, 0L) : this.color.getColor();
 
-            for (int i = 0; i < this.trackedEntityCount; i++) {
-                Entity entity = this.trackedEntities.get(i);
-                if (entity != null) {
-                    RenderUtils.drawTracerLine(entity, rgb, (float) this.lineWidth.getInput(), e.partialTicks);
-                }
+            float width = (float) this.lineWidth.getInput();
+            for (int i = 0; i < this.trackedEntities.size(); i++) {
+                RenderUtils.drawTracerLine(this.trackedEntities.get(i), rgb, width, e.partialTicks);
             }
         }
     }
 
     private void updateTrackedEntities() {
-        this.trackedEntityCount = 0;
+        this.trackedEntities.clear();
         if (Utils.nullCheck() && mc.world != null) {
             if (Feral.DEBUG) {
                 for (Entity entity : mc.world.entities) {
                     if (entity instanceof LivingEntity && entity != mc.player) {
-                        this.addTrackedEntity(entity);
+                        this.trackedEntities.add(entity);
                     }
                 }
             } else {
@@ -87,20 +90,10 @@ public class Tracers extends Module {
                             && player.deathTicks == 0
                             && (this.showInvis.isToggled() || !player.isInvisible())
                             && !AntiBot.isBot(player)) {
-                        this.addTrackedEntity(player);
+                        this.trackedEntities.add(player);
                     }
                 }
             }
         }
-    }
-
-    private void addTrackedEntity(Entity entity) {
-        if (this.trackedEntityCount >= this.trackedEntities.size()) {
-            this.trackedEntities.add(entity);
-        } else {
-            this.trackedEntities.set(this.trackedEntityCount, entity);
-        }
-
-        this.trackedEntityCount++;
     }
 }
