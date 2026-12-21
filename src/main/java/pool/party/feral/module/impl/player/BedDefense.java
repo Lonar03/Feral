@@ -17,6 +17,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -24,7 +25,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
@@ -64,6 +64,7 @@ import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.ClientTickEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.RenderTickEvent;
+import pool.party.feral.platform.ornithe.ForgeEvents.WorldEvent;
 import pool.party.feral.utility.BedDefenseMovement;
 import pool.party.feral.utility.BuilderPlacer;
 import pool.party.feral.utility.RenderUtils;
@@ -94,10 +95,6 @@ public class BedDefense extends Module implements PresetOwner {
             this.previewBlock = blocks.length == 0 ? null : blocks[0];
         }
 
-        boolean matches(Block block, int blockId) {
-            return this == OTHER ? Block.getId(block) == blockId : this.blocks.contains(block);
-        }
-
         int previewId() {
             return Block.getId(this == OTHER ? Blocks.WOOL : this.previewBlock);
         }
@@ -112,9 +109,7 @@ public class BedDefense extends Module implements PresetOwner {
 
     /** x = lateral, y = up, z = along the bed. */
     public static final class Placement {
-        public final int x;
-        public final int y;
-        public final int z;
+        public final int x, y, z;
         final BlockType type;
         public final int blockId;
 
@@ -128,6 +123,17 @@ public class BedDefense extends Module implements PresetOwner {
 
         static Placement of(int x, int y, int z, Block block) {
             return new Placement(x, y, z, BlockType.of(block), Block.getId(block));
+        }
+
+        private boolean matches(Block block) {
+            return this.type == BlockType.OTHER ? Block.getId(block) == this.blockId : this.type.blocks.contains(block);
+        }
+
+        private boolean matches(ItemStack stack) {
+            return stack != null
+                    && stack.size > 0
+                    && stack.getItem() instanceof BlockItem
+                    && this.matches(((BlockItem) stack.getItem()).getBlock());
         }
 
         public String materialName() {
@@ -181,17 +187,29 @@ public class BedDefense extends Module implements PresetOwner {
 
     private static final class Pending {
         final BlockPos pos;
-        final BlockType type;
-        final int blockId;
+        final Placement placement;
+        // Packet thread: 0 = unconfirmed, -1 = confirmed, positive = time broken.
+        volatile long brokenAt;
 
-        Pending(BlockPos pos, BlockType type, int blockId) {
+        Pending(BlockPos pos, Placement placement) {
             this.pos = pos;
-            this.type = type;
-            this.blockId = blockId;
+            this.placement = placement;
         }
 
         boolean isPlaced() {
-            return this.type.matches(mc.world.getBlockState(this.pos).getBlock(), this.blockId);
+            return this.placement.matches(mc.world.getBlockState(this.pos).getBlock());
+        }
+
+        void update(BlockState state) {
+            if (state.getBlock() != Blocks.AIR) this.brokenAt = -1;
+            else if (this.brokenAt == -1) this.brokenAt = System.currentTimeMillis();
+        }
+
+        int materialSlot() {
+            int current = mc.player.inventory.selectedSlot;
+            return this.placement.matches(mc.player.inventory.getItem(current))
+                    ? current
+                    : Utils.findHotbarSlot(this.placement::matches);
         }
     }
 
@@ -244,15 +262,14 @@ public class BedDefense extends Module implements PresetOwner {
     private List<Preset> ordered;
     private final BuilderPlacer placer = new BuilderPlacer(true);
     private final BedDefenseMovement.Navigator navigator = new BedDefenseMovement.Navigator();
-    private final Map<BlockPos, Long> brokenAt = new ConcurrentHashMap<>();
-    private final Set<BlockPos> confirmedBlocks = ConcurrentHashMap.newKeySet();
+    private volatile Map<BlockPos, Pending> watched;
     private int lastBuildKey;
     private World buildWorld;
     private boolean buildKeyWasDown;
     private boolean buildWheelPressed;
     private boolean buildActive;
     private List<Pending> pending;
-    private Pending target;
+    private BlockPos[] future = new BlockPos[0];
     private String presetName;
     private List<BlockPos> bedCells;
     private long nextSearch;
@@ -302,7 +319,6 @@ public class BedDefense extends Module implements PresetOwner {
 
     @Override
     public void onEnable() {
-        this.resetBlockHistory();
         this.lastBuildKey = this.buildBind.getKey();
         this.buildWorld = mc.world;
         this.buildKeyWasDown = this.isBuildKeyDown(this.lastBuildKey);
@@ -313,6 +329,13 @@ public class BedDefense extends Module implements PresetOwner {
     @Override
     public void onDisable() {
         this.resetBuild(false, true);
+        this.buildWorld = null;
+    }
+
+    @SubscribeEvent
+    public void onWorldUnload(WorldEvent.Unload event) {
+        this.buildWorld = null;
+        this.resetBuild(false);
     }
 
     private void resetBuild(boolean active) {
@@ -328,8 +351,9 @@ public class BedDefense extends Module implements PresetOwner {
             this.placer.current = null;
         }
         this.buildActive = active;
+        this.watched = null;
         this.pending = null;
-        this.target = null;
+        Arrays.fill(this.future, null);
         this.presetName = null;
         this.nextSearch = 0L;
         this.bedCells = null;
@@ -357,7 +381,6 @@ public class BedDefense extends Module implements PresetOwner {
         this.buildWheelPressed = false;
         if (this.lastBuildKey != key || this.buildWorld != mc.world) {
             this.lastBuildKey = key;
-            this.resetBlockHistory();
             this.buildWorld = mc.world;
             this.buildKeyWasDown = down;
             this.resetBuild(key == 0);
@@ -399,24 +422,21 @@ public class BedDefense extends Module implements PresetOwner {
         }
     }
 
-    // ---------------------------------------------------------------- tick (BedDefenseFeature.updateBuild +
-    // BuilderPlacer)
-
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void onPreUpdate(PreUpdateEvent e) {
+        if (!Utils.nullCheck()) return;
+        boolean running = this.finishing || this.updateBuildBind();
+        if (!this.buildActive) return;
         boolean manual = this.manualInteraction;
         this.manualInteraction = false;
         this.nextStep = null;
         this.movementKeys = 0;
         this.waitForClearance = false;
-        if (!Utils.nullCheck()) return;
+        if (!running) return;
         this.placer.setSmoothingPercent(this.smoothing.getInput());
         if (this.finishing) {
             if (this.buildWorld == mc.world) this.placer.idle();
             if (!this.placer.isRotating() || this.buildWorld != mc.world) this.stopBuild();
-            return;
-        }
-        if (!this.updateBuildBind()) {
             return;
         }
         if (ModuleManager.killAura != null && ModuleManager.killAura.isEnabled() && KillAura.target != null) {
@@ -437,31 +457,34 @@ public class BedDefense extends Module implements PresetOwner {
             this.placer.pause(null);
             return;
         }
-        if (this.pending == null && !this.startPlan()) return;
-        // Existing matching blocks need no click; only the first unfinished position can be placed.
-        this.pending.removeIf(Pending::isPlaced);
+        if (this.pending == null) {
+            if (!this.startPlan()) return;
+        } else {
+            this.pending.removeIf(Pending::isPlaced);
+        }
         if (this.pending.isEmpty()) {
+            this.watched = null;
             Utils.sendMessage("&7[Bed Defense] &7Finished building &b" + this.presetName + " &7at your bed.");
             this.finishing = true;
             this.placer.idle();
             if (!this.placer.isRotating()) this.stopBuild();
             return;
         }
-        int delay = (int) this.waitToPlace.getInput();
-        BedDefenseMovement motion = new BedDefenseMovement(1 + delay, mc.options.jumpKey.isPressed(), this.bedCells);
-        boolean steer = this.canSteer();
-        Pending next = this.target = this.pending.get(0);
+        Pending next = this.pending.get(0);
         if (!mc.world.getBlockState(next.pos).getBlock().canBeReplaced(mc.world, next.pos)) {
             Utils.sendMessage("&7[Bed Defense] &cA defense position got obstructed, stopped.");
             this.stopBuild();
             return;
         }
-        Long broken = this.brokenAt.get(next.pos);
-        if (broken != null && System.currentTimeMillis() - broken < BROKEN_RETRY_MS) {
+        long broken = next.brokenAt;
+        if (broken > 0 && System.currentTimeMillis() - broken < BROKEN_RETRY_MS) {
             this.navigator.reset();
             this.placer.pause(next.pos);
             return;
         }
+        int delay = (int) this.waitToPlace.getInput();
+        BedDefenseMovement motion = new BedDefenseMovement(1 + delay, mc.options.jumpKey.isPressed(), this.bedCells);
+        boolean steer = this.canSteer();
         if (steer) this.navigator.target(next.pos, this.lookahead());
         else this.navigator.reset();
         boolean overlaps = motion.overlapsPlayer(next.pos);
@@ -476,7 +499,7 @@ public class BedDefense extends Module implements PresetOwner {
         boolean placed = false;
         if (!this.waitForClearance) {
             this.placer.swing = this.swing.isToggled();
-            placed = this.placer.tick(next.pos, delay, () -> this.materialSlot(next), 4.0F, null, () -> {
+            placed = this.placer.tick(next.pos, delay, next::materialSlot, 4.0F, null, () -> {
                 this.movementKeys = this.plannedKeys(motion);
                 this.waitForClearance = motion.overlapsPlayer(next.pos, this.nextStep, this.movementKeys);
                 return !this.waitForClearance;
@@ -498,7 +521,7 @@ public class BedDefense extends Module implements PresetOwner {
         if (this.isEnabled()
                 && this.buildActive
                 && !this.finishing
-                && this.target != null
+                && this.pending != null
                 && Utils.nullCheck()
                 && this.buildWorld == mc.world
                 && mc.screen == null
@@ -509,11 +532,9 @@ public class BedDefense extends Module implements PresetOwner {
     }
 
     private boolean nearBed() {
-        if (this.bedCells == null) return true;
-        for (BlockPos half : this.bedCells) {
-            if (distanceSquared(half) <= 64) return true;
-        }
-        return false;
+        return this.bedCells == null
+                || distanceSquared(this.bedCells.get(0)) <= 64
+                || distanceSquared(this.bedCells.get(1)) <= 64;
     }
 
     private static double distanceSquared(BlockPos pos) {
@@ -525,41 +546,28 @@ public class BedDefense extends Module implements PresetOwner {
     }
 
     private BlockPos[] lookahead() {
-        BlockPos[] future = new BlockPos[Math.min(3, this.pending.size() - 1)];
-        int count = 0;
-        while (count < future.length && this.pending.get(count).type != BlockType.OTHER) {
+        int count = 0, limit = Math.min(3, this.pending.size() - 1);
+        while (count < limit && this.pending.get(count).placement.type != BlockType.OTHER) {
             BlockPos pos = this.pending.get(count + 1).pos;
             if (!mc.world.getBlockState(pos).getBlock().canBeReplaced(mc.world, pos)) break;
-            future[count++] = pos;
+            count++;
         }
-        return count == future.length ? future : Arrays.copyOf(future, count);
-    }
-
-    private int materialSlot(Pending pending) {
-        int current = mc.player.inventory.selectedSlot;
-        if (this.matches(mc.player.inventory.getItem(current), pending.type, pending.blockId)) {
-            return current;
-        }
-        return Utils.findHotbarSlot(stack -> this.matches(stack, pending.type, pending.blockId));
-    }
-
-    private boolean matches(ItemStack stack, BlockType type, int blockId) {
-        return stack != null
-                && stack.size > 0
-                && stack.getItem() instanceof BlockItem
-                && type.matches(((BlockItem) stack.getItem()).getBlock(), blockId);
+        if (this.future.length != count) this.future = new BlockPos[count];
+        for (int i = 0; i < count; i++) this.future[i] = this.pending.get(i + 1).pos;
+        return this.future;
     }
 
     // ---------------------------------------------------------------- bed + plan
 
     private boolean startPlan() {
-        if (System.currentTimeMillis() < this.nextSearch) return false;
+        long now = System.currentTimeMillis();
+        if (now < this.nextSearch) return false;
         BlockPos bed = this.findBed();
         if (bed == null) {
-            this.nextSearch = System.currentTimeMillis() + 100L;
+            this.nextSearch = now + 100L;
             return false;
         }
-        BedFrame anchor = this.bedFrame(bed);
+        BedFrame anchor = bedFrame(bed);
         BuildPlan plan = anchor == null ? null : this.selectPlan(anchor);
         if (anchor == null) {
             Utils.sendMessage("&7[Bed Defense] &cCould not determine your bed orientation.");
@@ -572,8 +580,12 @@ public class BedDefense extends Module implements PresetOwner {
                             : "&7[Bed Defense] &cThe remaining defense positions are obstructed.");
         } else {
             this.presetName = plan.name;
-            this.bedCells = Arrays.asList(anchor.origin, anchor.other());
+            this.bedCells = Arrays.asList(anchor.foot, anchor.head);
             this.pending = plan.remaining;
+            // Publish once; the packet thread never traverses the changing placement queue.
+            Map<BlockPos, Pending> targets = new HashMap<>(this.pending.size() * 4 / 3 + 1);
+            for (Pending p : this.pending) targets.put(p.pos, p);
+            this.watched = targets;
             return true;
         }
         this.stopBuild();
@@ -587,11 +599,8 @@ public class BedDefense extends Module implements PresetOwner {
         List<BlockPos> beds = new ArrayList<>();
         SharedBlockHighlightCache.get().collectBedBlocks(mc.world, origin.add(-6, -6, -6), origin.add(5, 5, 5), beds);
         for (BlockPos pos : beds) {
-            if (mc.world.getBlockState(pos).getBlock() != Blocks.BED) {
-                continue;
-            }
             double d = distanceSquared(pos);
-            if (d < bestDistance) {
+            if (d < bestDistance && mc.world.getBlockState(pos).getBlock() == Blocks.BED) {
                 bestDistance = d;
                 best = pos;
             }
@@ -599,37 +608,28 @@ public class BedDefense extends Module implements PresetOwner {
         return best;
     }
 
-    private BedFrame bedFrame(BlockPos pos) {
+    private static BedFrame bedFrame(BlockPos pos) {
         BlockState state = mc.world.getBlockState(pos);
-        if (state.getBlock() != Blocks.BED) {
-            return null;
-        }
-        Direction facing = state.get(BedBlock.FACING);
-        BlockPos foot = state.get(BedBlock.PART) == BedBlock.Part.FOOT ? pos : pos.offset(facing.getOpposite());
-        BedFrame frame = new BedFrame(foot, facing);
+        if (state.getBlock() != Blocks.BED) return null;
+        BedFrame frame = new BedFrame(pos, state);
         return frame.isValid(mc.world) ? frame : null;
     }
 
-    /** Layout coordinates always run from the actual foot to the head. */
+    /** Recording and validation always use the physical bed. */
     private static final class BedFrame {
-        final BlockPos origin;
+        final BlockPos foot, head;
         final Direction facing;
-        final int fx, fz;
 
-        BedFrame(BlockPos origin, Direction facing) {
-            this.origin = origin;
-            this.facing = facing;
-            this.fx = facing.getOffsetX();
-            this.fz = facing.getOffsetZ();
-        }
-
-        BlockPos other() {
-            return this.origin.offset(this.facing);
+        BedFrame(BlockPos pos, BlockState state) {
+            this.facing = state.get(BedBlock.FACING);
+            boolean atFoot = state.get(BedBlock.PART) == BedBlock.Part.FOOT;
+            this.foot = atFoot ? pos : pos.offset(this.facing.getOpposite());
+            this.head = atFoot ? pos.offset(this.facing) : pos;
         }
 
         boolean isValid(World world) {
-            return this.matches(world.getBlockState(this.origin), BedBlock.Part.FOOT)
-                    && this.matches(world.getBlockState(this.other()), BedBlock.Part.HEAD);
+            return this.matches(world.getBlockState(this.foot), BedBlock.Part.FOOT)
+                    && this.matches(world.getBlockState(this.head), BedBlock.Part.HEAD);
         }
 
         private boolean matches(BlockState state, BedBlock.Part part) {
@@ -638,45 +638,50 @@ public class BedDefense extends Module implements PresetOwner {
                     && state.get(BedBlock.FACING) == this.facing;
         }
 
-        BlockPos position(Placement placement) {
-            return this.origin.add(
-                    placement.z * this.fx - placement.x * this.fz,
-                    placement.y,
-                    placement.z * this.fz + placement.x * this.fx);
+        boolean reverseForBuild() {
+            // Both halves share Y. Only check the match if the recorded head would point away from mid.
+            return this.foot.squaredDistanceTo(0, 0, 0) < this.head.squaredDistanceTo(0, 0, 0)
+                    && Utils.getBedwarsStatus() == 2
+                    && !Utils.isBedwarsPracticeOrReplay();
         }
+    }
+
+    private int countMaterials() {
+        int count = 0;
+        boolean creative = mc.interactionManager.hasCreativeInventory();
+        for (int slot = 0; slot < this.materials.length; slot++) {
+            ItemStack stack = mc.player.inventory.getItem(slot);
+            if (stack == null || stack.size <= 0 || !(stack.getItem() instanceof BlockItem)) continue;
+            this.materials[count] = ((BlockItem) stack.getItem()).getBlock();
+            this.available[count++] = creative ? RECORD_LIMIT : stack.size;
+        }
+        return count;
     }
 
     /** Prefer the first buildable preset; retain an obstructed one for the status message. */
     private BuildPlan selectPlan(BedFrame bed) {
+        boolean reverse = bed.reverseForBuild();
+        BlockPos origin = reverse ? bed.head : bed.foot;
+        Direction forward = reverse ? bed.facing.getOpposite() : bed.facing;
+        int fx = forward.getOffsetX(), fz = forward.getOffsetZ();
         BuildPlan obstructed = null;
-        // All presets here are alternatives for the same click-free planning pass.
+        List<Pending> positions = new ArrayList<>();
         int materialCount = -1;
         presets:
         for (Preset preset : this.orderedPresets()) {
             if (!this.isEnabled(preset)) continue;
-            if (materialCount < 0) {
-                materialCount = 0;
-                boolean creative = mc.interactionManager.hasCreativeInventory();
-                for (int slot = 0; slot < this.materials.length; slot++) {
-                    ItemStack stack = mc.player.inventory.getItem(slot);
-                    if (stack == null || stack.size <= 0 || !(stack.getItem() instanceof BlockItem)) continue;
-                    this.materials[materialCount] = ((BlockItem) stack.getItem()).getBlock();
-                    this.available[materialCount++] = creative ? 256 : stack.size;
-                }
-            }
+            if (materialCount < 0) materialCount = this.countMaterials();
             System.arraycopy(this.available, 0, this.remaining, 0, materialCount);
-            List<Pending> positions = new ArrayList<>();
+            positions.clear();
             boolean complete = true;
-            for (Placement placement : preset.placements) {
-                BlockPos pos = bed.position(placement);
+            for (Placement p : preset.placements) {
+                BlockPos pos = origin.add(p.z * fx - p.x * fz, p.y, p.z * fz + p.x * fx);
                 Block block = mc.world.getBlockState(pos).getBlock();
-                if (placement.type.matches(block, placement.blockId)) continue;
+                if (p.matches(block)) continue;
                 complete = false;
                 if (block.canBeReplaced(mc.world, pos)) {
                     int slot = 0;
-                    while (slot < materialCount
-                            && (this.remaining[slot] < 1
-                                    || !placement.type.matches(this.materials[slot], placement.blockId))) {
+                    while (slot < materialCount && (this.remaining[slot] < 1 || !p.matches(this.materials[slot]))) {
                         slot++;
                     }
                     if (slot == materialCount) continue presets;
@@ -684,10 +689,10 @@ public class BedDefense extends Module implements PresetOwner {
                 } else if (positions.isEmpty()) {
                     break;
                 }
-                positions.add(new Pending(pos, placement.type, placement.blockId));
+                positions.add(new Pending(pos, p));
             }
             if (complete || !positions.isEmpty()) return new BuildPlan(preset.name, positions, complete);
-            if (obstructed == null) obstructed = new BuildPlan(preset.name, positions, false);
+            if (obstructed == null) obstructed = new BuildPlan(preset.name, Collections.emptyList(), false);
         }
         return obstructed;
     }
@@ -724,45 +729,27 @@ public class BedDefense extends Module implements PresetOwner {
                 || Utils.isBindDown(mc.options.sneakKey);
     }
 
-    private void resetBlockHistory() {
-        if (this.buildWorld != mc.world) {
-            this.brokenAt.clear();
-            this.confirmedBlocks.clear();
-        }
-    }
-
-    // Repeated AIR or a correction for an unconfirmed click is not evidence of a broken block.
-    private void onBlockUpdate(BlockPos pos, BlockState state) {
-        if (state.getBlock() == Blocks.AIR) {
-            if (this.confirmedBlocks.remove(pos)) this.brokenAt.put(pos, System.currentTimeMillis());
-        } else {
-            if (this.confirmedBlocks.size() >= 512) this.confirmedBlocks.clear();
-            this.confirmedBlocks.add(pos);
-            this.brokenAt.remove(pos);
-        }
-    }
-
     @SubscribeEvent
     public void onReceivePacket(ReceivePacketEvent e) {
+        Map<BlockPos, Pending> targets = this.watched;
+        if (targets == null) return;
         if (e.getPacket() instanceof BlockUpdateS2CPacket) {
             BlockUpdateS2CPacket packet = (BlockUpdateS2CPacket) e.getPacket();
-            this.onBlockUpdate(packet.getPos(), packet.getBlockState());
+            Pending p = targets.get(packet.getPos());
+            if (p != null) p.update(packet.getBlockState());
         } else if (e.getPacket() instanceof BlocksUpdateS2CPacket) {
             for (BlocksUpdateS2CPacket.BlockUpdate data : ((BlocksUpdateS2CPacket) e.getPacket()).getUpdates()) {
-                this.onBlockUpdate(data.getBlockPos(), data.getBlockState());
+                Pending p = targets.get(data.getBlockPos());
+                if (p != null) p.update(data.getBlockState());
             }
-        } else return;
-        if (this.brokenAt.size() > 512) {
-            long now = System.currentTimeMillis();
-            this.brokenAt.values().removeIf(t -> now - t > BROKEN_RETRY_MS);
         }
     }
 
     @SubscribeEvent
     public void onRenderWorld(RenderWorldLastEvent e) {
-        if (!Utils.nullCheck()
+        if (this.pending == null
                 || !this.render.isToggled()
-                || this.pending == null
+                || !Utils.nullCheck()
                 || (this.lastBuildKey != 0 && (this.buildWorld != mc.world || mc.screen != null))) {
             return;
         }
@@ -1038,11 +1025,12 @@ public class BedDefense extends Module implements PresetOwner {
         }
         if (current.anchor == null && !current.findAnchor()) return;
         BedFrame a = current.anchor;
-        int dx = pos.getX() - a.origin.getX();
-        int dy = pos.getY() - a.origin.getY();
-        int dz = pos.getZ() - a.origin.getZ();
-        int x = -dx * a.fz + dz * a.fx;
-        int z = dx * a.fx + dz * a.fz;
+        int dx = pos.getX() - a.foot.getX();
+        int dy = pos.getY() - a.foot.getY();
+        int dz = pos.getZ() - a.foot.getZ();
+        int fx = a.facing.getOffsetX(), fz = a.facing.getOffsetZ();
+        int x = -dx * fz + dz * fx;
+        int z = dx * fx + dz * fz;
         if ((x == 0 && dy == 0 && (z == 0 || z == 1)) || current.placements.containsKey(pos)) {
             return;
         }
@@ -1054,7 +1042,7 @@ public class BedDefense extends Module implements PresetOwner {
             message("This defense has reached the placement limit.");
             return;
         }
-        current.placements.put(pos, new Placement(x, dy, z, BlockType.of(block), Block.getId(block)));
+        current.placements.put(pos, Placement.of(x, dy, z, block));
     }
 
     private final class Recording {
@@ -1071,7 +1059,12 @@ public class BedDefense extends Module implements PresetOwner {
 
         boolean findAnchor() {
             BlockPos bed = BedDefense.this.findBed();
-            return bed != null && (this.anchor = BedDefense.this.bedFrame(bed)) != null;
+            return bed != null && (this.anchor = bedFrame(bed)) != null;
+        }
+
+        @SubscribeEvent
+        public void onWorldUnload(WorldEvent.Unload event) {
+            if (event.world == this.world) cancelRecording();
         }
 
         @SubscribeEvent
@@ -1088,7 +1081,7 @@ public class BedDefense extends Module implements PresetOwner {
                 return;
             }
             if (!this.anchor.isValid(mc.world)
-                    || Math.min(distanceSquared(this.anchor.origin), distanceSquared(this.anchor.other())) > 400) {
+                    || (distanceSquared(this.anchor.foot) > 400 && distanceSquared(this.anchor.head) > 400)) {
                 cancelRecording();
                 message("Recording interrupted: bed lost or too far away.");
             }
@@ -1145,12 +1138,10 @@ public class BedDefense extends Module implements PresetOwner {
 
     @SubscribeEvent
     public void onRenderTick(RenderTickEvent e) {
-        if (e.phase != Phase.END
+        if (this.pending == null
+                || e.phase != Phase.END
                 || !this.statusHud.isToggled()
-                || this.recording != null
-                || !this.buildActive
-                || this.buildWorld != mc.world
-                || this.pending == null) {
+                || this.buildWorld != mc.world) {
             return;
         }
         String text = this.presetName + " - " + this.pending.size() + " left";
