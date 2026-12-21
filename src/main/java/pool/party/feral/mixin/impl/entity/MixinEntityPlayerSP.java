@@ -1,12 +1,14 @@
 package pool.party.feral.mixin.impl.entity;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.living.player.ClientPlayerEntity;
 import net.minecraft.client.entity.living.player.Input;
 import net.minecraft.client.entity.living.player.LocalClientPlayerEntity;
 import net.minecraft.client.network.handler.ClientPlayNetworkHandler;
-import net.minecraft.client.sound.instance.SimpleSoundInstance;
 import net.minecraft.entity.living.effect.StatusEffect;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket.Angles;
@@ -14,14 +16,12 @@ import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket.Position;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket.PositionAndAngles;
 import net.minecraft.network.packet.c2s.play.PlayerMovementActionC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerMovementActionC2SPacket.Action;
-import net.minecraft.resource.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -47,16 +47,7 @@ import pool.party.feral.utility.Utils;
 @Mixin(value = LocalClientPlayerEntity.class, priority = 999)
 public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
     @Shadow
-    public int sprintTimer;
-
-    @Shadow
     protected int doubleTapSprintTime;
-
-    @Shadow
-    public float lastPortalTime;
-
-    @Shadow
-    public float portalTime;
 
     @Shadow
     protected Minecraft minecraft;
@@ -257,69 +248,43 @@ public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
         }
     }
 
-    @Overwrite
-    public void mobTick() {
+    @WrapMethod(method = "mobTick")
+    private void feral$withMovementKeys(Operation<Void> original) {
         BedDefense defense = ModuleManager.bedDefense;
         int keys = defense == null ? 0 : defense.movementKeys();
         if (keys == 0 && ModuleManager.waterHelper != null) keys = ModuleManager.waterHelper.movementKeys();
-        if (keys == 0) this.feral$mobTick();
-        else BedDefenseMovement.withKeys(keys, this::feral$mobTick);
+        if (keys == 0) original.call();
+        else BedDefenseMovement.withKeys(keys, () -> original.call());
     }
 
-    @Unique
-    private void feral$mobTick() {
-        if (this.sprintTimer > 0) {
-            this.sprintTimer--;
-            if (this.sprintTimer == 0) {
-                this.setSprinting(false);
-            }
+    @ModifyExpressionValue(
+            method = "mobTick",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target = "Lnet/minecraft/entity/living/effect/StatusEffectInstance;getDuration()I",
+                            ordinal = 0))
+    private int feral$nauseaDuration(int duration) {
+        if (duration > 60
+                && ModuleManager.antiDebuff != null
+                && ModuleManager.antiDebuff.canRemoveNausea(StatusEffect.NAUSEA)) {
+            return 0;
         }
+        return duration;
+    }
 
-        if (this.doubleTapSprintTime > 0) {
-            this.doubleTapSprintTime--;
-        }
-
-        this.lastPortalTime = this.portalTime;
-        if (this.inPortal) {
-            if (this.minecraft.screen != null && !this.minecraft.screen.shouldPauseGame()) {
-                this.minecraft.openScreen(null);
-            }
-
-            if (this.portalTime == 0.0F) {
-                this.minecraft
-                        .getSoundManager()
-                        .play(SimpleSoundInstance.of(
-                                new Identifier("portal.trigger"), this.random.nextFloat() * 0.4F + 0.8F));
-            }
-
-            this.portalTime += 0.0125F;
-            if (this.portalTime >= 1.0F) {
-                this.portalTime = 1.0F;
-            }
-
-            this.inPortal = false;
-        } else if (this.hasStatusEffect(StatusEffect.NAUSEA)
-                && this.getEffectInstance(StatusEffect.NAUSEA).getDuration() > 60
-                && (ModuleManager.antiDebuff == null
-                        || !ModuleManager.antiDebuff.canRemoveNausea(StatusEffect.NAUSEA))) {
-            this.portalTime += 0.006666667F;
-            if (this.portalTime > 1.0F) {
-                this.portalTime = 1.0F;
-            }
-        } else {
-            if (this.portalTime > 0.0F) {
-                this.portalTime -= 0.05F;
-            }
-
-            if (this.portalTime < 0.0F) {
-                this.portalTime = 0.0F;
-            }
-        }
-
-        if (this.portalCooldown > 0) {
-            this.portalCooldown--;
-        }
-
+    // Leave vanilla's timers and portal screen call intact for PolyPlus. Take over at the first input read.
+    @Inject(
+            method = "mobTick",
+            at =
+                    @At(
+                            value = "FIELD",
+                            target =
+                                    "Lnet/minecraft/client/entity/living/player/LocalClientPlayerEntity;input:Lnet/minecraft/client/entity/living/player/Input;",
+                            ordinal = 0),
+            cancellable = true)
+    private void feral$movementTick(CallbackInfo ci) {
+        ci.cancel();
         boolean flag = this.input.jumping;
         boolean flag1 = this.input.sneaking;
         float f = 0.8F;
