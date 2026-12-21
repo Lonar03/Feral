@@ -1359,7 +1359,7 @@ public class BedWars extends Module {
                 : (this.spawnAnchor == null ? null : this.spawnAnchorCenter());
     }
 
-    static Vec3d findOwnBedCenter(BlockPos spawn) {
+    public static Vec3d findOwnBedCenter(BlockPos spawn) {
         if (spawn == null || mc.world == null) {
             return null;
         }

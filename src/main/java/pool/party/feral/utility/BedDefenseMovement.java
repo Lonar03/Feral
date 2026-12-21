@@ -29,7 +29,8 @@ public final class BedDefenseMovement {
     private static final int ROUTE_COMPARISONS = 48;
     private static final Comparator<Node> CHEAPEST =
             Comparator.<Node>comparingDouble(n -> n.cost).thenComparingInt(n -> n.order);
-    private static final int FORWARD = 1, BACK = 2, LEFT = 4, RIGHT = 8, JUMP = 16, SPRINT = 32;
+    public static final int BACK = 2;
+    private static final int FORWARD = 1, LEFT = 4, RIGHT = 8, JUMP = 16, SPRINT = 32;
     private static final int[][] DIRECTIONS = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
     private static final int[] KEY_CHOICES = {
         0, FORWARD, BACK, LEFT, RIGHT, FORWARD | LEFT, FORWARD | RIGHT, BACK | LEFT, BACK | RIGHT
@@ -283,6 +284,11 @@ public final class BedDefenseMovement {
         if (this.terrainTiles == null) this.terrainTiles = new HashMap<>();
         long key = (long) x << 32 | (z & 0xffffffffL);
         return this.terrainTiles.computeIfAbsent(key, ignored -> {
+            // A travel route can extend beyond the six-block placement search.
+            if (this.ticks == 0) {
+                double y = this.start.minY;
+                return this.mc.world.getCollisions(this.player, new Box(left, y - 3.5, front, right, y + 5, back));
+            }
             List<Box> nearby = new ArrayList<>();
             for (Box box : this.terrain()) {
                 if (box.maxX >= left && box.minX <= right && box.maxZ >= front && box.minZ <= back) nearby.add(box);
@@ -450,6 +456,155 @@ public final class BedDefenseMovement {
 
     private static boolean sameHeading(int from, int middle, int to) {
         return Integer.signum(middle - from) == Integer.signum(to - middle);
+    }
+
+    /** A short walk to a pickup or an unobstructed interaction position. Expand a few cells per tick. */
+    public static final class Route {
+        private final BedDefenseMovement motion = new BedDefenseMovement(0, false, null);
+        private final Vec3d goal;
+        private final double radius;
+        private Map<Integer, Double> costs;
+        private PriorityQueue<Node> open;
+        private int checked, order;
+
+        public Route(Vec3d goal, double radius) {
+            this.goal = goal;
+            this.radius = radius;
+        }
+
+        private static int cell(int x, int z, Box box) {
+            return (x + 32) | (z + 32) << 6 | (int) Math.round(box.minY * 16) << 12;
+        }
+
+        private double distance(Box box) {
+            return Math.hypot(centerX(box) - this.goal.x, centerZ(box) - this.goal.z);
+        }
+
+        private void add(int x, int z, Box box, Node from, boolean jump, double cost) {
+            int key = cell(x, z, box);
+            this.costs.put(key, cost);
+            Step step = from == null ? null : new Step(centerX(box), box.minY, centerZ(box), jump, false);
+            this.open.add(new Node(x, z, box, from, step, cost + this.distance(box), ++this.order, 0));
+        }
+
+        private boolean reached(Box box) {
+            if (this.distance(box) > this.radius || Math.abs(box.minY - this.goal.y) > 2.5) return false;
+            if (this.radius < 1) return Math.abs(box.minY - this.goal.y) <= 1.5;
+            Vec3d eye = new Vec3d(centerX(box), box.minY + this.motion.player.getEyeHeight(), centerZ(box));
+            HitResult hit = this.motion.mc.world.rayTrace(eye, this.goal, false, true, false);
+            return hit == null;
+        }
+
+        // Skip bends only when the whole player fits and there is floor along the shortcut.
+        private boolean straight(Box from, Box to) {
+            // A generator floor is one half-step down. Keep the same four-corner support check.
+            if (from.minY != to.minY && !(this.radius < 1 && from.minY - to.minY == .5)) return false;
+            double dx = to.minX - from.minX, dz = to.minZ - from.minZ;
+            int n = (int) Math.ceil(Math.hypot(dx, dz) * 4);
+            for (int i = 1; i <= n; i++) {
+                double margin = from == this.motion.start && i == 1 ? 0 : .1;
+                Box at = from.moved(dx * i / n, 0, dz * i / n).grown(margin, 0, margin);
+                int floor = 0;
+                for (Box b : this.motion.terrain(at)) {
+                    if (at.intersects(b)) return false;
+                    if (b.maxY != at.minY && b.maxY != to.minY) continue;
+                    int sides = (b.minX <= at.minX && b.maxX >= at.minX ? 1 : 0)
+                            | (b.minX <= at.maxX && b.maxX >= at.maxX ? 2 : 0);
+                    if (b.minZ <= at.minZ && b.maxZ >= at.minZ) floor |= sides;
+                    if (b.minZ <= at.maxZ && b.maxZ >= at.maxZ) floor |= sides << 2;
+                }
+                if (floor != 15) return false;
+            }
+            return true;
+        }
+
+        private Deque<Step> waypoints(Node end) {
+            Deque<Step> path = new ArrayDeque<>();
+            if (end.step == null) path.add(new Step(centerX(end.box), end.box.minY, centerZ(end.box), false, false));
+            while (end.step != null) {
+                path.addFirst(end.step);
+                if (!end.step.jump && this.straight(this.motion.start, end.box)) break;
+                Node before = end.previous;
+                while (before.previous != null
+                        && !before.step.jump
+                        && !end.step.jump
+                        && this.straight(before.previous.box, end.box)) before = before.previous;
+                end = before;
+            }
+            return path;
+        }
+
+        // null = more work, empty = unreachable. Only the waypoints survive the search.
+        public Deque<Step> plan(int budget) {
+            Box start = this.motion.start;
+            if (this.checked == 0) {
+                double distance = this.distance(start);
+                double scale = this.radius < 1 ? 1 : Math.max(0, 1 - (this.radius - .15) / Math.max(distance, .01));
+                Box end =
+                        start.moved((this.goal.x - centerX(start)) * scale, 0, (this.goal.z - centerZ(start)) * scale);
+                if (this.radius < 1 && start.minY - this.goal.y == .5) end = end.moved(0, -.5, 0);
+                if (this.reached(end) && this.straight(start, end)) {
+                    Deque<Step> direct = new ArrayDeque<>();
+                    direct.add(new Step(centerX(end), end.minY, centerZ(end), false, false));
+                    return direct;
+                }
+                this.costs = new HashMap<>();
+                this.open = new PriorityQueue<>(CHEAPEST);
+                this.add(0, 0, start, null, false, 0);
+            }
+            while (!this.open.isEmpty() && this.checked < 384) {
+                if (budget-- == 0) return null;
+                this.checked++;
+                Node from = this.open.remove();
+                double cost = this.costs.get(cell(from.x, from.z, from.box));
+                if (from.cost > cost + this.distance(from.box) + EPSILON) continue;
+                if (this.reached(from.box)) return this.waypoints(from);
+                for (int[] direction : DIRECTIONS) {
+                    int x = from.x + direction[0], z = from.z + direction[1];
+                    if (Math.abs(x) > 24 || Math.abs(z) > 24) continue;
+                    double dx = Math.floor(centerX(start)) + .5 + x - centerX(from.box);
+                    double dz = Math.floor(centerZ(start)) + .5 + z - centerZ(from.box);
+                    Box to = this.motion.landing(from.box, dx, dz, null);
+                    if (to == null) continue;
+                    boolean jump = to.minY > from.box.minY + this.motion.player.stepHeight + EPSILON;
+                    double next = cost + Math.hypot(dx, dz) + (jump ? 1.6 : 0);
+                    if (next >= this.costs.getOrDefault(cell(x, z, to), Double.POSITIVE_INFINITY)) continue;
+                    if (direction[0] * direction[1] != 0) {
+                        if (!this.straight(from.box, to)) continue;
+                    } else if (jump) {
+                        // A single adjacent riser needs headroom over both footprints, not a gap jump.
+                        if (!this.motion.clear(from.box.expanded(0, 1.26, 0), null)
+                                || !this.motion.clear(to.expanded(0, 1.26 + from.box.minY - to.minY, 0), null))
+                            continue;
+                    } else if (!this.motion.walkable(from.box, to, dx, dz, null)) continue;
+                    this.add(x, z, to, from, jump, next);
+                }
+            }
+            return new ArrayDeque<>();
+        }
+    }
+
+    public static boolean supported(double x, double z) {
+        return supported(x, z, .1);
+    }
+
+    public static boolean supported(double x, double z, double depth) {
+        Minecraft mc = Minecraft.getInstance();
+        double y = mc.player.y;
+        Box floor = new Box(x - .04, y - depth, z - .04, x + .04, y, z + .04);
+        return !mc.world.getCollisions(mc.player, floor).isEmpty();
+    }
+
+    /** Project the remaining distance after coasting onto the eight ordinary movement key combinations. */
+    public static int steer(double x, double z, float yaw) {
+        LocalClientPlayerEntity p = Minecraft.getInstance().player;
+        double dx = x - p.x - 2.2 * p.velocityX, dz = z - p.z - 2.2 * p.velocityZ;
+        if (dx * dx + dz * dz < .0121) return 0;
+        double angle = Math.toRadians(yaw), sin = Math.sin(angle), cos = Math.cos(angle);
+        double forward = dz * cos - dx * sin, left = dx * cos + dz * sin;
+        int keys = Math.abs(forward) > .4142 * Math.abs(left) ? (forward > 0 ? FORWARD : BACK) : 0;
+        if (Math.abs(left) > .4142 * Math.abs(forward)) keys |= left > 0 ? LEFT : RIGHT;
+        return keys;
     }
 
     private Box landing(Box from, double dx, double dz, Box extra) {
@@ -695,6 +850,19 @@ public final class BedDefenseMovement {
             this.z = z;
             this.jump = jump;
             this.hop = hop;
+        }
+
+        public int travelKeys(float yaw, double fromX, double fromZ) {
+            LocalClientPlayerEntity player = Minecraft.getInstance().player;
+            // Aim the feet just ahead on the segment so digital strafing cannot drift toward an edge.
+            double dx = this.x - fromX, dz = this.z - fromZ, length = Math.hypot(dx, dz);
+            double remaining = (this.x - player.x) * dx + (this.z - player.z) * dz;
+            double back = length <= 1 ? 0 : Math.max(0, (remaining - length) / (length * length));
+            double x = this.x - dx * back, z = this.z - dz * back;
+            // A teammate can alter the route while we're in the shop. Check the next stride against live terrain.
+            if (player.onGround && this.y == player.y && !supported(x, z)) return -1;
+            int keys = steer(x, z, yaw);
+            return this.jump && player.onGround && player.y + player.stepHeight < this.y ? keys | JUMP : keys;
         }
     }
 

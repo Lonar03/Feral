@@ -17,6 +17,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -28,17 +29,31 @@ import java.util.Set;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.SlabBlock;
 import net.minecraft.block.state.BlockState;
+import net.minecraft.client.gui.screen.game.inventory.ChestScreen;
 import net.minecraft.client.render.Window;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.living.ArmorStandEntity;
+import net.minecraft.entity.living.mob.passive.VillagerEntity;
 import net.minecraft.entity.living.player.PlayerEntity;
+import net.minecraft.inventory.menu.ChestMenu;
 import net.minecraft.item.BlockItem;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.nbt.NbtList;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.BlocksUpdateS2CPacket;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
 import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
 import pool.party.feral.Feral;
 import pool.party.feral.FeralFiles;
 import pool.party.feral.clickgui.BedDefensePopup;
@@ -46,9 +61,12 @@ import pool.party.feral.clickgui.PresetOwner;
 import pool.party.feral.event.KeyEvent;
 import pool.party.feral.event.PreUpdateEvent;
 import pool.party.feral.event.ReceivePacketEvent;
+import pool.party.feral.helper.LocrawHelper;
+import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.combat.KillAura;
+import pool.party.feral.module.impl.minigames.BedWars;
 import pool.party.feral.module.setting.Setting;
 import pool.party.feral.module.setting.impl.ButtonSetting;
 import pool.party.feral.module.setting.impl.DescriptionSetting;
@@ -68,6 +86,7 @@ import pool.party.feral.platform.ornithe.ForgeEvents.WorldEvent;
 import pool.party.feral.utility.BedDefenseMovement;
 import pool.party.feral.utility.BuilderPlacer;
 import pool.party.feral.utility.RenderUtils;
+import pool.party.feral.utility.RotationUtils;
 import pool.party.feral.utility.SharedBlockHighlightCache;
 import pool.party.feral.utility.Utils;
 
@@ -246,6 +265,15 @@ public class BedDefense extends Module implements PresetOwner {
         }
     };
     private final ButtonSetting statusHud = new ButtonSetting("Status HUD", true);
+    private final SliderSetting autoStart = new SliderSetting("AutoStart", 0, new String[] {"Off"}) {
+        @Override
+        public void loadProfile(JsonObject data) {
+            this.setValue(0);
+            super.loadProfile(data);
+        }
+    };
+    private AutoStart opening;
+    private long countdownUntil;
     private final GroupSetting defenses = new GroupSetting("Defenses");
     private final StringListSetting priority = new StringListSetting("Defense priority", "", Integer.MAX_VALUE) {
         @Override
@@ -285,6 +313,7 @@ public class BedDefense extends Module implements PresetOwner {
         this.registerSetting(new DescriptionSetting("Covers your bed (Adjust)"));
         this.registerSetting(this.buildBind);
         this.registerSetting(this.hold);
+        this.registerSetting(this.autoStart);
         this.registerSetting(this.waitToPlace = new SliderSetting("Wait to place", " ticks", 0.0, 0.0, 3.0, 1.0));
         this.registerSetting(
                 this.smoothing = new SliderSetting("Smoothing", "%", 25.0, 0.0, 95.0, 1.0) {
@@ -310,6 +339,78 @@ public class BedDefense extends Module implements PresetOwner {
         this.registerSetting(this.priority);
         builtInPresets().forEach(this::registerPreset);
         loadCustomPresets().forEach(this::registerPreset);
+        this.refreshAutoStart();
+    }
+
+    private void refreshAutoStart() {
+        List<String> names = new ArrayList<>();
+        names.add("Off");
+        for (Preset preset : this.presets) {
+            if (preset.placements.stream().allMatch(p -> Supply.of(Block.byId(p.blockId)) != null))
+                names.add(preset.name);
+        }
+        this.autoStart.setOptions(names.toArray(new String[0]));
+    }
+
+    public void onGameStart(boolean countdown) {
+        if (!this.isEnabled() || this.autoStart.is(0)) return;
+        // The game announcement confirms the countdown. Never restart a manually cancelled opening.
+        long now = System.currentTimeMillis();
+        if (now < this.countdownUntil) {
+            if (!countdown && this.opening != null && this.opening.phase == AutoStart.Phase.SPAWN) {
+                this.opening.announced = true;
+                this.opening.ticks = 0;
+            }
+            return;
+        }
+        if (countdown) {
+            if (Utils.getBedwarsStatus() != 1) return;
+            this.countdownUntil = now + 5000;
+        }
+        if (this.opening != null
+                || this.recording != null
+                || this.buildActive
+                || !Utils.nullCheck()
+                || !Utils.tabbedIn()
+                || isMovementKeyDown()
+                || Utils.isBindDown(mc.options.forwardKey)
+                || Utils.isBindDown(mc.options.backKey)
+                || Utils.isBindDown(mc.options.leftKey)
+                || Utils.isBindDown(mc.options.rightKey)
+                || Utils.isBindDown(mc.options.jumpKey)
+                || Utils.isBindDown(mc.options.sprintKey)
+                || Utils.isBindDown(mc.options.attackKey)
+                || Utils.isBindDown(mc.options.useKey)
+                || Utils.isBedwarsPracticeOrReplay()) return;
+        String selected = this.autoStart.getSelectedOption();
+        for (Preset preset : this.presets) {
+            if (!preset.name.equals(selected)) continue;
+            this.buildWorld = mc.world;
+            this.opening = new AutoStart(preset);
+            this.opening.announced = !countdown;
+            if (countdown) this.opening.ticks = -20;
+            return;
+        }
+    }
+
+    public static void onRawMouse() {
+        BedDefense module = ModuleManager.bedDefense;
+        if (module != null
+                && module.opening != null
+                && (Mouse.getEventDX() != 0
+                        || Mouse.getEventDY() != 0
+                        || Mouse.getEventDWheel() != 0
+                        || Mouse.getEventButtonState())) cancelAutoStart();
+    }
+
+    public static void cancelAutoStart() {
+        BedDefense module = ModuleManager.bedDefense;
+        if (module == null || module.opening == null) return;
+        if (module.buildActive) module.resetBuild(false);
+        else {
+            module.movementKeys = 0;
+            module.opening = null;
+        }
     }
 
     @Override
@@ -323,7 +424,7 @@ public class BedDefense extends Module implements PresetOwner {
         this.buildWorld = mc.world;
         this.buildKeyWasDown = this.isBuildKeyDown(this.lastBuildKey);
         this.buildWheelPressed = false;
-        this.resetBuild(this.lastBuildKey == 0);
+        this.resetBuild(this.lastBuildKey == 0 && this.autoStart.is(0));
     }
 
     @Override
@@ -334,6 +435,7 @@ public class BedDefense extends Module implements PresetOwner {
 
     @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
+        this.countdownUntil = 0;
         this.buildWorld = null;
         this.resetBuild(false);
     }
@@ -351,6 +453,7 @@ public class BedDefense extends Module implements PresetOwner {
             this.placer.current = null;
         }
         this.buildActive = active;
+        this.opening = null;
         this.watched = null;
         this.pending = null;
         Arrays.fill(this.future, null);
@@ -366,7 +469,7 @@ public class BedDefense extends Module implements PresetOwner {
     }
 
     private void stopBuild() {
-        if (this.buildBind.getKey() == 0) {
+        if (this.opening == null && this.buildBind.getKey() == 0) {
             this.disable();
         } else {
             this.resetBuild(false, true);
@@ -383,7 +486,7 @@ public class BedDefense extends Module implements PresetOwner {
             this.lastBuildKey = key;
             this.buildWorld = mc.world;
             this.buildKeyWasDown = down;
-            this.resetBuild(key == 0);
+            this.resetBuild(key == 0 && this.autoStart.is(0));
             pressed = false;
         }
         if (key != 0) {
@@ -424,8 +527,23 @@ public class BedDefense extends Module implements PresetOwner {
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void onPreUpdate(PreUpdateEvent e) {
+        if (this.opening != null) {
+            if (this.buildWorld != mc.world || !this.opening.canContinue()) {
+                this.resetBuild(false);
+                return;
+            }
+            if (!this.buildActive) {
+                this.movementKeys = this.opening.tick();
+                if (this.movementKeys == AutoStart.STOP) this.resetBuild(false);
+                else if (this.movementKeys == AutoStart.BUILD) {
+                    this.movementKeys = 0;
+                    this.buildActive = true;
+                }
+                return;
+            }
+        }
         if (!Utils.nullCheck()) return;
-        boolean running = this.finishing || this.updateBuildBind();
+        boolean running = this.opening != null || this.finishing || this.updateBuildBind();
         if (!this.buildActive) return;
         boolean manual = this.manualInteraction;
         this.manualInteraction = false;
@@ -562,7 +680,7 @@ public class BedDefense extends Module implements PresetOwner {
     private boolean startPlan() {
         long now = System.currentTimeMillis();
         if (now < this.nextSearch) return false;
-        BlockPos bed = this.findBed();
+        BlockPos bed = this.opening == null ? this.findBed() : this.opening.bed;
         if (bed == null) {
             this.nextSearch = now + 100L;
             return false;
@@ -669,7 +787,7 @@ public class BedDefense extends Module implements PresetOwner {
         int materialCount = -1;
         presets:
         for (Preset preset : this.orderedPresets()) {
-            if (!this.isEnabled(preset)) continue;
+            if (this.opening == null ? !this.isEnabled(preset) : preset != this.opening.preset) continue;
             if (materialCount < 0) materialCount = this.countMaterials();
             System.arraycopy(this.available, 0, this.remaining, 0, materialCount);
             positions.clear();
@@ -698,21 +816,22 @@ public class BedDefense extends Module implements PresetOwner {
     }
 
     public int movementKeys() {
+        if (this.opening != null && !this.buildActive && !Utils.isLocalPlayerSubUpdate()) this.opening.applyTurn();
         if (this.movementKeys != 0
                 && this.isEnabled()
-                && this.buildActive
+                && (this.buildActive || this.opening != null)
                 && this.recording == null
                 && !Utils.isLocalPlayerSubUpdate()
                 && Utils.nullCheck()
                 && this.canSteer()) {
-            this.navigator.applied(this.movementKeys, mc.player);
+            if (this.buildActive) this.navigator.applied(this.movementKeys, mc.player);
             return this.movementKeys;
         }
         return 0;
     }
 
     private boolean canSteer() {
-        return this.optimizeMovement.isToggled()
+        return (this.opening != null || this.optimizeMovement.isToggled())
                 && mc.screen == null
                 && !isMovementKeyDown()
                 && mc.player.vehicle == null
@@ -941,6 +1060,9 @@ public class BedDefense extends Module implements PresetOwner {
             order.set(position, renamed);
         }
         this.savePriority(order);
+        boolean selected = preset.name.equals(this.autoStart.getSelectedOption());
+        this.refreshAutoStart();
+        if (selected && name != null) this.autoStart.setSelectedOption(name);
         Setting.reloadModuleRows(this);
         return null;
     }
@@ -976,9 +1098,438 @@ public class BedDefense extends Module implements PresetOwner {
             return WRITE_PRESET_ERROR;
         }
         this.registerPreset(preset, enabled);
+        this.refreshAutoStart();
         markProfileChanged();
         Setting.reloadModuleRows(this);
         return null;
+    }
+
+    // ---------------------------------------------------------------- AutoStart
+    private enum Supply {
+        SWORD(null, 1, 10),
+        WOOL(BlockType.WOOL, 16, 4),
+        END_STONE(BlockType.END_STONE, 12, 24),
+        WOOD(BlockType.WOOD, 16, 4),
+        GLASS(BlockType.GLASS, 4, 12),
+        CLAY(BlockType.CLAY, 16, 12),
+        LADDER(null, 8, 4);
+
+        static final Supply[] ALL = values();
+        final BlockType type;
+        final int amount, cost;
+
+        Supply(BlockType type, int amount, int cost) {
+            this.type = type;
+            this.amount = amount;
+            this.cost = cost;
+        }
+
+        static Supply of(Block block) {
+            if (block == Blocks.LADDER) return LADDER;
+            for (Supply s : ALL) if (s.type != null && s.type.blocks.contains(block)) return s;
+            return null;
+        }
+
+        static Supply of(ItemStack stack) {
+            if (stack == null || stack.size <= 0) return null;
+            Item item = stack.getItem();
+            if (item == Items.STONE_SWORD) return SWORD;
+            return item instanceof BlockItem ? of(((BlockItem) item).getBlock()) : null;
+        }
+
+        boolean matchesPrice(ItemStack icon) {
+            NbtCompound display = icon.getNbt("display", false);
+            if (display == null) return false;
+            NbtList lore = display.getList("Lore", 8);
+            String price = "Cost: " + this.cost + (this == WOOD ? " Gold" : " Iron");
+            for (int i = 0; i < lore.size(); i++) {
+                if (price.equalsIgnoreCase(Utils.stripString(lore.getString(i)).trim())) return true;
+            }
+            return false;
+        }
+    }
+
+    private static final class AutoStart {
+        static final int STOP = -1, BUILD = -2;
+
+        private enum Phase {
+            SPAWN,
+            GENERATOR,
+            COLLECT,
+            SHOP,
+            MENU,
+            BED,
+            DEFEND
+        }
+
+        final Preset preset;
+        final int[] need = new int[Supply.ALL.length], stock = new int[Supply.ALL.length];
+        Phase phase = Phase.SPAWN;
+        boolean announced;
+        BlockPos bed, spawn;
+        Entity keeper;
+        Vec3d target, home, side;
+        BedDefenseMovement.Route search;
+        Deque<BedDefenseMovement.Step> path;
+        int ticks, limit = 60, stalled, nextClick, before, stagedSlot = -1;
+        double fromX, fromZ, best;
+        float turnYaw = Float.NaN, turnPitch, yawSpeed;
+        Supply purchase;
+        String tab;
+
+        AutoStart(Preset preset) {
+            this.preset = preset;
+            this.need[Supply.SWORD.ordinal()] = 1;
+            this.need[Supply.WOOL.ordinal()] = 10;
+            for (Placement p : preset.placements)
+                this.need[Supply.of(Block.byId(p.blockId)).ordinal()]++;
+        }
+
+        private static int stop(String reason) {
+            Utils.sendMessage("&7[AutoStart] &c" + reason);
+            return STOP;
+        }
+
+        private int enter(Phase phase, int limit) {
+            this.phase = phase;
+            this.limit = limit;
+            this.ticks = 0;
+            this.yawSpeed = 0;
+            if (phase != Phase.SHOP && phase != Phase.BED) {
+                this.target = null;
+                this.search = null;
+                this.path = null;
+            }
+            return phase == Phase.DEFEND ? BUILD : 0;
+        }
+
+        boolean canContinue() {
+            return ++this.ticks <= this.limit
+                    && (this.phase == Phase.SPAWN ? Utils.nullCheck() : LocrawHelper.canPlay())
+                    && mc.player.vehicle == null
+                    && !mc.player.isInWater()
+                    && (mc.screen == null ? mc.focused : this.phase == Phase.MENU)
+                    && (this.bed == null || mc.world.getBlockState(this.bed).getBlock() == Blocks.BED);
+        }
+
+        int tick() {
+            switch (this.phase) {
+                case SPAWN:
+                    if (this.ticks < -10 || !LocrawHelper.canPlay()) return 0;
+                    if (this.ticks < 1
+                            || !mc.player.onGround
+                            || this.ticks % 3 != 1
+                            || !this.announced && Utils.getBedwarsStatus() != 2) return this.back();
+                    // The sidebar can change before the server moves us out of the waiting room.
+                    if (this.spawn == null || this.spawn.squaredDistanceTo(mc.player.x, mc.player.y, mc.player.z) > 16)
+                        this.spawn = new BlockPos(mc.player);
+                    Vec3d center = BedWars.findOwnBedCenter(this.spawn);
+                    if (center == null) return this.back();
+                    this.bed = new BlockPos(center.x, center.y, center.z);
+                    if (this.funded()) return this.enter(Phase.SHOP, 180);
+                    this.enter(Phase.GENERATOR, 160);
+                    this.target = generatorFloor(this.spawn);
+                // Fall through: move on the first spawn tick, before any ingots appear.
+                case GENERATOR:
+                    if (this.target == null) {
+                        Entity drop = this.ticks % 3 == 0 ? this.nearest(true) : null;
+                        if (drop == null) return this.back();
+                        this.target = new Vec3d(drop.x, drop.y, drop.z);
+                    }
+                    return this.travel(.8, 32);
+                case COLLECT:
+                    if (this.ticks < 6) return 0;
+                    if (this.ticks == 6) this.home = new Vec3d(mc.player.x, mc.player.y, mc.player.z);
+                    if (this.side == null && this.ticks % 4 == 2 && this.funded()) return this.enter(Phase.SHOP, 180);
+                    if (this.path == null && this.findShop()) this.travel(2.55, 4);
+                    return this.sidestep();
+                case SHOP:
+                    if (!this.findShop()) return 0;
+                    if (mc.crosshairTarget != null
+                            && mc.crosshairTarget.entity == this.keeper
+                            && mc.player.squaredDistanceTo(this.keeper) <= 9
+                            && mc.player.onGround
+                            && ((IAccessorMinecraft) mc).getRightClickDelayTimer() == 0) {
+                        this.enter(Phase.MENU, 60);
+                        this.target = new Vec3d(this.bed.getX() + .5, this.bed.getY() + .65, this.bed.getZ() + .5);
+                        this.keeper = null;
+                        ((IAccessorMinecraft) mc).callRightClickMouse();
+                        return 0;
+                    }
+                    return this.travel(2.55, 32);
+                case MENU:
+                    if (this.ticks >= 5 && this.path == null) this.travel(2.45, 6);
+                    return this.shop();
+                case BED:
+                    return this.travel(2.45, 32);
+                default:
+                    return STOP;
+            }
+        }
+
+        private int back() {
+            if (this.ticks > 10 || mc.player.collidingHorizontally) return 0;
+            double yaw = Math.toRadians(mc.player.yaw);
+            return BedDefenseMovement.supported(mc.player.x + Math.sin(yaw) * .8, mc.player.z - Math.cos(yaw) * .8, .6)
+                    ? BedDefenseMovement.BACK
+                    : 0;
+        }
+
+        // One 13 x 13 scan behind spawn. Each bit is a bottom slab half a block below our feet.
+        private static Vec3d generatorFloor(BlockPos spawn) {
+            Direction back = mc.player.getHorizontalFacing().getOpposite();
+            int dx = back.getOffsetX(), dz = back.getOffsetZ();
+            int x = spawn.getX(), y = spawn.getY() - 1, z = spawn.getZ();
+            BlockPos.Mutable pos = new BlockPos.Mutable();
+            int[] rows = new int[13];
+            Vec3d best = null;
+            double score = Double.MAX_VALUE;
+            for (int d = 0; d < rows.length; d++) {
+                for (int s = -6; s <= 6; s++) {
+                    BlockState state = mc.world.getBlockState(pos.set(x + d * dx - s * dz, y, z + d * dz + s * dx));
+                    if (state.getBlock() instanceof SlabBlock
+                            && !((SlabBlock) state.getBlock()).isDouble()
+                            && state.get(SlabBlock.HALF) == SlabBlock.Half.BOTTOM) rows[d] |= 1 << (s + 6);
+                }
+                int mask = rows[d];
+                for (int first = d - 1; first >= 0 && (mask &= rows[first]) != 0; first--) {
+                    int height = d - first + 1;
+                    for (int bits = mask; bits != 0; ) {
+                        int left = Integer.numberOfTrailingZeros(bits);
+                        int width = Integer.numberOfTrailingZeros(~(bits >>> left));
+                        bits &= bits + (1 << left);
+                        if (width < 2 || width * height < 6) continue;
+                        double side = left - 6 + (width - 1) * .5, depth = (d + first) * .5;
+                        double rank = first + Math.abs(side) - .1 * width * height;
+                        if (rank >= score) continue;
+                        score = rank;
+                        best = new Vec3d(x + .5 + depth * dx - side * dz, y + .5, z + .5 + depth * dz + side * dx);
+                    }
+                }
+            }
+            return best;
+        }
+
+        private boolean findShop() {
+            if (this.keeper == null || this.keeper.removed) {
+                if (this.ticks % 8 != 1) return false;
+                this.keeper = this.nearest(false);
+                this.path = null;
+                this.search = null;
+                if (this.keeper == null) return false;
+                this.target = new Vec3d(this.keeper.x, this.keeper.y + this.keeper.height * .68, this.keeper.z);
+            }
+            return true;
+        }
+
+        private int travel(double radius, int budget) {
+            if (this.path == null) {
+                if (this.search == null) this.search = new BedDefenseMovement.Route(this.target, radius);
+                this.path = this.search.plan(budget);
+                if (this.path == null) return 0;
+                this.search = null;
+                this.fromX = mc.player.x;
+                this.fromZ = mc.player.z;
+                this.best = Double.POSITIVE_INFINITY;
+                this.stalled = 0;
+            }
+            if (this.phase == Phase.COLLECT || this.phase == Phase.MENU) return 0;
+            if (this.path.isEmpty()) return stop("No safe route.");
+            if (this.phase != Phase.GENERATOR) this.look();
+            BedDefenseMovement.Step next = this.path.peek();
+            double distance = Math.hypot(next.x - mc.player.x, next.z - mc.player.z);
+            if (mc.player.onGround && distance < .27 && Math.abs(mc.player.y - next.y) < .6) {
+                if (this.path.size() == 1) {
+                    if (this.phase == Phase.GENERATOR) return this.enter(Phase.COLLECT, 3600);
+                    if (this.phase == Phase.BED) return this.enter(Phase.DEFEND, 1800);
+                    return 0;
+                }
+                this.path.remove();
+                this.fromX = next.x;
+                this.fromZ = next.z;
+                next = this.path.peek();
+                this.best = Double.POSITIVE_INFINITY;
+                this.stalled = 0;
+            } else if (distance < this.best - .02) {
+                this.best = distance;
+                this.stalled = 0;
+            } else if (mc.player.onGround && ++this.stalled > 6) {
+                this.path = null;
+                return 0;
+            }
+            int keys =
+                    next.travelKeys(Float.isNaN(this.turnYaw) ? mc.player.yaw : this.turnYaw, this.fromX, this.fromZ);
+            if (keys < 0) this.path = null;
+            return Math.max(keys, 0);
+        }
+
+        // Briefly cross a block boundary, alternating sides, with the view left alone.
+        private int sidestep() {
+            int tick = this.ticks % 200;
+            if (tick == 0) {
+                double yaw = Math.toRadians(mc.player.yaw);
+                double dx = Math.cos(yaw), dz = Math.sin(yaw);
+                int sign = this.ticks % 400 == 0 ? -1 : 1;
+                Box body = mc.player.getShape();
+                for (int i = 0; i < 2; i++, sign = -sign) {
+                    double x = sign * dx, z = sign * dz;
+                    Box lane = body.expanded(x, 0, z);
+                    if (!mc.world.getCollisions(mc.player, lane).isEmpty()
+                            || !BedDefenseMovement.supported(mc.player.x + x, mc.player.z + z)) continue;
+                    this.side = new Vec3d(this.home.x + x, this.home.y, this.home.z + z);
+                    break;
+                }
+            }
+            if (this.side == null) return 0;
+            if (tick >= 7
+                    || Math.floor(mc.player.x) != Math.floor(this.home.x)
+                    || Math.floor(mc.player.z) != Math.floor(this.home.z)) this.side = this.home;
+            int keys = BedDefenseMovement.steer(this.side.x, this.side.z, mc.player.yaw);
+            if (tick >= 18 || this.side == this.home && keys == 0) this.side = null;
+            return keys;
+        }
+
+        private void look() {
+            float[] aim = RotationUtils.getRotationsToPoint(
+                    this.target.x, this.target.y, this.target.z, mc.player.yaw, mc.player.pitch, 0);
+            float delta = aim[0] - mc.player.yaw;
+            this.yawSpeed = Math.min(12, this.yawSpeed + 2);
+            this.turnYaw = mc.player.yaw + Math.copySign(Math.min(this.yawSpeed, Math.abs(delta) * .28F), delta);
+            this.turnPitch = mc.player.pitch + Math.max(-6, Math.min(6, (aim[1] - mc.player.pitch) * .24F));
+        }
+
+        void applyTurn() {
+            if (Float.isNaN(this.turnYaw)) return;
+            mc.player.yaw = this.turnYaw;
+            mc.player.pitch = this.turnPitch;
+            this.turnYaw = Float.NaN;
+        }
+
+        private Entity nearest(boolean generator) {
+            Entity best = null;
+            double distance = generator ? 144 : 324;
+            for (Entity e : mc.world.entities) {
+                if (e.removed || (generator ? !(e instanceof ItemEntity) : !(e instanceof ArmorStandEntity))) continue;
+                double d = generator ? this.spawn.squaredDistanceTo(e.x, e.y, e.z) : mc.player.squaredDistanceTo(e);
+                if (d >= distance || Math.abs(e.y - mc.player.y) > (generator ? 2 : 5)) continue;
+                if (generator) {
+                    Item item = ((ItemEntity) e).getItem().getItem();
+                    if (item != Items.IRON_INGOT && item != Items.GOLD_INGOT) continue;
+                    best = e;
+                } else {
+                    String name = Utils.stripString(e.getCustomName()).trim();
+                    if (!name.equalsIgnoreCase("ITEM SHOP")
+                            && !name.equalsIgnoreCase("SHOP KEEPER")
+                            && !name.equalsIgnoreCase("SHOPKEEPER")) continue;
+                    Entity npc = below(e);
+                    if (npc == null) continue;
+                    best = npc;
+                }
+                distance = d;
+            }
+            return best;
+        }
+
+        private static Entity below(Entity label) {
+            Entity best = null;
+            double nearest = .64;
+            for (Entity e : mc.world.entities) {
+                if (e == mc.player || e.removed || e.y > label.y + .5 || label.y - e.y > 4) continue;
+                double dx = e.x - label.x, dz = e.z - label.z, d = dx * dx + dz * dz;
+                if (d >= nearest) continue;
+                if (!(e instanceof VillagerEntity)
+                        && (!(e instanceof PlayerEntity) || Utils.isInTabList((PlayerEntity) e))) continue;
+                nearest = d;
+                best = e;
+            }
+            return best;
+        }
+
+        private int batches(Supply s) {
+            int missing = this.need[s.ordinal()] - this.stock[s.ordinal()];
+            return missing <= 0 ? 0 : (missing + s.amount - 1) / s.amount;
+        }
+
+        private boolean funded() {
+            Arrays.fill(this.stock, 0);
+            int iron = 0, gold = 0;
+            for (int i = 0; i < 36; i++) {
+                ItemStack stack = mc.player.inventory.getItem(i);
+                if (stack == null || stack.size <= 0) continue;
+                if (stack.getItem() == Items.IRON_INGOT) iron += stack.size;
+                else if (stack.getItem() == Items.GOLD_INGOT) gold += stack.size;
+                else {
+                    Supply s = Supply.of(stack);
+                    if (s != null) this.stock[s.ordinal()] += stack.size;
+                }
+            }
+            for (Supply s : Supply.ALL) if (s != Supply.WOOD) iron -= this.batches(s) * s.cost;
+            return iron >= 0 && this.batches(Supply.WOOD) * Supply.WOOD.cost <= gold;
+        }
+
+        private int shop() {
+            if (this.ticks < this.nextClick) return 0;
+            if (mc.screen == null) return this.nextClick == 0 || this.tab != null ? 0 : STOP;
+            if (!(mc.screen instanceof ChestScreen)
+                    || !(mc.player.menu instanceof ChestMenu)
+                    || ((ChestScreen) mc.screen).menu != mc.player.menu) return STOP;
+            ChestMenu menu = (ChestMenu) mc.player.menu;
+            String title = Utils.stripString(menu.getChest().getDisplayName().getString())
+                    .trim();
+            if (!title.equals("Quick Buy") && !title.equals("Blocks") && !title.equals("Melee")) return STOP;
+            if ((this.tab != null && !this.tab.equals(title)) || mc.player.inventory.getCursorItem() != null) return 0;
+            if (this.stagedSlot >= 0 && mc.player.inventory.getItem(this.stagedSlot) == null) return 0;
+            this.tab = null;
+            boolean funded = this.funded();
+            if (this.purchase != null && this.stock[this.purchase.ordinal()] <= this.before) return 0;
+            this.purchase = null;
+            if (!funded) return stop("Insufficient resources.");
+            int size = menu.getChest().getSize();
+            for (Supply s : Supply.ALL) {
+                if (this.batches(s) == 0) continue;
+                for (int i = 9; i < size; i++) {
+                    ItemStack icon = menu.getChest().getItem(i);
+                    if (Supply.of(icon) != s) continue;
+                    if (!s.matchesPrice(icon)) return stop("Unrecognized shop price.");
+                    this.purchase = s;
+                    this.before = this.stock[s.ordinal()];
+                    return this.click(menu, i, 0, 0);
+                }
+                String category = s == Supply.SWORD ? "Melee" : "Blocks";
+                if (title.equals(category)) return 0;
+                for (int i = 0; i < Math.min(9, size); i++) {
+                    ItemStack icon = menu.getChest().getItem(i);
+                    if (icon == null
+                            || !category.equals(
+                                    Utils.stripString(icon.getHoverName()).trim())) continue;
+                    this.tab = category;
+                    return this.click(menu, i, 0, 0);
+                }
+                return 0;
+            }
+            // Move only the building stacks missing from the hotbar.
+            Arrays.fill(this.stock, 0);
+            for (int i = 0; i < 36; i++) {
+                ItemStack stack = mc.player.inventory.getItem(i);
+                Supply s = Supply.of(stack);
+                if (s == null || s == Supply.SWORD) continue;
+                if (i < 9) this.stock[s.ordinal()] += stack.size;
+                else if (this.stock[s.ordinal()] < this.need[s.ordinal()] - (s == Supply.WOOL ? 10 : 0)) {
+                    this.stagedSlot = Utils.findHotbarSlot(item -> item == null);
+                    if (this.stagedSlot < 0) return stop("No free hotbar slot.");
+                    return this.click(menu, size + i - 9, this.stagedSlot, 2);
+                }
+            }
+            mc.player.closeMenu();
+            return this.enter(Phase.BED, 200);
+        }
+
+        private int click(ChestMenu menu, int slot, int button, int mode) {
+            this.nextClick = this.ticks + 4;
+            this.limit = Math.min(400, this.ticks + 60);
+            mc.interactionManager.clickSlot(menu.networkId, slot, button, mode, mc.player);
+            return 0;
+        }
     }
 
     // ---------------------------------------------------------------- recorder and HUD
@@ -1010,7 +1561,7 @@ public class BedDefense extends Module implements PresetOwner {
         if (this.recording == null) return;
         MinecraftForge.EVENT_BUS.unregister(this.recording);
         this.recording = null;
-        if (this.isEnabled() && this.buildBind.getKey() == 0) this.resetBuild(true);
+        if (this.isEnabled() && this.buildBind.getKey() == 0 && this.autoStart.is(0)) this.resetBuild(true);
     }
 
     public void recordPlacedBlock(World world, PlayerEntity player, BlockPos pos, Block block) {

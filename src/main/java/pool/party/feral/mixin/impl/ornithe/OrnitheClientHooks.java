@@ -17,6 +17,7 @@ import net.minecraft.network.packet.s2c.play.ChatMessageS2CPacket;
 import net.minecraft.text.Text;
 import net.minecraft.world.HitResult;
 import net.minecraft.world.World;
+import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
@@ -31,6 +32,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.module.ModuleManager;
+import pool.party.feral.module.impl.player.BedDefense;
 import pool.party.feral.module.impl.player.ChestManager;
 import pool.party.feral.platform.ClientPlatform;
 import pool.party.feral.platform.ornithe.ForgeEvents;
@@ -114,9 +116,15 @@ public final class OrnitheClientHooks {
             }
         }
 
+        @Inject(method = "handleGuiKeyBindings", at = @At("HEAD"))
+        private void feral$manualKey(CallbackInfo ci) {
+            if (Keyboard.getEventKeyState()) BedDefense.cancelAutoStart();
+        }
+
         @Redirect(method = "tick", at = @At(value = "INVOKE", target = "Lorg/lwjgl/input/Mouse;next()Z", remap = false))
         private boolean feral$nextMouseEvent() {
             while (Mouse.next()) {
+                BedDefense.onRawMouse();
                 // Real mouse input only (Forge's MouseInputEvent): fake clicks post MouseEvent but never pass here
                 pool.party.feral.helper.KeyInputTracker.onRawMouseInput();
                 if (!ForgeEvents.MinecraftForge.EVENT_BUS.post(new ForgeEvents.MouseEvent())) {
@@ -242,6 +250,7 @@ public final class OrnitheClientHooks {
         @Inject(method = "y()F", at = @At("RETURN"), remap = false, require = 0)
         private void feral$captureHorizontalScroll(CallbackInfoReturnable<Float> cir) {
             if (!Minecraft.IS_MAC || cir.getReturnValue() != 0) return;
+            if (this.x() != 0) BedDefense.cancelAutoStart();
             ChestManager manager = (ChestManager) ModuleManager.getModule(ChestManager.class);
             if (manager != null) manager.captureHorizontalWheel(-this.x());
         }
@@ -253,6 +262,7 @@ public final class OrnitheClientHooks {
                 method = "handleInputs",
                 at = @At(value = "INVOKE", target = "Lnet/minecraft/client/gui/screen/Screen;handleMouse()V"))
         private void feral$screenMouseInput(net.minecraft.client.gui.screen.Screen screen) throws IOException {
+            BedDefense.onRawMouse();
             if (!ForgeEvents.MinecraftForge.EVENT_BUS.post(
                     new ForgeEvents.GuiScreenEvent.MouseInputEvent.Pre(screen))) {
                 screen.handleMouse();

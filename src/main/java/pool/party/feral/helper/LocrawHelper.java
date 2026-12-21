@@ -38,7 +38,7 @@ public class LocrawHelper {
 
     private static String buildMap;
     private static int buildRevision = -1, minBuild, maxBuild, spawnY;
-    private static boolean bedWars, finished, announced, rising, localPractice;
+    private static boolean bedWars, started, finished, announced, rising, localPractice;
     private static double lastY = Double.POSITIVE_INFINITY;
     private static long sampleAt, respawnUntil;
 
@@ -302,8 +302,16 @@ public class LocrawHelper {
         start = start || text.equalsIgnoreCase("Game started!");
         if (start) finished = false;
         if (finished) return;
+        if (!started && text.startsWith("The game starts in 1 second!")) {
+            if (ModuleManager.bedDefense != null) ModuleManager.bedDefense.onGameStart(true);
+            return;
+        }
         if (start || text.startsWith("You have respawned!") || text.startsWith("RESPAWNED")) {
             respawnUntil = 0;
+            if (start && !started) {
+                started = true;
+                if (ModuleManager.bedDefense != null) ModuleManager.bedDefense.onGameStart(false);
+            }
             if (antiVoidEnabled() && spawnY == 0 && sampleAt == 0) sampleAt = System.currentTimeMillis() + 2000;
         } else if (text.startsWith("YOU DIED") || text.startsWith("You will respawn ")) {
             // Fall back to the live player checks if the respawn notice never arrives.
@@ -318,6 +326,7 @@ public class LocrawHelper {
                 || text.startsWith("You are the winner")
                 || text.endsWith(" won the game!")) {
             finished = true;
+            started = false;
             sampleAt = respawnUntil = 0;
         }
     }
@@ -326,7 +335,7 @@ public class LocrawHelper {
         buildMap = null;
         buildRevision = -1;
         minBuild = maxBuild = spawnY = 0;
-        finished = announced = rising = localPractice = false;
+        started = finished = announced = rising = localPractice = false;
         lastY = Double.POSITIVE_INFINITY;
         sampleAt = respawnUntil = 0;
     }
