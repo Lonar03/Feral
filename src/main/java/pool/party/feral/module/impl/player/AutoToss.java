@@ -144,6 +144,24 @@ public class AutoToss extends Module {
         return isEnabled() && tossing;
     }
 
+    boolean tossAfterShop() {
+        if (!isEnabled()
+                || mc.screen != null
+                || mc.player.menu != mc.player.playerMenu
+                || mc.player.inventory.getCursorItem() != null
+                || ModuleManager.automationOwnsInventory()
+                || ModuleManager.antiVoid != null && ModuleManager.antiVoid.saving()
+                || !this.hasTossableItem(false)) return false;
+        this.startToss(false);
+        // tickToss decrements before clicking. Let vanilla finish the inventory-open tick first.
+        this.delayTicks = 2;
+        return true;
+    }
+
+    void cancelToss() {
+        this.tossing = false;
+    }
+
     private void startToss(boolean automatic) {
         if (mc.screen != null && !(mc.screen instanceof SurvivalInventoryScreen)) {
             return;

@@ -32,6 +32,7 @@ import net.minecraft.block.Blocks;
 import net.minecraft.block.SlabBlock;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.client.gui.screen.game.inventory.ChestScreen;
+import net.minecraft.client.gui.screen.game.inventory.SurvivalInventoryScreen;
 import net.minecraft.client.render.Window;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
@@ -407,10 +408,13 @@ public class BedDefense extends Module implements PresetOwner {
         BedDefense module = ModuleManager.bedDefense;
         if (module == null || module.opening == null) return;
         if (module.buildActive) module.resetBuild(false);
-        else {
-            module.movementKeys = 0;
-            module.opening = null;
-        }
+        else module.clearOpening();
+    }
+
+    private void clearOpening() {
+        if (this.opening != null && this.opening.toss != null) this.opening.toss.cancelToss();
+        this.opening = null;
+        this.movementKeys = 0;
     }
 
     @Override
@@ -453,7 +457,7 @@ public class BedDefense extends Module implements PresetOwner {
             this.placer.current = null;
         }
         this.buildActive = active;
-        this.opening = null;
+        this.clearOpening();
         this.watched = null;
         this.pending = null;
         Arrays.fill(this.future, null);
@@ -461,7 +465,6 @@ public class BedDefense extends Module implements PresetOwner {
         this.nextSearch = 0L;
         this.bedCells = null;
         this.nextStep = null;
-        this.movementKeys = 0;
         this.navigator.reset();
         this.waitForClearance = false;
         this.finishing = false;
@@ -1151,6 +1154,7 @@ public class BedDefense extends Module implements PresetOwner {
 
     private static final class AutoStart {
         static final int STOP = -1, BUILD = -2;
+        private static final int TOSS_DELAY_TICKS = 10;
 
         private enum Phase {
             SPAWN,
@@ -1175,6 +1179,7 @@ public class BedDefense extends Module implements PresetOwner {
         double fromX, fromZ, best;
         float turnYaw = Float.NaN, turnPitch, yawSpeed;
         Supply purchase;
+        AutoToss toss;
         String tab;
 
         AutoStart(Preset preset) {
@@ -1204,11 +1209,15 @@ public class BedDefense extends Module implements PresetOwner {
         }
 
         boolean canContinue() {
+            if (this.toss != null && !this.toss.ownsInventory()) this.toss = null;
             return ++this.ticks <= this.limit
                     && (this.phase == Phase.SPAWN ? Utils.nullCheck() : LocrawHelper.canPlay())
                     && mc.player.vehicle == null
                     && !mc.player.isInWater()
-                    && (mc.screen == null ? mc.focused : this.phase == Phase.MENU)
+                    && (mc.screen == null
+                            ? mc.focused
+                            : this.phase == Phase.MENU
+                                    || this.toss != null && mc.screen instanceof SurvivalInventoryScreen)
                     && (this.bed == null || mc.world.getBlockState(this.bed).getBlock() == Blocks.BED);
         }
 
@@ -1261,6 +1270,14 @@ public class BedDefense extends Module implements PresetOwner {
                     if (this.ticks >= 5 && this.path == null) this.travel(2.45, 6);
                     return this.shop();
                 case BED:
+                    // Queue the normal inventory key. Keep the route while vanilla has the inventory open.
+                    if (this.ticks == TOSS_DELAY_TICKS
+                            && ModuleManager.autoToss != null
+                            && ModuleManager.autoToss.tossAfterShop()) this.toss = ModuleManager.autoToss;
+                    if (mc.screen != null) {
+                        this.limit++;
+                        return 0;
+                    }
                     return this.travel(2.45, 32);
                 default:
                     return STOP;
@@ -1341,7 +1358,8 @@ public class BedDefense extends Module implements PresetOwner {
             if (mc.player.onGround && distance < .27 && Math.abs(mc.player.y - next.y) < .6) {
                 if (this.path.size() == 1) {
                     if (this.phase == Phase.GENERATOR) return this.enter(Phase.COLLECT, 3600);
-                    if (this.phase == Phase.BED) return this.enter(Phase.DEFEND, 1800);
+                    if (this.phase == Phase.BED && this.ticks >= TOSS_DELAY_TICKS && this.toss == null)
+                        return this.enter(Phase.DEFEND, 1800);
                     return 0;
                 }
                 this.path.remove();
