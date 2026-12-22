@@ -544,17 +544,13 @@ public final class BuilderPlacer {
                 && block.getMaxZ() - block.getMinZ() == 1.0;
     }
 
-    /** Adjust: hardBlockScore, the hardest full block in the hotbar */
-    public static int hardestSlot() {
+    public static int woolFirstSlot(boolean softestFirst, List<String> blacklist) {
         return Utils.bestHotbarSlot(
-                BuilderPlacer::isFullBlock,
-                stack -> ((BlockItem) stack.getItem()).getBlock().getMiningTime(mc.world, BlockPos.ORIGIN));
-    }
-
-    /** The softest full block in the hotbar, keeps the hard blocks for defending */
-    public static int softestSlot() {
-        return Utils.bestHotbarSlot(
-                BuilderPlacer::isFullBlock,
-                stack -> -((BlockItem) stack.getItem()).getBlock().getMiningTime(mc.world, BlockPos.ORIGIN));
+                stack -> isFullBlock(stack) && !ItemSearchIndex.matches(blacklist, stack), stack -> {
+                    Block block = ((BlockItem) stack.getItem()).getBlock();
+                    if (block == Blocks.WOOL) return Double.POSITIVE_INFINITY;
+                    float hardness = block.getMiningTime(mc.world, BlockPos.ORIGIN);
+                    return softestFirst ? -hardness : hardness;
+                });
     }
 }
