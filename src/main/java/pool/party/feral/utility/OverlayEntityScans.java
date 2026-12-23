@@ -45,10 +45,10 @@ public final class OverlayEntityScans {
             kinds |= Kind.LIVING.bit();
         }
         Module trajectories = ModuleManager.getModule(Trajectories.class);
-        if (trajectories instanceof Trajectories
-                && trajectories.isEnabled()
-                && ((Trajectories) trajectories).showsThrownProjectiles()) {
-            kinds |= Kind.THROWN_PROJECTILES.bit();
+        if (trajectories instanceof Trajectories && trajectories.isEnabled()) {
+            Trajectories paths = (Trajectories) trajectories;
+            if (paths.showsThrownProjectiles()) kinds |= Kind.THROWN_PROJECTILES.bit();
+            if (paths.showsPrimedTnt()) kinds |= Kind.PRIMED_TNT.bit();
         }
         return Integer.bitCount(kinds) > 1 || livingConsumers > 1
                 ? event.entityCandidates(world, kinds, requested)
@@ -59,6 +59,10 @@ public final class OverlayEntityScans {
         // The global Zombies helper uses both buckets on tick END, even outside a Zombies match.
         int kinds = requested.bit() | Kind.LIVING.bit() | Kind.ARMOR_STANDS.bit();
         if (mc.player != null && enabled(TNTTimer.class)) kinds |= Kind.PRIMED_TNT.bit();
+        Module paths = ModuleManager.getModule(Trajectories.class);
+        if (paths instanceof Trajectories && paths.isEnabled() && ((Trajectories) paths).checksPearls()) {
+            kinds |= Kind.THROWN_PROJECTILES.bit();
+        }
         return event.entityCandidates(mc.world, kinds, requested);
     }
 

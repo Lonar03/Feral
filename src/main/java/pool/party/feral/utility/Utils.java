@@ -1946,9 +1946,12 @@ public class Utils implements IMinecraftInstance {
     }
 
     public static int getChroma(long speed, long... delay) {
-        long time = System.currentTimeMillis() + (delay.length > 0 ? delay[0] : 0L);
-        return Color.getHSBColor((float) (time % (15000L / speed)) / (15000.0F / (float) speed), 1.0F, 1.0F)
-                .getRGB();
+        return getChroma(speed, delay.length > 0 ? delay[0] : 0L);
+    }
+
+    public static int getChroma(long speed, long delay) {
+        long time = System.currentTimeMillis() + delay;
+        return Color.HSBtoRGB((float) (time % (15000L / speed)) / (15000.0F / (float) speed), 1.0F, 1.0F);
     }
 
     public static double round(double val, int decimalPlaces) {

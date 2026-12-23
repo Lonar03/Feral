@@ -1,5 +1,7 @@
 package pool.party.feral.utility.shader.effects;
 
+import java.util.HashMap;
+import java.util.Map;
 import org.lwjgl.opengl.GL20;
 
 public class Shader {
@@ -10,6 +12,7 @@ public class Shader {
     public static final String KAWASE_UP =
             "#version 120\n\nuniform sampler2D inTexture, textureToCheck;\nuniform vec2 halfpixel, offset, iResolution;\nuniform int check;\n\nvoid main() {\n    vec2 uv = gl_FragCoord.xy / iResolution;\n    vec4 sum = texture2D(inTexture, uv + vec2(-halfpixel.x * 2.0, 0.0) * offset);\n    sum += texture2D(inTexture, uv + vec2(-halfpixel.x, halfpixel.y) * offset) * 2.0;\n    sum += texture2D(inTexture, uv + vec2(0.0, halfpixel.y * 2.0) * offset);\n    sum += texture2D(inTexture, uv + vec2(halfpixel.x, halfpixel.y) * offset) * 2.0;\n    sum += texture2D(inTexture, uv + vec2(halfpixel.x * 2.0, 0.0) * offset);\n    sum += texture2D(inTexture, uv + vec2(halfpixel.x, -halfpixel.y) * offset) * 2.0;\n    sum += texture2D(inTexture, uv + vec2(0.0, -halfpixel.y * 2.0) * offset);\n    sum += texture2D(inTexture, uv + vec2(-halfpixel.x, -halfpixel.y) * offset) * 2.0;\n    vec4 average = sum / 12.0;\n    gl_FragColor = vec4(average.rgb, mix(1.0, texture2D(textureToCheck, gl_TexCoord[0].st).a, check));\n}";
     public int program;
+    private final Map<String, Integer> uniforms = new HashMap<>();
 
     public Shader(String fragment) {
         this(
@@ -49,8 +52,21 @@ public class Shader {
         GL20.glUseProgram(0);
     }
 
+    private int uniform(String name) {
+        Integer location = this.uniforms.get(name);
+        if (location == null) {
+            location = GL20.glGetUniformLocation(this.program, name);
+            this.uniforms.put(name, location);
+        }
+        return location;
+    }
+
+    public void uniformf(String name, float x, float y) {
+        GL20.glUniform2f(this.uniform(name), x, y);
+    }
+
     public void uniformf(String name, float... v) {
-        int loc = GL20.glGetUniformLocation(this.program, name);
+        int loc = this.uniform(name);
         switch (v.length) {
             case 1:
                 GL20.glUniform1f(loc, v[0]);
@@ -67,6 +83,6 @@ public class Shader {
     }
 
     public void uniformi(String name, int v) {
-        GL20.glUniform1i(GL20.glGetUniformLocation(this.program, name), v);
+        GL20.glUniform1i(this.uniform(name), v);
     }
 }

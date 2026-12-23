@@ -4,6 +4,10 @@ import java.awt.Color;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.render.Window;
+import net.minecraft.client.render.vertex.BufferBuilder;
+import net.minecraft.client.render.vertex.DefaultVertexFormat;
+import net.minecraft.client.render.vertex.Tesselator;
+import org.lwjgl.opengl.GL11;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.combat.AntiKnockback;
@@ -205,8 +209,11 @@ public class HUD extends Module {
      */
     public static int getArraylistColor(double row, double x) {
         int mode = colorModeIndex(colorMode2);
-        double phase =
-                usesHorizontalWave(mode) ? horizontalWavePhase(x) : row * getVerticalWaveStep(mode == THEME_COLOR_MODE);
+        double phase = mode == 1 || mode == 2 || mode == THEME_COLOR_MODE
+                ? (usesHorizontalWave(mode)
+                        ? horizontalWavePhase(x)
+                        : row * getVerticalWaveStep(mode == THEME_COLOR_MODE))
+                : 0.0;
         return getHudColor(mode, phase);
     }
 
@@ -253,25 +260,16 @@ public class HUD extends Module {
     @ForgeEvents.SubscribeEvent
     public void onRenderTick(ForgeEvents.TickEvent.RenderTickEvent event) {
         if (event.phase == ForgeEvents.TickEvent.Phase.END && Utils.nullCheck()) {
-            if (this.isAlphabeticalSort != alphabeticalSort.isToggled()) {
-                this.isAlphabeticalSort = alphabeticalSort.isToggled();
-                ModuleManager.sort();
-            }
-
-            if (this.canShowInfo != showInfo.isToggled()) {
-                this.canShowInfo = showInfo.isToggled();
-                ModuleManager.sort();
-            }
-
-            if (this.isLowercase != lowercase.isToggled()) {
-                this.isLowercase = lowercase.isToggled();
-                ModuleManager.sort();
-            }
-
             String currentFontName = getSelectedFontName();
             float currentFontScale = getSelectedFontScale();
-            if (!currentFontName.equals(this.lastHudFontName)
+            if (this.isAlphabeticalSort != alphabeticalSort.isToggled()
+                    || this.canShowInfo != showInfo.isToggled()
+                    || this.isLowercase != lowercase.isToggled()
+                    || !currentFontName.equals(this.lastHudFontName)
                     || Float.compare(currentFontScale, this.lastHudFontScale) != 0) {
+                this.isAlphabeticalSort = alphabeticalSort.isToggled();
+                this.canShowInfo = showInfo.isToggled();
+                this.isLowercase = lowercase.isToggled();
                 this.lastHudFontName = currentFontName;
                 this.lastHudFontScale = currentFontScale;
                 ModuleManager.sort();
@@ -301,7 +299,11 @@ public class HUD extends Module {
     /** A null live HUD renders the position editor's preview, keeping its filter and draw order. */
     private static float drawRavenRows(FeralFontRenderer hudFont, float previewY, HUD liveHud) {
         boolean preview = liveHud == null;
-        boolean removeVelocity = preview && ModuleManager.antiKnockback.isEnabled();
+        boolean removeVelocity = ModuleManager.antiKnockback.isEnabled();
+        boolean right = alignRight.isToggled(), background = drawBackground.isToggled();
+        boolean full = outline.is(1), side = outline.getInput() > 0;
+        double waveStep = hudWaveIsVertical() ? getVerticalWaveStep() : 0;
+
         int textTopOffset = hudFont.getTextTopOffset();
         int textBottomOffset = hudFont.getTextBottomOffset();
         int horizontalTextPadding = getHudHorizontalTextPadding();
@@ -314,104 +316,81 @@ public class HUD extends Module {
         double verticalWaveAccum = 0.0;
         boolean firstVisibleRow = true;
         String previousModule = "";
+        int previousWidth = 0;
         double lastOutlineLeft = 0.0;
         double lastOutlineRight = 0.0;
         double lastBackgroundBottom = 0.0;
-        if (!preview) {
-            removeVelocity = ModuleManager.antiKnockback.isEnabled();
-        }
-
         try {
-            for (Module module : ModuleManager.organizedModules) {
+            for (int i = 0, count = ModuleManager.organizedModules.size(); i < count; i++) {
+                Module module = ModuleManager.organizedModules.get(i);
                 if (module.isEnabled()
                         && (preview ? !(module instanceof HUD) : module != liveHud)
                         && !shouldSkipModule(module, removeVelocity)) {
                     String moduleName = getHudRenderText(module);
                     int moduleWidth = hudFont.getStringWidth(moduleName);
-                    float xPos = hudX;
-
+                    float xPos = right ? hudX - moduleWidth : hudX;
                     float textY = getHudTextY(yPos, textTopOffset, textTopPadding);
-                    double backgroundLeft = xPos - horizontalTextPadding;
-                    double backgroundRight = xPos + moduleWidth + horizontalTextPadding;
-                    double backgroundTop = yPos;
-                    double backgroundBottom = yPos + rowHeight;
-                    double outlineLeft = backgroundLeft - outlineThickness;
-                    double outlineRight = backgroundRight + outlineThickness;
-                    double outlineTop = backgroundTop - outlineThickness;
-                    if (alignRight.isToggled()) {
-                        xPos -= moduleWidth;
-                        backgroundLeft = xPos - horizontalTextPadding;
-                        backgroundRight = xPos + moduleWidth + horizontalTextPadding;
-                        outlineLeft = backgroundLeft - outlineThickness;
-                        outlineRight = backgroundRight + outlineThickness;
-                    }
+                    double left = xPos - horizontalTextPadding, top = yPos;
+                    double end = xPos + moduleWidth + horizontalTextPadding, bottom = yPos + rowHeight;
+                    double outlineLeft = left - outlineThickness, outlineRight = end + outlineThickness;
+                    int color = getHudColor(hudWavePhase(verticalWaveAccum, (left + end) * 0.5));
+                    verticalWaveAccum += waveStep;
 
-                    double rowCenterX = (backgroundLeft + backgroundRight) * 0.5;
-                    double wavePhase = hudWavePhase(verticalWaveAccum, rowCenterX);
-                    int color = getHudColor(wavePhase);
-                    if (!preview) {
-                        drawRavenBackground(backgroundLeft, backgroundTop, backgroundRight, backgroundBottom);
+                    // Batch just this row so text, shadows and the next row still overlap in order.
+                    if (full || background && side) {
+                        RenderUtils.beginRect();
+                        Tesselator ts = Tesselator.getInstance();
+                        BufferBuilder buffer = ts.getBuffer();
+                        buffer.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
+                        if (background && !preview) rect(buffer, left, top, end, bottom, BACKGROUND_COLOR);
+                        if (full && firstVisibleRow)
+                            rect(buffer, outlineLeft, top - outlineThickness, outlineRight, top, color);
+                        if (background && preview) rect(buffer, left, top, end, bottom, BACKGROUND_COLOR);
+                        if (full && !previousModule.isEmpty()) {
+                            double diff = previousWidth - moduleWidth;
+                            if (alphabeticalSort.isToggled() && diff < 0) {
+                                rect(
+                                        buffer,
+                                        outlineLeft,
+                                        top - outlineThickness,
+                                        xPos - diff + horizontalTextPadding + outlineThickness,
+                                        top,
+                                        color);
+                            } else if (right) {
+                                rect(
+                                        buffer,
+                                        xPos - diff - horizontalTextPadding - outlineThickness,
+                                        top - outlineThickness,
+                                        left,
+                                        top,
+                                        color);
+                            } else {
+                                rect(
+                                        buffer,
+                                        end,
+                                        top - outlineThickness,
+                                        xPos + diff + moduleWidth + horizontalTextPadding + outlineThickness,
+                                        top,
+                                        color);
+                            }
+                        }
+                        if (full || side && !right) rect(buffer, outlineLeft, top, left, bottom, color);
+                        if (full || side && right) rect(buffer, end, top, outlineRight, bottom, color);
+                        ts.end();
+                        RenderUtils.endRect();
+                    } else if (background) {
+                        RenderUtils.drawRect(left, top, end, bottom, BACKGROUND_COLOR);
+                    } else if (side) {
+                        RenderUtils.drawRect(
+                                right ? end : outlineLeft, top, right ? outlineRight : left, bottom, color);
                     }
-
-                    if (outline.getInput() == 1.0 && firstVisibleRow) {
-                        RenderUtils.drawRect(outlineLeft, outlineTop, outlineRight, backgroundTop, color);
-                    }
-
-                    if (hudWaveIsVertical()) {
-                        verticalWaveAccum += getVerticalWaveStep();
-                    }
-
                     firstVisibleRow = false;
-                    if (preview) {
-                        drawRavenBackground(backgroundLeft, backgroundTop, backgroundRight, backgroundBottom);
-                    }
-                    if (outline.getInput() == 1.0 && !previousModule.isEmpty()) {
-                        double difference = hudFont.getStringWidth(previousModule) - moduleWidth;
-                        if (alphabeticalSort.isToggled() && difference < 0.0) {
-                            RenderUtils.drawRect(
-                                    outlineLeft,
-                                    outlineTop,
-                                    xPos - difference + horizontalTextPadding + outlineThickness,
-                                    backgroundTop,
-                                    color);
-                        } else if (alignRight.isToggled()) {
-                            RenderUtils.drawRect(
-                                    xPos - difference - horizontalTextPadding - outlineThickness,
-                                    outlineTop,
-                                    backgroundLeft,
-                                    backgroundTop,
-                                    color);
-                        } else {
-                            RenderUtils.drawRect(
-                                    backgroundRight,
-                                    outlineTop,
-                                    xPos + difference + moduleWidth + horizontalTextPadding + outlineThickness,
-                                    backgroundTop,
-                                    color);
-                        }
-                    }
-
-                    if (outline.getInput() > 0.0) {
-                        if (alignRight.isToggled()) {
-                            RenderUtils.drawRect(backgroundRight, backgroundTop, outlineRight, backgroundBottom, color);
-                        } else {
-                            RenderUtils.drawRect(outlineLeft, backgroundTop, backgroundLeft, backgroundBottom, color);
-                        }
-                    }
-
-                    if (outline.getInput() == 1.0) {
-                        if (alignRight.isToggled()) {
-                            RenderUtils.drawRect(outlineLeft, backgroundTop, backgroundLeft, backgroundBottom, color);
-                        } else {
-                            RenderUtils.drawRect(backgroundRight, backgroundTop, outlineRight, backgroundBottom, color);
-                        }
-                    }
-
                     drawHudText(hudFont, moduleName, xPos, textY, color);
                     previousModule = moduleName;
+                    previousWidth = moduleWidth;
                     lastOutlineLeft = outlineLeft;
                     lastOutlineRight = outlineRight;
-                    lastBackgroundBottom = backgroundBottom;
+                    lastBackgroundBottom = bottom;
                     yPos += rowHeight;
                 }
             }
@@ -433,10 +412,8 @@ public class HUD extends Module {
         return (float) Math.ceil(Math.max(yPos, lastBackgroundBottom));
     }
 
-    private static void drawRavenBackground(double left, double top, double right, double bottom) {
-        if (drawBackground.isToggled()) {
-            RenderUtils.drawRect(left, top, right, bottom, BACKGROUND_COLOR);
-        }
+    private static void rect(BufferBuilder buffer, double x1, double top, double x2, double bottom, int color) {
+        RenderUtils.colorRect(buffer, Math.min(x1, x2), top, Math.max(x1, x2), bottom, 0, color);
     }
 
     public static int getLongestModule() {
@@ -460,22 +437,6 @@ public class HUD extends Module {
         }
     }
 
-    private static boolean isLastVisibleModule(Module currentModule, boolean removeVelocity) {
-        boolean foundCurrent = false;
-
-        for (Module module : ModuleManager.organizedModules) {
-            if (!foundCurrent) {
-                if (module == currentModule) {
-                    foundCurrent = true;
-                }
-            } else if (module.isEnabled() && !(module instanceof HUD) && !shouldSkipModule(module, removeVelocity)) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     public static FeralFontRenderer getHudFontRenderer() {
         return FontManager.getHudRenderer(getSelectedFontName(), getSelectedFontScale());
     }
@@ -490,7 +451,7 @@ public class HUD extends Module {
     }
 
     public static String getHudRenderText(Module module) {
-        String moduleName = getHudText(module);
+        String moduleName = module instanceof AntiKnockback ? "Velocity" : module.getNameInHud();
         if (showInfo != null && showInfo.isToggled()) {
             String info = module.getInfo();
             if (!info.isEmpty()) {
@@ -642,23 +603,25 @@ public class HUD extends Module {
         } else if (mode == 2) {
             return getRainbowWaveColor(gradientOffset);
         } else if (mode == 1 && hudColor != null && hudColor2 != null) {
-            Color firstColor = new Color(hudColor.getRed(), hudColor.getGreen(), hudColor.getBlue());
-            Color secondColor = new Color(hudColor2.getRed(), hudColor2.getGreen(), hudColor2.getBlue());
-            return getGradientWaveColor(firstColor, secondColor, gradientOffset);
+            return getGradientWaveColor(gradientOffset);
         } else {
             return hudColor == null ? -1 : 0xFF000000 | hudColor.getRGB();
         }
     }
 
-    private static int getGradientWaveColor(Color c1, Color c2, double gradientOffset) {
+    private static int getGradientWaveColor(double gradientOffset) {
         double animationProgress = (Math.sin(getAnimatedWaveAngle(gradientOffset)) + 1.0) * 0.5;
-        return Theme.convert(c1, c2, animationProgress).getRGB();
+        double inverse = 1.0 - animationProgress;
+        int red = (int) (hudColor.getRed() * animationProgress + hudColor2.getRed() * inverse);
+        int green = (int) (hudColor.getGreen() * animationProgress + hudColor2.getGreen() * inverse);
+        int blue = (int) (hudColor.getBlue() * animationProgress + hudColor2.getBlue() * inverse);
+        return 0xFF000000 | red << 16 | green << 8 | blue;
     }
 
     private static int getRainbowWaveColor(double gradientOffset) {
         double hue = getAnimatedWaveAngle(gradientOffset) / (Math.PI * 2);
         hue -= Math.floor(hue);
-        return Color.getHSBColor((float) hue, 1.0F, 1.0F).getRGB();
+        return Color.HSBtoRGB((float) hue, 1.0F, 1.0F);
     }
 
     private static double getAnimatedWaveAngle(double gradientOffset) {

@@ -15,6 +15,8 @@ import java.awt.image.BufferedImage;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.Minecraft;
@@ -37,11 +39,15 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
     private static final String ALPHABET = "ABCDEFGHOKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     private static final String COLOR_CODES = "0123456789abcdefklmnor";
     private static final IntBuffer NEW_TEXTURE = BufferUtils.createIntBuffer(1);
+    // At most 1 MiB of atlas storage per renderer; uncommon/oversized glyphs retain individual textures.
+    private static final int ATLAS_SIZE = 256;
+    private static final int MAX_ATLAS_PAGES = 4;
     private final Font renderFont;
     private final boolean antiAlias;
     private final FontRenderContext fontRenderContext;
     private final GlyphFontRenderer.GlyphData[] defaultGlyphs = new GlyphFontRenderer.GlyphData[256];
     private final Map<Character, GlyphFontRenderer.GlyphData> extendedGlyphs = new ConcurrentHashMap<>();
+    private final List<AtlasPage> atlasPages = new ArrayList<>();
     private final float drawScale;
     private final float rawScale;
     private final float rawTextTop;
@@ -80,15 +86,15 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
     @Override
     public int drawString(String text, float x, float y, int color, boolean shadow) {
         text = hideNames(text);
-        if (!this.destroyed && text != null && !text.isEmpty()) {
-            int width = 0;
-            if (shadow) {
-                width = this.drawInternal(text, x + 0.5F, y + 0.5F, color, true);
-            }
-
+        if (this.destroyed || text == null || text.isEmpty()) return 0;
+        // The shadow and foreground use the same transform and blend state.
+        GL11.glPushMatrix();
+        try {
+            this.setupGlyphDraw();
+            int width = shadow ? this.drawInternal(text, x + 0.5F, y + 0.5F, color, true) : 0;
             return Math.max(width, this.drawInternal(text, x, y, color, false));
-        } else {
-            return 0;
+        } finally {
+            finishGlyphDraw();
         }
     }
 
@@ -162,6 +168,10 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
             }
 
             this.extendedGlyphs.clear();
+            for (AtlasPage page : this.atlasPages) {
+                GL11.glDeleteTextures(page.textureId);
+            }
+            this.atlasPages.clear();
         }
     }
 
@@ -175,11 +185,9 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
         float startX = x * this.rawScale;
         float drawX = startX;
         float drawY = y * this.rawScale - this.rawTextTop;
-        GL11.glPushMatrix();
+        int batchTexture = 0;
 
         try {
-            this.setupGlyphDraw();
-
             for (int i = 0; i < text.length(); i++) {
                 char character = text.charAt(i);
                 if (!isMalformedSectionPrefix(text, i)) {
@@ -199,7 +207,25 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
                     } else {
                         GlyphFontRenderer.GlyphData glyph = this.getGlyph(character);
                         if (glyph.hasVisiblePixels()) {
-                            this.renderGlyph(glyph, drawX - 4.0F, drawY, activeColor);
+                            if (glyph.textureId == 0) {
+                                if (batchTexture != 0) {
+                                    GL11.glEnd();
+                                    batchTexture = 0;
+                                }
+                                this.prepareGlyph(glyph);
+                            }
+                            if (glyph.textureId != 0) {
+                                if (batchTexture != glyph.textureId) {
+                                    if (batchTexture != 0) {
+                                        GL11.glEnd();
+                                        batchTexture = 0;
+                                    }
+                                    GlStateManager.bindTexture(glyph.textureId);
+                                    GL11.glBegin(GL11.GL_QUADS);
+                                    batchTexture = glyph.textureId;
+                                }
+                                emitGlyph(glyph, drawX - 4.0F, drawY, activeColor);
+                            }
                         }
 
                         drawX += glyph.rawAdvance;
@@ -207,7 +233,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
                 }
             }
         } finally {
-            finishGlyphDraw();
+            if (batchTexture != 0) GL11.glEnd();
         }
 
         return Math.round((drawX - startX) * this.drawScale);
@@ -289,6 +315,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
     private static void finishGlyphDraw() {
         GlStateManager.bindTexture(0);
         GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
+        GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GlStateManager.enableAlphaTest();
         GL11.glPopMatrix();
         GlStateManager.matrixMode(5888);
@@ -296,28 +323,101 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
 
     private void renderGlyph(GlyphFontRenderer.GlyphData glyph, float x, float y, int color) {
         if (glyph.textureId == 0) {
-            glyph.textureId = this.uploadTexture(glyph.image);
+            this.prepareGlyph(glyph);
             if (glyph.textureId == 0) {
                 return;
             }
-            glyph.image = null;
         }
         GlStateManager.bindTexture(glyph.textureId);
+        // Provider callbacks run between these individual draws, never inside glBegin/glEnd.
+        GlStateManager.color4f(
+                (color >>> 16 & 0xFF) / 255.0F,
+                (color >>> 8 & 0xFF) / 255.0F,
+                (color & 0xFF) / 255.0F,
+                (color >>> 24 & 0xFF) / 255.0F);
+        GL11.glBegin(GL11.GL_QUADS);
+        emitGlyphVertices(glyph, x, y);
+        GL11.glEnd();
+    }
+
+    private static void emitGlyph(GlyphData glyph, float x, float y, int color) {
         float alpha = (color >>> 24 & 0xFF) / 255.0F;
         float red = (color >>> 16 & 0xFF) / 255.0F;
         float green = (color >>> 8 & 0xFF) / 255.0F;
         float blue = (color & 0xFF) / 255.0F;
-        GlStateManager.color4f(red, green, blue, alpha);
-        GL11.glBegin(GL11.GL_QUADS);
-        GL11.glTexCoord2f(0.0F, 0.0F);
+        GL11.glColor4f(red, green, blue, alpha);
+        emitGlyphVertices(glyph, x, y);
+    }
+
+    private static void emitGlyphVertices(GlyphData glyph, float x, float y) {
+        GL11.glTexCoord2f(glyph.u0, glyph.v0);
         GL11.glVertex2f(x, y);
-        GL11.glTexCoord2f(0.0F, 1.0F);
+        GL11.glTexCoord2f(glyph.u0, glyph.v1);
         GL11.glVertex2f(x, y + glyph.textureHeight);
-        GL11.glTexCoord2f(1.0F, 1.0F);
+        GL11.glTexCoord2f(glyph.u1, glyph.v1);
         GL11.glVertex2f(x + glyph.textureWidth, y + glyph.textureHeight);
-        GL11.glTexCoord2f(1.0F, 0.0F);
+        GL11.glTexCoord2f(glyph.u1, glyph.v0);
         GL11.glVertex2f(x + glyph.textureWidth, y);
-        GL11.glEnd();
+    }
+
+    private void prepareGlyph(GlyphData glyph) {
+        BufferedImage image = glyph.image;
+        int width = image.getWidth(), height = image.getHeight();
+        if (width + 2 <= ATLAS_SIZE && height + 2 <= ATLAS_SIZE) {
+            AtlasPage page = null;
+            for (AtlasPage candidate : this.atlasPages) {
+                if (candidate.fits(width + 2, height + 2)) {
+                    page = candidate;
+                    break;
+                }
+            }
+            if (page == null && this.atlasPages.size() < MAX_ATLAS_PAGES) {
+                // Each uploaded tile includes its own filter padding; unused texels are never sampled.
+                int id = createTexture(ATLAS_SIZE, ATLAS_SIZE, null);
+                if (id != 0) {
+                    page = new AtlasPage(id);
+                    this.atlasPages.add(page);
+                }
+            }
+            if (page != null) {
+                page.place(width + 2, height + 2);
+                int[] pixels = image.getRGB(0, 0, width, height, null, 0, width);
+                ByteBuffer buffer = BufferUtils.createByteBuffer((width + 2) * (height + 2) * 4);
+                // Repeat the opposite edge, matching the original texture's default GL_REPEAT filtering.
+                for (int y = -1; y <= height; y++) {
+                    for (int x = -1; x <= width; x++) {
+                        int pixel = pixels[(x + width) % width + ((y + height) % height) * width];
+                        buffer.put((byte) (pixel >> 16))
+                                .put((byte) (pixel >> 8))
+                                .put((byte) pixel)
+                                .put((byte) (pixel >> 24));
+                    }
+                }
+                ((Buffer) buffer).flip();
+                GlStateManager.bindTexture(page.textureId);
+                GL11.glTexSubImage2D(
+                        GL11.GL_TEXTURE_2D,
+                        0,
+                        page.x,
+                        page.y,
+                        width + 2,
+                        height + 2,
+                        GL11.GL_RGBA,
+                        GL11.GL_UNSIGNED_BYTE,
+                        buffer);
+                glyph.textureId = page.textureId;
+                glyph.atlas = true;
+                glyph.u0 = (page.x + 1.0F) / ATLAS_SIZE;
+                glyph.v0 = (page.y + 1.0F) / ATLAS_SIZE;
+                glyph.u1 = (page.x + 1.0F + width) / ATLAS_SIZE;
+                glyph.v1 = (page.y + 1.0F + height) / ATLAS_SIZE;
+                page.x += width + 2;
+                glyph.image = null;
+                return;
+            }
+        }
+        glyph.textureId = this.uploadTexture(image);
+        if (glyph.textureId != 0) glyph.image = null;
     }
 
     private GlyphFontRenderer.GlyphData getGlyph(char character) {
@@ -396,7 +496,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
         }
     }
 
-    private int uploadTexture(BufferedImage image) {
+    private static int createTexture(int width, int height, ByteBuffer pixels) {
         // The convenience overload can return a stale scratch-buffer ID when GL cannot allocate this frame.
         NEW_TEXTURE.put(0, 0);
         GL11.glGenTextures(NEW_TEXTURE);
@@ -404,6 +504,15 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
         if (textureId == 0) {
             return 0;
         }
+        GlStateManager.bindTexture(textureId);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
+        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
+        GL11.glTexImage2D(
+                GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, width, height, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+        return textureId;
+    }
+
+    private int uploadTexture(BufferedImage image) {
         int width = image.getWidth();
         int height = image.getHeight();
         int[] pixels = image.getRGB(0, 0, width, height, new int[width * height], 0, width);
@@ -420,11 +529,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
         }
 
         ((Buffer) byteBuffer).flip();
-        GlStateManager.bindTexture(textureId);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, GL11.GL_LINEAR);
-        GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
-        GL11.glTexImage2D(3553, 0, 6408, width, height, 0, 6408, 5121, byteBuffer);
-        return textureId;
+        return createTexture(width, height, byteBuffer);
     }
 
     private float computeRawTextTop() {
@@ -521,7 +626,7 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
     }
 
     private static void deleteGlyphTexture(GlyphFontRenderer.GlyphData glyph) {
-        if (glyph != null && glyph.textureId != 0) {
+        if (glyph != null && glyph.textureId != 0 && !glyph.atlas) {
             GL11.glDeleteTextures(glyph.textureId);
         }
     }
@@ -591,6 +696,8 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
 
     private static final class GlyphData {
         private int textureId;
+        private boolean atlas;
+        private float u0, v0, u1 = 1.0F, v1 = 1.0F;
         // Metrics stay available without uploading anything; only painted glyphs need a texture.
         private BufferedImage image;
         private final float textureWidth;
@@ -619,6 +726,28 @@ public final class GlyphFontRenderer implements FeralFontRenderer {
 
         private boolean hasVisiblePixels() {
             return this.visibleBottom > this.visibleTop;
+        }
+    }
+
+    private static final class AtlasPage {
+        private final int textureId;
+        private int x, y, rowHeight;
+
+        private AtlasPage(int textureId) {
+            this.textureId = textureId;
+        }
+
+        private boolean fits(int width, int height) {
+            return x + width <= ATLAS_SIZE ? y + height <= ATLAS_SIZE : y + rowHeight + height <= ATLAS_SIZE;
+        }
+
+        private void place(int width, int height) {
+            if (x + width > ATLAS_SIZE) {
+                x = 0;
+                y += rowHeight;
+                rowHeight = 0;
+            }
+            rowHeight = Math.max(rowHeight, height);
         }
     }
 }

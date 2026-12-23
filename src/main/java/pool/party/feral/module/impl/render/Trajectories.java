@@ -1,19 +1,20 @@
 package pool.party.feral.module.impl.render;
 
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.material.Material;
 import net.minecraft.client.render.entity.EntityRenderDispatcher;
+import net.minecraft.client.render.world.WorldRenderer;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.PrimedTntEntity;
-import net.minecraft.entity.living.ArmorStandEntity;
-import net.minecraft.entity.living.LivingEntity;
 import net.minecraft.entity.living.player.PlayerEntity;
 import net.minecraft.entity.projectile.ArrowEntity;
 import net.minecraft.entity.projectile.EnderPearlEntity;
 import net.minecraft.entity.projectile.FireballEntity;
-import net.minecraft.item.BowItem;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -25,6 +26,7 @@ import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.HitResult;
+import net.minecraft.world.World;
 import org.lwjgl.opengl.GL11;
 import pool.party.feral.event.ReceivePacketEvent;
 import pool.party.feral.helper.RotationHelper;
@@ -42,15 +44,13 @@ import pool.party.feral.utility.BlockUtils;
 import pool.party.feral.utility.ExplosionPredictor;
 import pool.party.feral.utility.OverlayEntityScans;
 import pool.party.feral.utility.ProjectileTrajectoryRenderer;
+import pool.party.feral.utility.ProjectileTrajectoryRenderer.Motion;
+import pool.party.feral.utility.ProjectileTrajectoryRenderer.Path;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.Utils;
 import pool.party.feral.utility.WorldEntityScan.Kind;
 
 public class Trajectories extends Module {
-    private static final int HIT_NONE = 0;
-    private static final int HIT_ENTITY = 1;
-    private static final int HIT_WALL = 2;
-    private static final int HIT_GROUND = 3;
     private ButtonSetting disableUnchargedBow;
     private ButtonSetting highlightEntities;
     private ButtonSetting shortenLine;
@@ -65,9 +65,19 @@ public class Trajectories extends Module {
     private ButtonSetting riskyPearl;
     private ColorSetting riskyColor;
     private ButtonSetting pearlMissWarning;
-    // Risky-throw check of the held pearl: only redone when what the server would throw with changes.
-    private String riskKey;
-    private boolean riskResult;
+    // Predictions live for one tick. Only camera-relative placement changes on most frames.
+    private World world;
+    private Path heldPath;
+    private Motion heldMotion;
+    private Entity heldCamera;
+    private double lastX, lastY, lastZ, lastVx, lastVy, lastVz, lastRange;
+    private int lastSteps;
+    private boolean riskChecked, riskResult;
+    private final Map<PrimedTntEntity, Vec3d> tntCenters = new IdentityHashMap<>();
+    private BlockPos heldPlace;
+    private Vec3d heldCenter;
+    private boolean tntBedWars;
+    private final List<ExplosionPredictor.Result> explosions = new ArrayList<>();
     // The landing the held pearl line showed last, to compare with the real throw.
     private Vec3d heldPearlLanding;
     private long heldPearlLandingTime;
@@ -117,29 +127,13 @@ public class Trajectories extends Module {
     /** Hypixel's TNT explodes 49 ticks after it shows up with a fuse of 79: 30 ticks before the fuse runs out. */
     private static final int BEDWARS_TNT_FUSE_OFFSET = 30;
 
-    private static final int MAX_TNT_FUSE = 80;
+    private static final int MAX_TNT_FUSE = 81;
     /**
      * Hypixel removes a bridge egg after it has flown about this far (path length from your hand; 28 ticks thrown
      * flat, 32 thrown 45 degrees up). The wool keeps being placed up to where it vanished.
      */
     private static final double BRIDGE_EGG_RANGE = 39.2;
 
-    private static final double ARROW_WATER_DRAG = 0.6;
-    private static final double THROWABLE_WATER_DRAG = 0.8;
-    private static final double FISH_HOOK_DRAG = 0.92;
-    private static final double WATER_FLOW_ACCELERATION = 0.014;
-    private static final double WATER_CHECK_EXPAND_Y = -0.4F;
-    private static final double WATER_CHECK_CONTRACT = 0.001;
-    private static final double LAVA_CHECK_EXPAND_XZ = -0.1F;
-    private static final double LAVA_CHECK_EXPAND_Y = -0.4F;
-    private static final int FISH_HOOK_WATER_SLICE_COUNT = 5;
-    private static final double FISH_HOOK_BUOYANCY_ACCELERATION = 0.04F;
-    private static final double FISH_HOOK_WATER_VERTICAL_DAMPING = 0.8;
-    private static final double FISH_HOOK_WATER_DRAG_MULTIPLIER = 0.9;
-    private static final double FIRST_PERSON_RENDER_CLIP_DISTANCE = 0.5;
-    private static final double COLLISION_EPSILON_SQ = 1.0E-7;
-    private static final double ENTITY_HIT_EXPANSION = 0.3;
-    private static final float BEDBUG_SNOWBALL_VELOCITY = 1.75F;
     private static final int TARGET_CROSS = 0;
 
     public Trajectories() {
@@ -205,8 +199,37 @@ public class Trajectories extends Module {
 
     @Override
     public void onDisable() {
+        world = null;
+        checkedPearls.clear();
+        heldPearlLanding = null;
+        resetPredictions();
         this.projectileRenderer.clear();
         this.explosionPredictor.clear();
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        onDisable();
+    }
+
+    private void resetPredictions() {
+        heldPath = null;
+        heldCamera = null;
+        tntCenters.clear();
+        heldPlace = null;
+        heldCenter = null;
+        explosions.clear();
+    }
+
+    private void updateWorld() {
+        if (world != mc.world) {
+            world = mc.world;
+            checkedPearls.clear();
+            heldPearlLanding = null;
+        }
+        resetPredictions();
+        projectileRenderer.updateWorld();
+        explosionPredictor.tick();
     }
 
     @ForgeEvents.SubscribeEvent
@@ -223,19 +246,23 @@ public class Trajectories extends Module {
     @ForgeEvents.SubscribeEvent
     public void onClientTick(ForgeEvents.TickEvent.ClientTickEvent event) {
         if (event.phase == ForgeEvents.TickEvent.Phase.END) {
-            this.projectileRenderer.updateWorld();
-            this.explosionPredictor.tick();
+            updateWorld();
             if (this.pearlMissWarning.isToggled() && Utils.nullCheck() && mc.world != null) {
-                this.checkOwnPearls();
+                this.checkOwnPearls(event);
             }
         }
     }
 
-    /**
-     * Right after you throw a pearl the server has sent its real velocity, so its landing is known exactly: warn when it
-     * won't land, or lands far from where the held line showed.
-     */
-    private void checkOwnPearls() {
+    public boolean checksPearls() {
+        return pearlMissWarning.isToggled();
+    }
+
+    public boolean showsPrimedTnt() {
+        return showResult.isToggled() && resultPrimedTnt.isToggled();
+    }
+
+    /** Compare the server's launch velocity with the landing shown just before the throw. */
+    private void checkOwnPearls(ForgeEvents.TickEvent.ClientTickEvent event) {
         if (this.checkedPearls.size() > 100) {
             this.checkedPearls.clear();
         }
@@ -243,7 +270,7 @@ public class Trajectories extends Module {
         double eyeX = mc.player.x;
         double eyeY = mc.player.y + mc.player.getEyeHeight();
         double eyeZ = mc.player.z;
-        for (Entity entity : mc.world.entities) {
+        for (Entity entity : OverlayEntityScans.tick(event, mc, Kind.THROWN_PROJECTILES)) {
             if (!(entity instanceof EnderPearlEntity)
                     || entity.removed
                     || this.checkedPearls.contains(entity.getNetworkId())) {
@@ -288,23 +315,16 @@ public class Trajectories extends Module {
      * paths (two standard deviations up, down, left, right, faster or slower) doesn't, or lands far from it.
      */
     private boolean isRiskyPearl(
-            double posX,
-            double posY,
-            double posZ,
+            Vec3d start,
             double dirX,
             double dirY,
             double dirZ,
             double velocity,
-            double[] extra,
-            Trajectories.TrajectoryProps props,
+            double extraX,
+            double extraY,
+            double extraZ,
             int maxSteps,
             Vec3d landing) {
-        String key = posX + "," + posY + "," + posZ + "," + dirX + "," + dirY + "," + dirZ + "," + velocity + ","
-                + extra[0] + "," + extra[1] + "," + extra[2] + "," + landing + "," + mc.player.ticks;
-        if (key.equals(this.riskKey)) {
-            return this.riskResult;
-        }
-
         // Two directions at right angles to the throw: sideways and "up" relative to it.
         double rightX = -dirZ;
         double rightZ = dirX;
@@ -320,91 +340,24 @@ public class Trajectories extends Module {
         double upX = -rightZ * dirY;
         double upY = rightZ * dirX - rightX * dirZ;
         double upZ = rightX * dirY;
-        double[][] offsets = {
-            {upX, upY, upZ},
-            {-upX, -upY, -upZ},
-            {rightX, 0.0, rightZ},
-            {-rightX, 0.0, -rightZ},
-            {dirX, dirY, dirZ},
-            {-dirX, -dirY, -dirZ}
-        };
-        boolean risky = false;
-        for (double[] offset : offsets) {
-            double motX = (dirX + offset[0] * THROW_SPREAD) * velocity + extra[0];
-            double motY = (dirY + offset[1] * THROW_SPREAD) * velocity + extra[1];
-            double motZ = (dirZ + offset[2] * THROW_SPREAD) * velocity + extra[2];
-            Vec3d variant = this.simulatePearlLanding(posX, posY, posZ, motX, motY, motZ, props, maxSteps);
-            if (variant == null || variant.distanceTo(landing) > RISKY_LANDING_DISTANCE) {
-                risky = true;
-                break;
-            }
+        for (int i = 0; i < 6; i++) {
+            double sign = (i & 1) == 0 ? THROW_SPREAD : -THROW_SPREAD;
+            double dx = i < 2 ? upX : i < 4 ? rightX : dirX;
+            double dy = i < 2 ? upY : i < 4 ? 0 : dirY;
+            double dz = i < 2 ? upZ : i < 4 ? rightZ : dirZ;
+            Vec3d variant = ProjectileTrajectoryRenderer.predictHeld(
+                            Motion.PEARL,
+                            start,
+                            (dirX + dx * sign) * velocity + extraX,
+                            (dirY + dy * sign) * velocity + extraY,
+                            (dirZ + dz * sign) * velocity + extraZ,
+                            maxSteps,
+                            0,
+                            false)
+                    .landingOrigin;
+            if (variant == null || variant.distanceTo(landing) > RISKY_LANDING_DISTANCE) return true;
         }
-
-        this.riskKey = key;
-        this.riskResult = risky;
-        return risky;
-    }
-
-    /** Where a pearl thrown like this puts you (same physics as the held line), or null if it doesn't land. */
-    private Vec3d simulatePearlLanding(
-            double posX,
-            double posY,
-            double posZ,
-            double motX,
-            double motY,
-            double motZ,
-            Trajectories.TrajectoryProps props,
-            int maxSteps) {
-        double[] mot = new double[3];
-        double hw = props.hitboxRadius;
-        for (int i = 0; i < maxSteps; i++) {
-            Trajectories.FluidState fluidState = this.sampleFluidState(posX, posY, posZ, props);
-            mot[0] = motX;
-            mot[1] = motY;
-            mot[2] = motZ;
-            this.applyWaterFlowAcceleration(fluidState, mot);
-            motX = mot[0];
-            motY = mot[1];
-            motZ = mot[2];
-            Vec3d start = new Vec3d(posX, posY, posZ);
-            Vec3d end = new Vec3d(posX + motX, posY + motY, posZ + motZ);
-            ProjectileTrajectoryRenderer.BlockCollisionResult blockCollision =
-                    ProjectileTrajectoryRenderer.getNearestBlockCollision(
-                            start, end, props.ignoreBlockWithoutBoundingBox);
-            if (blockCollision.hit != null) {
-                return ProjectileTrajectoryRenderer.pearlTeleport(start);
-            }
-
-            Box broadBox = new Box(posX - hw, posY - hw, posZ - hw, posX + hw, posY + hw, posZ + hw)
-                    .expanded(motX, motY, motZ)
-                    .grown(1.0, 1.0, 1.0);
-            for (Entity en : mc.world.getEntities(mc.getCamera(), broadBox)) {
-                if (en instanceof LivingEntity
-                        && !(en instanceof ArmorStandEntity)
-                        && en.hasCollision()
-                        && ((LivingEntity) en).deathTicks == 0
-                        && (!(en instanceof PlayerEntity) || !AntiBot.isBot(en))
-                        && this.expandEntityCollisionBox(en.getShape()).clip(start, end) != null) {
-                    return ProjectileTrajectoryRenderer.pearlTeleport(start);
-                }
-            }
-
-            posX = end.x;
-            posY = end.y;
-            posZ = end.z;
-            mot[0] = motX;
-            mot[1] = motY;
-            mot[2] = motZ;
-            this.tickPostMoveVelocity(posX, posY, posZ, props, fluidState, mot);
-            motX = mot[0];
-            motY = mot[1];
-            motZ = mot[2];
-            if (posY < -64.0) {
-                break;
-            }
-        }
-
-        return null;
+        return false;
     }
 
     public boolean showsThrownProjectiles() {
@@ -413,7 +366,6 @@ public class Trajectories extends Module {
 
     private void renderItemTrajectories(ForgeEvents.RenderWorldLastEvent event) {
         float partialTicks = event.partialTicks;
-        this.projectileRenderer.updateWorld();
         this.projectileRenderer.configureTarget(
                 this.target.is(TARGET_CROSS),
                 this.autoScale.isToggled(),
@@ -436,22 +388,17 @@ public class Trajectories extends Module {
 
         if (this.fireballEnemy.isToggled() || this.pearlEnemy.isToggled() || this.arrowEnemy.isToggled()) {
             for (PlayerEntity player : mc.world.players) {
-                if (player != mc.player
-                        && !player.removed
-                        && player.deathTicks == 0
-                        && !player.isSpectator()
+                if (player == mc.player || player.removed || player.deathTicks != 0 || player.isSpectator()) continue;
+                ItemStack held = player.getDisplayItemInHand();
+                if (held == null) continue;
+                Item item = held.getItem();
+                if ((item == Items.FIRE_CHARGE && fireballEnemy.isToggled()
+                                || item == Items.ENDER_PEARL && pearlEnemy.isToggled()
+                                || item == Items.BOW && arrowEnemy.isToggled())
                         && !AntiBot.isBot(player)
                         && !Utils.isFriended(player)
                         && !Utils.isTeammate(player)) {
-                    ItemStack heldStack = player.getDisplayItemInHand();
-                    if (heldStack != null) {
-                        Item item = heldStack.getItem();
-                        if (item == Items.FIRE_CHARGE && this.fireballEnemy.isToggled()
-                                || item == Items.ENDER_PEARL && this.pearlEnemy.isToggled()
-                                || item == Items.BOW && this.arrowEnemy.isToggled()) {
-                            this.projectileRenderer.renderHeld(player, partialTicks);
-                        }
-                    }
+                    projectileRenderer.renderHeld(player, partialTicks);
                 }
             }
         }
@@ -469,29 +416,17 @@ public class Trajectories extends Module {
         return f * 2.0F * 1.5F;
     }
 
-    private Trajectories.TrajectoryProps getProjectileProperties(Item item, PlayerEntity player, float partialTicks) {
-        if (item == Items.BOW) {
-            float vel = this.getBowVelocity(partialTicks);
-            return new Trajectories.TrajectoryProps(
-                    Trajectories.PhysicsModel.ARROW, 0.05, 0.99, 0.6, 0.5, 0.5, 0.5, vel, true);
-        } else if (item == Items.ENDER_PEARL) {
-            return new Trajectories.TrajectoryProps(
-                    Trajectories.PhysicsModel.THROWABLE, 0.03, 0.99, 0.8, 0.25, 0.25, 0.25, 1.5, false);
-        } else if (item == Items.SNOWBALL || item == Items.EGG) {
-            return new Trajectories.TrajectoryProps(
-                    Trajectories.PhysicsModel.THROWABLE, 0.03, 0.99, 0.8, 0.25, 0.25, 0.25, 1.5, false);
-        } else if (item == Items.EXPERIENCE_BOTTLE) {
-            return new Trajectories.TrajectoryProps(
-                    Trajectories.PhysicsModel.THROWABLE, 0.07, 0.99, 0.8, 0.25, 0.25, 0.25, 0.7, false);
-        } else if (item == Items.POTION) {
-            return new Trajectories.TrajectoryProps(
-                    Trajectories.PhysicsModel.THROWABLE, 0.05, 0.99, 0.8, 0.25, 0.25, 0.25, 0.5, false);
-        } else {
-            return item == Items.FISHING_ROD
-                    ? new Trajectories.TrajectoryProps(
-                            Trajectories.PhysicsModel.FISH_HOOK, 0.04, 0.92, 0.92, 0.25, 0.25, 0.25, 1.5, false)
-                    : null;
-        }
+    private Motion heldMotion(ItemStack stack) {
+        if (stack == null) return null;
+        Item item = stack.getItem();
+        if (item == Items.BOW) return Motion.ARROW;
+        if (item == Items.ENDER_PEARL && enderPearl.isToggled()) return Motion.PEARL;
+        if (item == Items.SNOWBALL && snowballs.isToggled() || item == Items.EGG && eggs.isToggled())
+            return Motion.THROWABLE;
+        if (item == Items.EXPERIENCE_BOTTLE) return Motion.EXPERIENCE;
+        if (item == Items.POTION && splashPotions.isToggled() && PotionItem.isSplashPotion(stack.getMetadata()))
+            return Motion.POTION;
+        return item == Items.FISHING_ROD && fishingRod.isToggled() ? Motion.HOOK : null;
     }
 
     private boolean isHypixelBedwars() {
@@ -507,537 +442,157 @@ public class Trajectories extends Module {
         }
     }
 
-    private Trajectories.FluidState sampleFluidState(
-            double posX, double posY, double posZ, Trajectories.TrajectoryProps props) {
-        Box entityBox = this.getEntityBox(posX, posY, posZ, props);
-        ProjectileTrajectoryRenderer.FluidState water = ProjectileTrajectoryRenderer.sampleWater(entityBox, mc.player);
-        boolean inLava = mc.world.containsMaterial(entityBox.grown(-0.1F, -0.4F, -0.1F), Material.LAVA);
-        return new Trajectories.FluidState(water.inWater, inLava, water.flowDirection);
-    }
-
-    private Box getEntityBox(double posX, double posY, double posZ, Trajectories.TrajectoryProps props) {
-        return new Box(
-                posX - props.width * 0.5,
-                posY,
-                posZ - props.width * 0.5,
-                posX + props.width * 0.5,
-                posY + props.height,
-                posZ + props.width * 0.5);
-    }
-
-    private double sampleWaterSubmersion(double posX, double posY, double posZ, Trajectories.TrajectoryProps props) {
-        Box entityBox = this.getEntityBox(posX, posY, posZ, props);
-        double submersion = 0.0;
-
-        for (int slice = 0; slice < 5; slice++) {
-            double boxHeight = entityBox.maxY - entityBox.minY;
-            double minSliceY = entityBox.minY + boxHeight * slice / 5.0;
-            double maxSliceY = entityBox.minY + boxHeight * (slice + 1) / 5.0;
-            Box sliceBox =
-                    new Box(entityBox.minX, minSliceY, entityBox.minZ, entityBox.maxX, maxSliceY, entityBox.maxZ);
-            if (mc.world.containsLiquid(sliceBox, Material.WATER)) {
-                submersion += 0.2;
-            }
-        }
-
-        return submersion;
-    }
-
-    private void applyWaterFlowAcceleration(Trajectories.FluidState fluidState, double[] mot) {
-        if (fluidState.inWater && !(fluidState.flowDirection.length() <= 0.0)) {
-            mot[0] += fluidState.flowDirection.x * 0.014;
-            mot[1] += fluidState.flowDirection.y * 0.014;
-            mot[2] += fluidState.flowDirection.z * 0.014;
-        }
-    }
-
-    private void tickVelocity(Trajectories.TrajectoryProps props, Trajectories.FluidState fluidState, double[] mot) {
-        double drag = fluidState.inWater ? props.dragInWater : props.drag;
-        mot[0] *= drag;
-        mot[1] *= drag;
-        mot[2] *= drag;
-        mot[1] -= props.gravity;
-    }
-
-    private void tickFishingHookVelocity(
-            double posX, double posY, double posZ, Trajectories.TrajectoryProps props, double[] mot) {
-        double drag = props.drag;
-        double waterSubmersion = this.sampleWaterSubmersion(posX, posY, posZ, props);
-        double buoyancy = waterSubmersion * 2.0 - 1.0;
-        mot[1] += 0.04F * buoyancy;
-        if (waterSubmersion > 0.0) {
-            drag *= 0.9;
-            mot[1] *= 0.8;
-        }
-
-        mot[0] *= drag;
-        mot[1] *= drag;
-        mot[2] *= drag;
-    }
-
-    private void tickPostMoveVelocity(
-            double posX,
-            double posY,
-            double posZ,
-            Trajectories.TrajectoryProps props,
-            Trajectories.FluidState fluidState,
-            double[] mot) {
-        if (props.physicsModel == Trajectories.PhysicsModel.FISH_HOOK) {
-            this.tickFishingHookVelocity(posX, posY, posZ, props, mot);
-        } else {
-            if (fluidState.inLava && !fluidState.inWater) {}
-
-            this.tickVelocity(props, fluidState, mot);
-        }
-    }
-
-    private Box expandEntityCollisionBox(Box box) {
-        return box.grown(0.3, 0.3, 0.3);
-    }
-
-    private List<double[]> clipRenderPoints(List<double[]> renderPoints, double hiddenDistance) {
-        if (!(hiddenDistance <= 0.0) && renderPoints.size() >= 2) {
-            List<double[]> clippedPoints = new ArrayList<>();
-            double remainingDistance = hiddenDistance;
-            double[] previousPoint = renderPoints.get(0);
-
-            for (int i = 1; i < renderPoints.size(); i++) {
-                double[] currentPoint = renderPoints.get(i);
-                double deltaX = currentPoint[0] - previousPoint[0];
-                double deltaY = currentPoint[1] - previousPoint[1];
-                double deltaZ = currentPoint[2] - previousPoint[2];
-                double segmentLength = Math.sqrt(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ);
-                if (remainingDistance > 0.0) {
-                    if (segmentLength <= 1.0E-7) {
-                        previousPoint = currentPoint;
-                        continue;
-                    }
-
-                    if (segmentLength <= remainingDistance) {
-                        remainingDistance -= segmentLength;
-                        previousPoint = currentPoint;
-                        continue;
-                    }
-
-                    double t = remainingDistance / segmentLength;
-                    clippedPoints.add(new double[] {
-                        previousPoint[0] + deltaX * t, previousPoint[1] + deltaY * t, previousPoint[2] + deltaZ * t
-                    });
-                    clippedPoints.add(currentPoint);
-                    remainingDistance = 0.0;
-                } else {
-                    clippedPoints.add(currentPoint);
-                }
-
-                previousPoint = currentPoint;
-            }
-
-            return clippedPoints;
-        } else {
-            return renderPoints;
-        }
-    }
-
-    private ItemStack getHeldProjectile(PlayerEntity player) {
-        ItemStack held = player.getDisplayItemInHand();
-        if (held == null) {
-            return null;
-        } else {
-            Item item = held.getItem();
-            if (item == Items.ENDER_PEARL) {
-                return this.enderPearl.isToggled() ? held : null;
-            } else if (item == Items.SNOWBALL) {
-                return this.snowballs.isToggled() ? held : null;
-            } else if (item == Items.EGG) {
-                return this.eggs.isToggled() ? held : null;
-            } else if (item == Items.EXPERIENCE_BOTTLE || item instanceof BowItem) {
-                return held;
-            } else if (item == Items.POTION) {
-                return this.splashPotions.isToggled() && PotionItem.isSplashPotion(held.getMetadata()) ? held : null;
-            } else {
-                return item == Items.FISHING_ROD && this.fishingRod.isToggled() ? held : null;
-            }
-        }
-    }
-
     @ForgeEvents.SubscribeEvent
-    public void onRenderWorld(ForgeEvents.RenderWorldLastEvent e) {
-        if (Utils.nullCheck() && mc.world != null) {
-            this.projectileRenderer.fireballExplosions.clear();
-            this.projectileRenderer.pearlLandings.clear();
-            this.renderTrajectories(e);
-            if (this.showResult.isToggled()) {
-                this.renderResults(e);
-            }
+    public void onRenderWorld(ForgeEvents.RenderWorldLastEvent event) {
+        if (!Utils.nullCheck() || mc.world == null) return;
+        if (world != mc.world) updateWorld();
+        projectileRenderer.fireballExplosions.clear();
+        projectileRenderer.pearlLandings.clear();
+        try {
+            renderItemTrajectories(event);
+            renderLocal(event.partialTicks);
+        } finally {
+            projectileRenderer.finishLines();
         }
+        if (showResult.isToggled()) renderResults(event);
     }
 
-    private void renderTrajectories(ForgeEvents.RenderWorldLastEvent e) {
-        {
-            this.renderItemTrajectories(e);
-            PlayerEntity player = mc.player;
-            float partialTicks = e.partialTicks;
-            ItemStack heldStack = this.getHeldProjectile(player);
-            ProjectileAimbot projectileAimbot = ModuleManager.projectileAimbot;
-            if (heldStack != null
-                    && heldStack.getItem() == Items.BOW
-                    && projectileAimbot != null
-                    && projectileAimbot.hasBowPath()) return;
-            if (!this.onlyWhenHolding.isToggled() || heldStack != null) {
-                if (heldStack != null) {
-                    Item item = heldStack.getItem();
-                    Trajectories.TrajectoryProps props = this.getProjectileProperties(item, player, partialTicks);
-                    if (props != null) {
-                        double velocity = props.initialVelocity;
-                        if (item == Items.SNOWBALL && this.isHypixelBedwars() && this.isBedbugSnowball(heldStack)) {
-                            velocity = 1.75;
-                        }
+    private void renderLocal(float partialTicks) {
+        PlayerEntity player = mc.player;
+        ItemStack stack = player.getDisplayItemInHand();
+        Motion model = heldMotion(stack);
+        if (model == null) return;
+        ProjectileAimbot aim = ModuleManager.projectileAimbot;
+        double speed = 1.5;
+        if (model == Motion.ARROW) {
+            if (aim != null && aim.hasBowPath()) return;
+            speed = getBowVelocity(partialTicks);
+            if (disableUnchargedBow.isToggled() && (!player.hasItemInUse() || speed < 0.1)) return;
+        } else if (model == Motion.EXPERIENCE) speed = 0.7;
+        else if (model == Motion.POTION) speed = 0.5;
+        else if (stack.getItem() == Items.SNOWBALL && isHypixelBedwars() && isBedbugSnowball(stack)) speed = 1.75;
 
-                        if (item != Items.BOW
-                                || !this.disableUnchargedBow.isToggled()
-                                || player.hasItemInUse() && !(velocity < 0.1)) {
-                            RotationHelper rotations = RotationHelper.get();
-                            boolean silent =
-                                    projectileAimbot != null && projectileAimbot.hasSilentAim() && rotations.isActive();
-                            Float silentYaw = silent ? rotations.getServerYaw() : null;
-                            Float silentPitch = silent ? rotations.getServerPitch() : null;
-                            // The use packet goes out before the next movement packet, so the server throws from
-                            // the position and rotation the client sent last, not the ones on screen.
-                            IAccessorEntityPlayerSP sent = (IAccessorEntityPlayerSP) player;
-                            float yaw =
-                                    (float) Math.toRadians(silentYaw == null ? sent.getLastReportedYaw() : silentYaw);
-                            float pitch = (float)
-                                    Math.toRadians(silentPitch == null ? sent.getLastReportedPitch() : silentPitch);
-                            double posX = sent.getLastReportedPosX() - MathHelper.cos(yaw) * 0.16F;
-                            double posY = sent.getLastReportedPosY() + player.getEyeHeight() - 0.1;
-                            double posZ = sent.getLastReportedPosZ() - MathHelper.sin(yaw) * 0.16F;
-                            double hiddenRenderDistance = mc.options.perspective == 0 ? 0.5 : 0.0;
-                            double motX = -MathHelper.sin(yaw) * MathHelper.cos(pitch);
-                            // Splash potions and XP bottles are thrown 20 degrees higher than you look (vertical only).
-                            double motY = -MathHelper.sin(
-                                    item == Items.POTION || item == Items.EXPERIENCE_BOTTLE
-                                            ? pitch - (float) Math.toRadians(20.0)
-                                            : pitch);
-                            double motZ = MathHelper.cos(yaw) * MathHelper.cos(pitch);
-                            double len = Math.sqrt(motX * motX + motY * motY + motZ * motZ);
-                            motX /= len;
-                            motY /= len;
-                            motZ /= len;
-                            double startX = posX;
-                            double startY = posY;
-                            double startZ = posZ;
-                            double dirX = motX;
-                            double dirY = motY;
-                            double dirZ = motZ;
-                            double[] extraVelocity = new double[3];
-                            motX *= velocity;
-                            motY *= velocity;
-                            motZ *= velocity;
-                            if (this.addPlayerVelocity.isToggled()) {
-                                extraVelocity[0] = player.velocityX;
-                                extraVelocity[1] = player.onGround ? 0.0 : player.velocityY;
-                                extraVelocity[2] = player.velocityZ;
-                                motX += extraVelocity[0];
-                                motY += extraVelocity[1];
-                                motZ += extraVelocity[2];
-                            }
-
-                            double[] mot = new double[] {motX, motY, motZ};
-                            List<double[]> renderPoints = new ArrayList<>();
-                            HitResult hitBlock = null;
-                            Entity hitEntity = null;
-                            Box hitEntityBox = null;
-                            int hitType = 0;
-                            Vec3d hitPos = null;
-                            Direction hitFace = Direction.UP;
-                            Vec3d terminalPos = null;
-                            Vec3d landingOrigin = null;
-                            EntityRenderDispatcher rm = mc.getEntityRenderDispatcher();
-                            int maxSteps = (int) this.maxTicks.getInput();
-                            double eggRange = item == Items.EGG && this.isHypixelBedwars() ? BRIDGE_EGG_RANGE : 0.0;
-                            double travelled = 0.0;
-
-                            int SUB = 4;
-                            double hw = props.hitboxRadius;
-
-                            for (int i = 0; i < maxSteps; i++) {
-                                Trajectories.FluidState fluidState = this.sampleFluidState(posX, posY, posZ, props);
-                                mot[0] = motX;
-                                mot[1] = motY;
-                                mot[2] = motZ;
-                                this.applyWaterFlowAcceleration(fluidState, mot);
-                                motX = mot[0];
-                                motY = mot[1];
-                                motZ = mot[2];
-                                double nextX = posX + motX;
-                                double nextY = posY + motY;
-                                double nextZ = posZ + motZ;
-                                Vec3d start = new Vec3d(posX, posY, posZ);
-                                Vec3d end = new Vec3d(nextX, nextY, nextZ);
-                                ProjectileTrajectoryRenderer.BlockCollisionResult blockCollision =
-                                        ProjectileTrajectoryRenderer.getNearestBlockCollision(
-                                                start, end, props.ignoreBlockWithoutBoundingBox);
-                                HitResult blockMop = blockCollision.hit;
-                                double blockDistSq = blockCollision.distanceSq;
-                                Vec3d clampedEnd = blockMop != null
-                                        ? new Vec3d(blockMop.facePos.x, blockMop.facePos.y, blockMop.facePos.z)
-                                        : end;
-                                Box broadBox = new Box(posX - hw, posY - hw, posZ - hw, posX + hw, posY + hw, posZ + hw)
-                                        .expanded(motX, motY, motZ)
-                                        .grown(1.0, 1.0, 1.0);
-                                List<Entity> candidates = mc.world.getEntities(mc.getCamera(), broadBox);
-                                Entity bestEntity = null;
-                                Vec3d bestHitVec = null;
-                                Direction bestHitFace = null;
-                                Box bestBox = null;
-                                double bestDistSq = blockDistSq;
-
-                                for (Entity en : candidates) {
-                                    if (en instanceof LivingEntity
-                                            && !(en instanceof ArmorStandEntity)
-                                            && en.hasCollision()
-                                            && ((LivingEntity) en).deathTicks == 0
-                                            && (!(en instanceof PlayerEntity) || !AntiBot.isBot(en))) {
-                                        Box entityBox = en.getShape();
-                                        Box expandedEntityBox = this.expandEntityCollisionBox(entityBox);
-                                        HitResult mop = expandedEntityBox.clip(start, clampedEnd);
-                                        if (mop != null) {
-                                            double dSq = start.squaredDistanceTo(mop.facePos);
-                                            if (dSq + 1.0E-7 < bestDistSq) {
-                                                bestDistSq = dSq;
-                                                bestEntity = en;
-                                                bestHitVec = mop.facePos;
-                                                bestHitFace = mop.face;
-                                                bestBox = expandedEntityBox;
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (bestEntity != null) {
-                                    double hitT =
-                                            Math.sqrt(bestDistSq) / Math.sqrt(motX * motX + motY * motY + motZ * motZ);
-                                    hitT = Math.max(0.0, Math.min(1.0, hitT));
-                                    int subCount = (int) Math.ceil(hitT * 4.0);
-
-                                    for (int s = 0; s < subCount; s++) {
-                                        double t = s / 4.0;
-                                        renderPoints.add(new double[] {
-                                            posX + motX * t - rm.cameraX,
-                                            posY + motY * t - rm.cameraY,
-                                            posZ + motZ * t - rm.cameraZ
-                                        });
-                                    }
-
-                                    renderPoints.add(new double[] {
-                                        bestHitVec.x - rm.cameraX, bestHitVec.y - rm.cameraY, bestHitVec.z - rm.cameraZ
-                                    });
-                                    hitEntity = bestEntity;
-                                    hitEntityBox = bestBox;
-                                    landingOrigin = ProjectileTrajectoryRenderer.pearlTeleport(start);
-                                    hitType = 1;
-                                    hitPos = bestHitVec;
-                                    hitFace = bestHitFace;
-                                    break;
-                                }
-
-                                if (blockMop != null) {
-                                    Vec3d hitVec = blockMop.facePos;
-                                    int side = blockMop.face.getId();
-                                    hitType = side != 0 && side != 1 ? 2 : 3;
-                                    hitPos = hitVec;
-                                    hitFace = blockMop.face;
-                                    double segLenSq = motX * motX + motY * motY + motZ * motZ;
-                                    double hitDx = hitVec.x - posX;
-                                    double hitDy = hitVec.y - posY;
-                                    double hitDz = hitVec.z - posZ;
-                                    double hitT = segLenSq > 0.0
-                                            ? Math.sqrt((hitDx * hitDx + hitDy * hitDy + hitDz * hitDz) / segLenSq)
-                                            : 0.0;
-                                    hitT = Math.max(0.0, Math.min(1.0, hitT));
-                                    int subCount = (int) Math.ceil(hitT * 4.0);
-
-                                    for (int s = 0; s < subCount; s++) {
-                                        double t = s / 4.0;
-                                        renderPoints.add(new double[] {
-                                            posX + motX * t - rm.cameraX,
-                                            posY + motY * t - rm.cameraY,
-                                            posZ + motZ * t - rm.cameraZ
-                                        });
-                                    }
-
-                                    renderPoints.add(new double[] {
-                                        hitVec.x - rm.cameraX, hitVec.y - rm.cameraY, hitVec.z - rm.cameraZ
-                                    });
-                                    hitBlock = blockMop;
-                                    landingOrigin = ProjectileTrajectoryRenderer.pearlTeleport(start);
-                                    break;
-                                }
-
-                                if (eggRange > 0.0) {
-                                    double segmentLength = Math.sqrt(motX * motX + motY * motY + motZ * motZ);
-                                    if (segmentLength > 0.0 && travelled + segmentLength >= eggRange) {
-                                        double eggEnd = (eggRange - travelled) / segmentLength;
-                                        for (int s = 0; s < 4 && s / 4.0 < eggEnd; s++) {
-                                            double t = s / 4.0;
-                                            renderPoints.add(new double[] {
-                                                posX + motX * t - rm.cameraX,
-                                                posY + motY * t - rm.cameraY,
-                                                posZ + motZ * t - rm.cameraZ
-                                            });
-                                        }
-
-                                        hitPos = new Vec3d(
-                                                posX + motX * eggEnd, posY + motY * eggEnd, posZ + motZ * eggEnd);
-                                        renderPoints.add(new double[] {
-                                            hitPos.x - rm.cameraX, hitPos.y - rm.cameraY, hitPos.z - rm.cameraZ
-                                        });
-                                        break;
-                                    }
-
-                                    travelled += segmentLength;
-                                }
-
-                                for (int s = 0; s < 4; s++) {
-                                    double t = s / 4.0;
-                                    renderPoints.add(new double[] {
-                                        posX + motX * t - rm.cameraX,
-                                        posY + motY * t - rm.cameraY,
-                                        posZ + motZ * t - rm.cameraZ
-                                    });
-                                }
-
-                                posX = nextX;
-                                posY = nextY;
-                                posZ = nextZ;
-                                terminalPos = new Vec3d(posX, posY, posZ);
-                                mot[0] = motX;
-                                mot[1] = motY;
-                                mot[2] = motZ;
-                                this.tickPostMoveVelocity(posX, posY, posZ, props, fluidState, mot);
-                                motX = mot[0];
-                                motY = mot[1];
-                                motZ = mot[2];
-                                if (posY < -64.0) {
-                                    break;
-                                }
-                            }
-
-                            boolean risky = false;
-                            if (item == Items.ENDER_PEARL) {
-                                this.heldPearlLanding = landingOrigin;
-                                this.heldPearlLandingTime = System.currentTimeMillis();
-                                if (landingOrigin != null) {
-                                    this.projectileRenderer.pearlLandings.add(landingOrigin);
-                                    risky = this.riskyPearl.isToggled()
-                                            && this.isRiskyPearl(
-                                                    startX,
-                                                    startY,
-                                                    startZ,
-                                                    dirX,
-                                                    dirY,
-                                                    dirZ,
-                                                    velocity,
-                                                    extraVelocity,
-                                                    props,
-                                                    maxSteps,
-                                                    landingOrigin);
-                                }
-                            }
-
-                            if (hitPos == null
-                                    && props.physicsModel == Trajectories.PhysicsModel.FISH_HOOK
-                                    && terminalPos != null) {
-                                hitPos = terminalPos;
-                            }
-
-                            int color;
-                            switch (hitType) {
-                                case 1:
-                                    color = this.enemyColor.getColor();
-                                    break;
-                                case 2:
-                                    color = this.wallColor.getColor();
-                                    break;
-                                case 3:
-                                    color = this.groundColor.getColor();
-                                    break;
-                                default:
-                                    color = this.defaultColor.getColor();
-                            }
-
-                            if (risky) {
-                                color = this.riskyColor.getColor();
-                            }
-
-                            float r = (color >> 16 & 0xFF) / 255.0F;
-                            float g = (color >> 8 & 0xFF) / 255.0F;
-                            float b = (color & 0xFF) / 255.0F;
-                            GL11.glPushMatrix();
-                            GL11.glEnable(GL11.GL_LINE_SMOOTH);
-                            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-                            GL11.glEnable(GL11.GL_BLEND);
-                            GL11.glDisable(GL11.GL_TEXTURE_2D);
-                            if (item == Items.BOW && this.enableBowDepth.isToggled()) {
-                                GL11.glEnable(GL11.GL_DEPTH_TEST);
-                            } else {
-                                GL11.glDisable(GL11.GL_DEPTH_TEST);
-                            }
-
-                            GL11.glDepthMask(false);
-                            float lineW = (float) this.lineThickness.getInput();
-                            GL11.glColor4f(r, g, b, 1.0F);
-                            GL11.glLineWidth(lineW);
-                            GL11.glBegin(GL11.GL_LINE_STRIP);
-                            boolean first = true;
-
-                            for (double[] pt : this.clipRenderPoints(renderPoints, hiddenRenderDistance)) {
-                                if (first && this.shortenLine.isToggled()) {
-                                    first = false;
-                                } else {
-                                    first = false;
-                                    GL11.glVertex3d(pt[0], pt[1], pt[2]);
-                                }
-                            }
-
-                            GL11.glEnd();
-                            if (hitEntity != null && this.highlightEntities.isToggled() && hitEntityBox != null) {
-                                double ex = RenderUtils.lerpX(hitEntity, partialTicks);
-                                double ey = RenderUtils.lerpY(hitEntity, partialTicks);
-                                double ez = RenderUtils.lerpZ(hitEntity, partialTicks);
-                                Box renderBox = new Box(
-                                        hitEntityBox.minX - hitEntity.x + ex,
-                                        hitEntityBox.minY - hitEntity.y + ey,
-                                        hitEntityBox.minZ - hitEntity.z + ez,
-                                        hitEntityBox.maxX - hitEntity.x + ex,
-                                        hitEntityBox.maxY - hitEntity.y + ey,
-                                        hitEntityBox.maxZ - hitEntity.z + ez);
-                                GL11.glColor4f(r, g, b, 1.0F);
-                                RenderUtils.drawOutlinedBox(renderBox, rm.cameraX, rm.cameraY, rm.cameraZ);
-                            } else if (hitBlock != null && !this.showLanding.isToggled()) {
-                                BlockPos bpos = hitBlock.getPos();
-                                Box selBox = BlockUtils.getBlockSelectionBox(bpos);
-                                if (selBox != null) {
-                                    GL11.glColor4f(r, g, b, 1.0F);
-                                    RenderUtils.drawOutlinedBox(selBox, rm.cameraX, rm.cameraY, rm.cameraZ);
-                                }
-                            }
-
-                            if (this.showLanding.isToggled() && hitPos != null) {
-                                this.renderLandingIndicator(
-                                        hitPos, hitFace, rm.cameraX, rm.cameraY, rm.cameraZ, r, g, b, hitType);
-                            }
-
-                            GL11.glDisable(GL11.GL_BLEND);
-                            GL11.glEnable(GL11.GL_TEXTURE_2D);
-                            GL11.glEnable(GL11.GL_DEPTH_TEST);
-                            GL11.glDepthMask(true);
-                            GL11.glDisable(GL11.GL_LINE_SMOOTH);
-                            GL11.glPopMatrix();
-                        }
+        // Use the last movement packet for physics: use-item is sent before the next movement packet.
+        IAccessorEntityPlayerSP sent = (IAccessorEntityPlayerSP) player;
+        RotationHelper rotations = RotationHelper.get();
+        boolean silent = aim != null && aim.hasSilentAim() && rotations.isActive();
+        Float silentYaw = silent ? rotations.getServerYaw() : null;
+        Float silentPitch = silent ? rotations.getServerPitch() : null;
+        float yaw = (float) Math.toRadians(silentYaw == null ? sent.getLastReportedYaw() : silentYaw);
+        float pitch = (float) Math.toRadians(silentPitch == null ? sent.getLastReportedPitch() : silentPitch);
+        double x = sent.getLastReportedPosX() - MathHelper.cos(yaw) * 0.16F;
+        double y = sent.getLastReportedPosY() + player.getEyeHeight() - 0.1;
+        double z = sent.getLastReportedPosZ() - MathHelper.sin(yaw) * 0.16F;
+        double dirX = -MathHelper.sin(yaw) * MathHelper.cos(pitch);
+        double dirY = -MathHelper.sin(
+                model == Motion.POTION || model == Motion.EXPERIENCE ? pitch - (float) Math.toRadians(20) : pitch);
+        double dirZ = MathHelper.cos(yaw) * MathHelper.cos(pitch);
+        double length = Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ);
+        dirX /= length;
+        dirY /= length;
+        dirZ /= length;
+        boolean moving = addPlayerVelocity.isToggled();
+        double extraX = moving ? player.velocityX : 0;
+        double extraY = moving && !player.onGround ? player.velocityY : 0;
+        double extraZ = moving ? player.velocityZ : 0;
+        double vx = dirX * speed + extraX, vy = dirY * speed + extraY, vz = dirZ * speed + extraZ;
+        double range = stack.getItem() == Items.EGG && isHypixelBedwars() ? BRIDGE_EGG_RANGE : 0;
+        int steps = (int) maxTicks.getInput();
+        if (heldPath == null
+                || model != heldMotion
+                || heldCamera != mc.getCamera()
+                || lastSteps != steps
+                || lastRange != range
+                || x != lastX
+                || y != lastY
+                || z != lastZ
+                || vx != lastVx
+                || vy != lastVy
+                || vz != lastVz) {
+            heldPath =
+                    ProjectileTrajectoryRenderer.predictHeld(model, new Vec3d(x, y, z), vx, vy, vz, steps, range, true);
+            heldMotion = model;
+            heldCamera = mc.getCamera();
+            lastSteps = steps;
+            lastRange = range;
+            lastX = x;
+            lastY = y;
+            lastZ = z;
+            lastVx = vx;
+            lastVy = vy;
+            lastVz = vz;
+            riskChecked = false;
+        }
+        boolean risky = false;
+        if (model == Motion.PEARL) {
+            heldPearlLanding = heldPath.landingOrigin;
+            heldPearlLandingTime = System.currentTimeMillis();
+            if (heldPearlLanding != null) {
+                projectileRenderer.pearlLandings.add(heldPearlLanding);
+                if (riskyPearl.isToggled()) {
+                    if (!riskChecked) {
+                        riskResult = isRiskyPearl(
+                                new Vec3d(x, y, z),
+                                dirX,
+                                dirY,
+                                dirZ,
+                                speed,
+                                extraX,
+                                extraY,
+                                extraZ,
+                                steps,
+                                heldPearlLanding);
+                        riskChecked = true;
                     }
+                    risky = riskResult;
                 }
             }
+        }
+        drawLocal(heldPath, partialTicks, risky);
+    }
+
+    private void drawLocal(Path path, float partialTicks, boolean risky) {
+        EntityRenderDispatcher camera = mc.getEntityRenderDispatcher();
+        Entity hit = path.hitEntity;
+        boolean vertical = path.hitFace == Direction.DOWN || path.hitFace == Direction.UP;
+        int color = (risky
+                        ? riskyColor
+                        : hit != null
+                                ? enemyColor
+                                : path.hitBlockPos == null ? defaultColor : vertical ? groundColor : wallColor)
+                .getColor();
+        float r = (color >> 16 & 255) / 255F, g = (color >> 8 & 255) / 255F, b = (color & 255) / 255F;
+        projectileRenderer.beginLine(
+                heldMotion == Motion.ARROW && enableBowDepth.isToggled(), (float) lineThickness.getInput(), r, g, b);
+
+        // Anchor the line to the interpolated hand. The offset fades to zero at the actual hit.
+        IAccessorEntityPlayerSP sent = (IAccessorEntityPlayerSP) mc.player;
+        double dx = RenderUtils.lerpX(mc.player, partialTicks) - sent.getLastReportedPosX();
+        double dy = RenderUtils.lerpY(mc.player, partialTicks) - sent.getLastReportedPosY();
+        double dz = RenderUtils.lerpZ(mc.player, partialTicks) - sent.getLastReportedPosZ();
+        if (dx * dx + dy * dy + dz * dz > 16) dx = dy = dz = 0;
+        path.drawHeld(dx, dy, dz, mc.options.perspective == 0 ? 0.5 : 0, shortenLine.isToggled());
+        if (hit != null && highlightEntities.isToggled()) {
+            Box box = path.hitEntityBox.moved(
+                    RenderUtils.lerpX(hit, partialTicks) - hit.x,
+                    RenderUtils.lerpY(hit, partialTicks) - hit.y,
+                    RenderUtils.lerpZ(hit, partialTicks) - hit.z);
+            RenderUtils.drawOutlinedBox(box, camera.cameraX, camera.cameraY, camera.cameraZ);
+        } else if (path.hitBlockPos != null && !showLanding.isToggled()) {
+            Box box = BlockUtils.getBlockSelectionBox(path.hitBlockPos);
+            if (box != null) RenderUtils.drawOutlinedBox(box, camera.cameraX, camera.cameraY, camera.cameraZ);
+        }
+        if (showLanding.isToggled() && path.impactPosition != null) {
+            renderLandingIndicator(
+                    path.impactPosition,
+                    path.hitFace,
+                    camera.cameraX,
+                    camera.cameraY,
+                    camera.cameraZ,
+                    r,
+                    g,
+                    b,
+                    hit != null);
         }
     }
 
@@ -1050,7 +605,12 @@ public class Trajectories extends Module {
     private void renderResults(ForgeEvents.RenderWorldLastEvent event) {
         boolean bedWarsRules = this.bedWarsRules();
         boolean placedOnly = bedWarsRules && this.resultPlacedOnly.isToggled();
-        List<ExplosionPredictor.Result> explosions = new ArrayList<>();
+        explosions.clear();
+        if (tntBedWars != bedWarsRules) {
+            tntBedWars = bedWarsRules;
+            heldPlace = null;
+            tntCenters.clear();
+        }
         if (this.resultExplosions.isToggled()) {
             float power = (float) this.fireballPower.getInput();
             for (Vec3d center : this.projectileRenderer.fireballExplosions) {
@@ -1069,14 +629,18 @@ public class Trajectories extends Module {
         }
 
         if (this.resultPrimedTnt.isToggled()) {
-            boolean bedWars = Utils.sidebarTitleContainsBedWars();
             for (Entity entity : OverlayEntityScans.render(event, mc, Kind.PRIMED_TNT)) {
                 if (entity instanceof PrimedTntEntity && !entity.removed) {
-                    Vec3d center = this.primedTntCenter((PrimedTntEntity) entity, bedWars);
-                    if (center != null) {
-                        explosions.add(this.explosionPredictor.predict(
-                                center, tntPower, ExplosionPredictor.Source.TNT, bedWarsRules, placedOnly));
+                    PrimedTntEntity tnt = (PrimedTntEntity) entity;
+                    Vec3d center = tntCenters.get(tnt);
+                    if (center == null) {
+                        int fuse = bedWarsRules ? tnt.fuseTimer - BEDWARS_TNT_FUSE_OFFSET : tnt.fuseTimer + 1;
+                        if (fuse <= 0) continue;
+                        center = tntCenter(tnt, tnt.getShape(), tnt.velocityX, tnt.velocityY, tnt.velocityZ, fuse);
+                        tntCenters.put(tnt, center);
                     }
+                    explosions.add(this.explosionPredictor.predict(
+                            center, tntPower, ExplosionPredictor.Source.TNT, bedWarsRules, placedOnly));
                 }
             }
         }
@@ -1086,30 +650,26 @@ public class Trajectories extends Module {
             return;
         }
 
-        // A block hit by several explosions is drawn once, as its surest result.
-        java.util.Map<BlockPos, Boolean> blocks = new java.util.LinkedHashMap<>();
-        for (ExplosionPredictor.Result result : explosions) {
-            for (BlockPos pos : result.maybe) {
-                blocks.putIfAbsent(pos, false);
-            }
-
-            for (BlockPos pos : result.sure) {
-                blocks.put(pos, true);
-            }
-        }
-
         EntityRenderDispatcher rm = mc.getEntityRenderDispatcher();
         RenderUtils.withWorldOverlay(false, () -> {
             GL11.glEnable(GL11.GL_LINE_SMOOTH);
             GL11.glLineWidth(1.5F);
-            for (java.util.Map.Entry<BlockPos, Boolean> entry : blocks.entrySet()) {
-                BlockPos pos = entry.getKey();
-                int color = entry.getValue() ? this.breaksColor.getColor() : this.mightBreakColor.getColor();
-                Box box = new Box(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1)
-                        .grown(0.002, 0.002, 0.002);
-                this.drawResultBox(box, color, entry.getValue() ? 0.3F : 0.15F, rm);
+            int sure = breaksColor.getColor(), maybe = mightBreakColor.getColor();
+            if (explosions.size() == 1) {
+                ExplosionPredictor.Result result = explosions.get(0);
+                for (BlockPos pos : result.maybe) drawBlock(pos, maybe, 0.15F, rm);
+                for (BlockPos pos : result.sure) drawBlock(pos, sure, 0.3F, rm);
+            } else if (!explosions.isEmpty()) {
+                // Overlapping explosions share a single fill, using the surest outcome.
+                Map<BlockPos, Boolean> blocks = new LinkedHashMap<>();
+                for (ExplosionPredictor.Result result : explosions) {
+                    for (BlockPos pos : result.maybe) blocks.putIfAbsent(pos, false);
+                    for (BlockPos pos : result.sure) blocks.put(pos, true);
+                }
+                for (Map.Entry<BlockPos, Boolean> entry : blocks.entrySet()) {
+                    drawBlock(entry.getKey(), entry.getValue() ? sure : maybe, entry.getValue() ? 0.3F : 0.15F, rm);
+                }
             }
-
             if (landings != null) {
                 int color = this.pearlLandingColor.getColor();
                 for (Vec3d landing : landings) {
@@ -1120,19 +680,21 @@ public class Trajectories extends Module {
                             landing.x + 0.3,
                             landing.y + 1.8,
                             landing.z + 0.3);
-                    this.drawResultBox(box, color, 0.15F, rm);
+                    this.drawResultBox(box.moved(-rm.cameraX, -rm.cameraY, -rm.cameraZ), color, 0.15F);
                 }
             }
         });
     }
 
-    private void drawResultBox(Box box, int color, float fillAlpha, EntityRenderDispatcher rm) {
-        float r = (color >> 16 & 0xFF) / 255.0F;
-        float g = (color >> 8 & 0xFF) / 255.0F;
-        float b = (color & 0xFF) / 255.0F;
-        RenderUtils.drawBoundingBox(box.moved(-rm.cameraX, -rm.cameraY, -rm.cameraZ), r, g, b, fillAlpha);
-        GL11.glColor4f(r, g, b, 0.9F);
-        RenderUtils.drawOutlinedBox(box, rm.cameraX, rm.cameraY, rm.cameraZ);
+    private void drawBlock(BlockPos pos, int color, float alpha, EntityRenderDispatcher rm) {
+        double x = pos.getX() - rm.cameraX, y = pos.getY() - rm.cameraY, z = pos.getZ() - rm.cameraZ;
+        drawResultBox(new Box(x - 0.002, y - 0.002, z - 0.002, x + 1.002, y + 1.002, z + 1.002), color, alpha);
+    }
+
+    private void drawResultBox(Box box, int color, float alpha) {
+        RenderUtils.drawSolidBox(box, Utils.mergeAlpha(color, (int) (alpha * 255)));
+        RenderUtils.glColor(color, 0.9F);
+        WorldRenderer.renderOutlineShape(box);
     }
 
     /** Where held TNT would be placed (the face you look at) and explode, if you right-clicked now. */
@@ -1151,59 +713,56 @@ public class Trajectories extends Module {
             return null;
         }
 
-        return new Vec3d(place.getX() + 0.5, place.getY() + ExplosionPredictor.TNT_HEIGHT_OFFSET, place.getZ() + 0.5);
+        if (!place.equals(heldPlace)) {
+            // The random horizontal kick isn't known before priming. Trace the centre of the placement.
+            double x = place.getX() + 0.5, y = place.getY(), z = place.getZ() + 0.5;
+            double half = 0.98F * 0.5;
+            Box box = new Box(x - half, y, z - half, x + half, y + 0.98F, z + half);
+            heldCenter = tntCenter(null, box, 0, 0.2F, 0, tntBedWars ? 80 - BEDWARS_TNT_FUSE_OFFSET : MAX_TNT_FUSE);
+            heldPlace = place;
+        }
+        return heldCenter;
     }
 
-    /** Lets lit TNT fall (vanilla movement) for the rest of its fuse and returns where it explodes. */
-    private Vec3d primedTntCenter(PrimedTntEntity tnt, boolean bedWars) {
-        int fuse = bedWars ? tnt.fuseTimer - BEDWARS_TNT_FUSE_OFFSET : tnt.fuseTimer;
-        if (fuse < 1) {
-            return null;
-        }
-
-        Box box = tnt.getShape();
-        double motionX = tnt.velocityX;
-        double motionY = tnt.velocityY;
-        double motionZ = tnt.velocityZ;
+    /** Vanilla moves before testing fuseTimer--. The Bed Wars offset uses observed server timing. */
+    private Vec3d tntCenter(PrimedTntEntity tnt, Box box, double motionX, double motionY, double motionZ, int fuse) {
         for (int tick = 0; tick < Math.min(fuse, MAX_TNT_FUSE); tick++) {
-            if (Math.abs(motionX) < 0.003 && Math.abs(motionZ) < 0.003 && tnt.onGround && tick == 0) {
-                break;
-            }
-
-            motionY -= 0.04;
-            List<Box> collisions = mc.world.getCollisions(tnt, box.expanded(motionX, motionY, motionZ));
+            motionY -= 0.04F;
+            Box sweep = box.expanded(motionX, motionY, motionZ);
+            List<Box> collisions =
+                    tnt == null ? mc.world.getBlockCollisions(sweep) : mc.world.getCollisions(tnt, sweep);
             double moveY = motionY;
             for (Box collision : collisions) {
                 moveY = collision.intersectY(box, moveY);
             }
 
-            box = box.moved(0.0, moveY, 0.0);
+            if (moveY != 0) box = box.moved(0.0, moveY, 0.0);
             double moveX = motionX;
             for (Box collision : collisions) {
                 moveX = collision.intersectX(box, moveX);
             }
 
-            box = box.moved(moveX, 0.0, 0.0);
+            if (moveX != 0) box = box.moved(moveX, 0.0, 0.0);
             double moveZ = motionZ;
             for (Box collision : collisions) {
                 moveZ = collision.intersectZ(box, moveZ);
             }
 
-            box = box.moved(0.0, 0.0, moveZ);
+            if (moveZ != 0) box = box.moved(0.0, 0.0, moveZ);
             boolean onGround = moveY != motionY && motionY < 0.0;
-            motionX = moveX != motionX ? 0.0 : motionX * 0.98;
-            motionY = moveY != motionY ? 0.0 : motionY * 0.98;
-            motionZ = moveZ != motionZ ? 0.0 : motionZ * 0.98;
+            motionX = moveX != motionX ? 0.0 : motionX * 0.98F;
+            motionY = moveY != motionY ? 0.0 : motionY * 0.98F;
+            motionZ = moveZ != motionZ ? 0.0 : motionZ * 0.98F;
             if (onGround) {
-                motionX *= 0.7;
-                motionZ *= 0.7;
-                motionY *= -0.5;
+                motionX *= 0.7F;
+                motionZ *= 0.7F;
+                if (motionX == 0 && motionZ == 0) break;
             }
         }
 
         return new Vec3d(
                 (box.minX + box.maxX) * 0.5,
-                box.minY + ExplosionPredictor.TNT_HEIGHT_OFFSET,
+                box.minY + (tntBedWars ? 0 : (tnt == null ? 0.98F : tnt.height) / 16F),
                 (box.minZ + box.maxZ) * 0.5);
     }
 
@@ -1216,13 +775,13 @@ public class Trajectories extends Module {
             float r,
             float g,
             float b,
-            int hitType) {
+            boolean entityHit) {
         if (this.target.is(TARGET_CROSS)) {
             ProjectileTrajectoryRenderer.renderCrossIndicator(
                     hitPos, hitFace, camX, camY, camZ, r, g, b, this.autoScale.isToggled(), (float)
                             this.lineThickness.getInput());
         } else {
-            double boxSize = hitType == 1 ? 0.4 : 0.2;
+            double boxSize = entityHit ? 0.4 : 0.2;
             Box worldBox = new Box(
                     hitPos.x - boxSize,
                     hitPos.y - boxSize,
@@ -1239,7 +798,7 @@ public class Trajectories extends Module {
             double x = hitPos.x - camX;
             double y = hitPos.y - camY;
             double z = hitPos.z - camZ;
-            double crossSize = hitType == 1 ? 0.5 : 0.3;
+            double crossSize = entityHit ? 0.5 : 0.3;
             GL11.glLineWidth(1.5F);
             GL11.glColor4f(r, g, b, 1.0F);
             GL11.glBegin(GL11.GL_LINES);
@@ -1250,57 +809,6 @@ public class Trajectories extends Module {
             GL11.glVertex3d(x, y, z - crossSize);
             GL11.glVertex3d(x, y, z + crossSize);
             GL11.glEnd();
-        }
-    }
-
-    private static final class FluidState {
-        final boolean inWater;
-        final boolean inLava;
-        final Vec3d flowDirection;
-
-        FluidState(boolean inWater, boolean inLava, Vec3d flowDirection) {
-            this.inWater = inWater;
-            this.inLava = inLava;
-            this.flowDirection = flowDirection;
-        }
-    }
-
-    private enum PhysicsModel {
-        ARROW,
-        THROWABLE,
-        FISH_HOOK;
-    }
-
-    private static final class TrajectoryProps {
-        final Trajectories.PhysicsModel physicsModel;
-        final double gravity;
-        final double drag;
-        final double dragInWater;
-        final double hitboxRadius;
-        final double width;
-        final double height;
-        final double initialVelocity;
-        final boolean ignoreBlockWithoutBoundingBox;
-
-        TrajectoryProps(
-                Trajectories.PhysicsModel physicsModel,
-                double gravity,
-                double drag,
-                double dragInWater,
-                double hitboxRadius,
-                double width,
-                double height,
-                double initialVelocity,
-                boolean ignoreBlockWithoutBoundingBox) {
-            this.physicsModel = physicsModel;
-            this.gravity = gravity;
-            this.drag = drag;
-            this.dragInWater = dragInWater;
-            this.hitboxRadius = hitboxRadius;
-            this.width = width;
-            this.height = height;
-            this.initialVelocity = initialVelocity;
-            this.ignoreBlockWithoutBoundingBox = ignoreBlockWithoutBoundingBox;
         }
     }
 }

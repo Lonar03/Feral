@@ -3,8 +3,6 @@ package pool.party.feral.utility;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.block.Block;
-import net.minecraft.block.LiquidBlock;
-import net.minecraft.block.material.Material;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.ArmorStandEntity;
@@ -27,23 +25,21 @@ public final class FireballSImulator {
     private static final double SEARCH_EXPANSION = 1.0;
     private static final double COLLISION_EPSILON_SQ = 1.0E-7;
     private static final double WATER_FLOW_ACCELERATION = 0.014;
-    private static final double WATER_CHECK_EXPAND_Y = -0.4F;
-    private static final double WATER_CHECK_CONTRACT = 0.001;
     private static final float AIR_MOTION_FACTOR = 0.95F;
     private static final float WATER_MOTION_FACTOR = 0.8F;
 
     private FireballSImulator() {}
 
     public static FireballSImulator.Result simulate(FireballEntity fireball) {
-        return simulate(fireball, null, 300, false);
+        return simulate(fireball, null, DEFAULT_MAX_TICKS, false);
     }
 
     public static FireballSImulator.Result simulate(FireballEntity fireball, Vec3d accelerationOverride) {
-        return simulate(fireball, accelerationOverride, 300, false);
+        return simulate(fireball, accelerationOverride, DEFAULT_MAX_TICKS, false);
     }
 
     public static FireballSImulator.Result simulateCenterLine(FireballEntity fireball, Vec3d accelerationOverride) {
-        return simulate(fireball, accelerationOverride, 300, true);
+        return simulate(fireball, accelerationOverride, DEFAULT_MAX_TICKS, true);
     }
 
     public static FireballSImulator.Result simulate(FireballEntity fireball, int maxTicks) {
@@ -92,25 +88,20 @@ public final class FireballSImulator {
         }
 
         int simulatedTicks = 0;
-        Vec3d finalPosition = new Vec3d(posX, posY, posZ);
 
         for (int tick = 0; tick < Math.max(1, maxTicks); tick++) {
             simulatedTicks = tick + 1;
-            double[] motion = motionRef(motionX, motionY, motionZ);
-            FireballSImulator.WaterState waterState =
-                    sampleWaterState(world, posX, posY, posZ, width, height, fireball);
-            if (waterState.flowDirection.length() > 0.0) {
-                motion[0] += waterState.flowDirection.x * 0.014;
-                motion[1] += waterState.flowDirection.y * 0.014;
-                motion[2] += waterState.flowDirection.z * 0.014;
+            Box box = getBoundingBox(posX, posY, posZ, width, height);
+            ProjectileTrajectoryRenderer.FluidState waterState =
+                    ProjectileTrajectoryRenderer.sampleWater(world, box, fireball);
+            if (waterState.inWater) {
+                motionX += waterState.flowDirection.x * WATER_FLOW_ACCELERATION;
+                motionY += waterState.flowDirection.y * WATER_FLOW_ACCELERATION;
+                motionZ += waterState.flowDirection.z * WATER_FLOW_ACCELERATION;
             }
-
-            motionX = motion[0];
-            motionY = motion[1];
-            motionZ = motion[2];
             Vec3d start = new Vec3d(posX, posY + collisionOffsetY, posZ);
             Vec3d end = new Vec3d(posX + motionX, posY + motionY + collisionOffsetY, posZ + motionZ);
-            Box sweepBounds = getSweepBounds(posX, posY, posZ, motionX, motionY, motionZ, width, height);
+            Box sweepBounds = box.expanded(motionX, motionY, motionZ);
             FireballSImulator.BlockCollisionResult blockCollision =
                     getBlockCollision(world, start, end, sweepBounds, halfWidth, collisionHeight);
             HitResult blockHit = blockCollision.collision;
@@ -170,11 +161,11 @@ public final class FireballSImulator {
             posX += motionX;
             posY += motionY;
             posZ += motionZ;
-            finalPosition = new Vec3d(posX, posY, posZ);
+
             motionX += accelerationX;
             motionY += accelerationY;
             motionZ += accelerationZ;
-            float motionFactor = waterState.inWater ? 0.8F : 0.95F;
+            float motionFactor = waterState.inWater ? WATER_MOTION_FACTOR : AIR_MOTION_FACTOR;
             motionX *= motionFactor;
             motionY *= motionFactor;
             motionZ *= motionFactor;
@@ -184,6 +175,7 @@ public final class FireballSImulator {
             }
         }
 
+        Vec3d finalPosition = new Vec3d(posX, posY, posZ);
         return new FireballSImulator.Result(
                 FireballSImulator.HitType.NONE, null, null, finalPosition, finalPosition, simulatedTicks, null);
     }
@@ -191,26 +183,6 @@ public final class FireballSImulator {
     private static Box getBoundingBox(double posX, double posY, double posZ, float width, float height) {
         double halfWidth = width * 0.5;
         return new Box(posX - halfWidth, posY, posZ - halfWidth, posX + halfWidth, posY + height, posZ + halfWidth);
-    }
-
-    private static Box getSweepBounds(
-            double posX,
-            double posY,
-            double posZ,
-            double motionX,
-            double motionY,
-            double motionZ,
-            float width,
-            float height) {
-        Box startBox = getBoundingBox(posX, posY, posZ, width, height);
-        Box endBox = startBox.moved(motionX, motionY, motionZ);
-        return new Box(
-                Math.min(startBox.minX, endBox.minX),
-                Math.min(startBox.minY, endBox.minY),
-                Math.min(startBox.minZ, endBox.minZ),
-                Math.max(startBox.maxX, endBox.maxX),
-                Math.max(startBox.maxY, endBox.maxY),
-                Math.max(startBox.maxZ, endBox.maxZ));
     }
 
     private static Box expandTargetForProjectile(
@@ -236,7 +208,7 @@ public final class FireballSImulator {
             return new FireballSImulator.BlockCollisionResult(null, null, Double.MAX_VALUE);
         }
 
-        List<Box> collisionBoxes = new ArrayList<>();
+        List<Box> collisionBoxes = null;
         Mutable mutablePos = new Mutable();
         HitResult bestCollision = null;
         Vec3d bestImpactPosition = null;
@@ -249,7 +221,8 @@ public final class FireballSImulator {
                     BlockState blockState = world.getBlockState(mutablePos);
                     Block block = blockState.getBlock();
                     if (block.canRayTrace(blockState, false)) {
-                        collisionBoxes.clear();
+                        if (collisionBoxes == null) collisionBoxes = new ArrayList<>();
+                        else collisionBoxes.clear();
                         block.addCollisions(world, mutablePos, blockState, sweepBounds, collisionBoxes, null);
 
                         for (Box collisionBox : collisionBoxes) {
@@ -275,53 +248,6 @@ public final class FireballSImulator {
         }
 
         return new FireballSImulator.BlockCollisionResult(bestCollision, bestImpactPosition, bestDistanceSq);
-    }
-
-    private static FireballSImulator.WaterState sampleWaterState(
-            World world, double posX, double posY, double posZ, float width, float height, Entity fireball) {
-        Box waterCheckBox = getBoundingBox(posX, posY, posZ, width, height)
-                .grown(0.0, -0.4F, 0.0)
-                .contract(0.001, 0.001, 0.001);
-        int minX = MathHelper.floor(waterCheckBox.minX);
-        int maxX = MathHelper.floor(waterCheckBox.maxX + 1.0);
-        int minY = MathHelper.floor(waterCheckBox.minY);
-        int maxY = MathHelper.floor(waterCheckBox.maxY + 1.0);
-        int minZ = MathHelper.floor(waterCheckBox.minZ);
-        int maxZ = MathHelper.floor(waterCheckBox.maxZ + 1.0);
-        if (!world.isAreaLoaded(new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), true)) {
-            return new FireballSImulator.WaterState(false, new Vec3d(0.0, 0.0, 0.0));
-        }
-
-        boolean inWater = false;
-        Vec3d flow = new Vec3d(0.0, 0.0, 0.0);
-        Mutable mutablePos = new Mutable();
-
-        for (int x = minX; x < maxX; x++) {
-            for (int y = minY; y < maxY; y++) {
-                for (int z = minZ; z < maxZ; z++) {
-                    mutablePos.set(x, y, z);
-                    BlockState blockState = world.getBlockState(mutablePos);
-                    if (blockState.getBlock().getMaterial() == Material.WATER) {
-                        double liquidSurfaceY =
-                                y + 1 - LiquidBlock.getHeightLoss((Integer) blockState.get(LiquidBlock.LEVEL));
-                        if (!(maxY < liquidSurfaceY)) {
-                            inWater = true;
-                            flow = blockState.getBlock().applyMaterialDrag(world, mutablePos, fireball, flow);
-                        }
-                    }
-                }
-            }
-        }
-
-        if (flow.length() > 0.0) {
-            flow = flow.normalize();
-        }
-
-        return new FireballSImulator.WaterState(inWater, flow);
-    }
-
-    private static double[] motionRef(double motionX, double motionY, double motionZ) {
-        return new double[] {motionX, motionY, motionZ};
     }
 
     private static final class BlockCollisionResult {
@@ -419,16 +345,6 @@ public final class FireballSImulator {
 
         public int getSimulatedTicks() {
             return this.simulatedTicks;
-        }
-    }
-
-    private static final class WaterState {
-        private final boolean inWater;
-        private final Vec3d flowDirection;
-
-        private WaterState(boolean inWater, Vec3d flowDirection) {
-            this.inWater = inWater;
-            this.flowDirection = flowDirection;
         }
     }
 }

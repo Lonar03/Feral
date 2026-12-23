@@ -31,6 +31,7 @@ import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.Utils;
 import pool.party.feral.utility.shader.GlowShader;
 import pool.party.feral.utility.shader.HeavyGlowShader;
+import pool.party.feral.utility.shader.OutlineCoverage;
 import pool.party.feral.utility.shader.OutlineShader;
 
 public class PlayerESP extends Module {
@@ -55,11 +56,13 @@ public class PlayerESP extends Module {
     private final List<PlayerESP.EspRenderState> renderStates = new ArrayList<>();
     private final List<PlayerESP.EspRenderState> visibleRenderStates = new ArrayList<>();
     private final Map<PlayerEntity, PlayerESP.EspRenderState> playerRenderStates = new HashMap<>();
+    private boolean skeletonIndexReady;
     private final double[] projectedPoint = new double[3];
     private RenderUtils.ProjectionContext projectionContext;
     private int renderStateCount;
     private int visibleRenderStateCount;
     private RenderTarget outlineFramebuffer;
+    private final OutlineCoverage coverage = new OutlineCoverage();
     private final OutlineShader outlineShader = new OutlineShader();
     private final HeavyGlowShader heavyGlowShader = new HeavyGlowShader();
     private final GlowShader glowShader = new GlowShader();
@@ -88,16 +91,32 @@ public class PlayerESP extends Module {
     @Override
     public void onDisable() {
         this.clearRenderStates();
+        mc.executeTask(this::releaseOutlineBuffers);
     }
 
     @ForgeEvents.SubscribeEvent
     public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
         this.clearRenderStates();
+        this.releaseOutlineBuffers();
+    }
+
+    private void releaseOutlineBuffers() {
+        if (this.outlineFramebuffer == null || renderingOutlinePass || !GLX.useFbo()) {
+            return;
+        }
+        int framebuffer = GL11.glGetInteger(36006);
+        this.outlineFramebuffer.destroyBuffers();
+        this.outlineFramebuffer = null;
+        this.coverage.release();
+        GLX.bindFramebuffer(GLX.GL_FRAMEBUFFER, framebuffer);
     }
 
     @ForgeEvents.SubscribeEvent
     public void onClientTick(ForgeEvents.TickEvent.ClientTickEvent event) {
         if (event.phase == ForgeEvents.TickEvent.Phase.END) {
+            if (!this.heavyGlow.isToggled() && !this.outline.isToggled()) {
+                this.releaseOutlineBuffers();
+            }
             if (Utils.nullCheck() && mc.world != null) {
                 this.updateRenderStates();
             } else {
@@ -109,6 +128,9 @@ public class PlayerESP extends Module {
     @ForgeEvents.SubscribeEvent
     public void onRenderPlayerEvent(ForgeEvents.RenderPlayerEvent.Post e) {
         if (this.skeleton.isToggled() && e.entityPlayer != null && Utils.nullCheck()) {
+            if (!this.skeletonIndexReady) {
+                this.indexSkeletonPlayers();
+            }
             PlayerESP.EspRenderState renderState = this.playerRenderStates.get(e.entityPlayer);
             if (renderState != null) {
                 this.renderSkeleton(
@@ -118,6 +140,16 @@ public class PlayerESP extends Module {
                         e.partialRenderTick);
             }
         }
+    }
+
+    private void indexSkeletonPlayers() {
+        for (int i = 0; i < this.renderStateCount; i++) {
+            EspRenderState state = this.renderStates.get(i);
+            if (state.entity instanceof PlayerEntity) {
+                this.playerRenderStates.put((PlayerEntity) state.entity, state);
+            }
+        }
+        this.skeletonIndexReady = true;
     }
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.HIGHEST)
@@ -168,46 +200,33 @@ public class PlayerESP extends Module {
     }
 
     private void runOutlinePass(float partialTicks) {
+        if (!GLX.useFbo()) {
+            return;
+        }
         if (this.heavyGlow.isToggled()) {
             this.runHeavyGlowPass(partialTicks);
-        } else if (this.glowShader.isValid() && this.outlineShader.isValid() && this.visibleRenderStateCount != 0) {
-            this.outlineFramebuffer = this.createOutlineFramebuffer(this.outlineFramebuffer);
-            if (this.outlineFramebuffer != null) {
-                mc.getRenderTarget().bindWrite(true);
-                GlStateManager.pushMatrix();
-                GlStateManager.pushLightingAttributes();
-                this.outlineFramebuffer.clear();
-                this.outlineFramebuffer.bindWrite(true);
+        } else if (this.glowShader.isValid() && this.outlineShader.isValid()) {
+            GlStateManager.pushMatrix();
+            GlStateManager.pushLightingAttributes();
+            boolean shadows = mc.options.entityShadows;
+            try {
+                this.beginOutlineMask();
                 ((IAccessorEntityRenderer) mc.gameRenderer).callSetupCameraTransform(partialTicks, 0);
-                boolean shadows = mc.options.entityShadows;
                 mc.options.entityShadows = false;
                 renderingOutlinePass = true;
-                this.glowShader.use();
-
-                for (int i = 0; i < this.visibleRenderStateCount; i++) {
-                    PlayerESP.EspRenderState renderState = this.visibleRenderStates.get(i);
-                    LivingEntity ent = renderState.entity;
-                    int col = this.resolveOutlineColor(renderState);
-                    this.glowShader.setColor(col >> 16 & 0xFF, col >> 8 & 0xFF, col & 0xFF, col >> 24 & 0xFF);
-                    boolean invis = ent.isInvisible();
-                    if (this.showInvis.isToggled()) {
-                        ent.setInvisible(false);
-                    }
-
-                    mc.getEntityRenderDispatcher().render(ent, partialTicks, true);
-                    ent.setInvisible(invis);
+                try {
+                    this.glowShader.use();
+                    this.renderOutlinePlayers(mc.getEntityRenderDispatcher(), partialTicks, false);
+                } finally {
+                    this.glowShader.stop();
+                    renderingOutlinePass = false;
+                    mc.options.entityShadows = shadows;
                 }
-
-                this.glowShader.stop();
-                renderingOutlinePass = false;
-                mc.options.entityShadows = shadows;
                 mc.gameRenderer.disableLightMap();
                 mc.gameRenderer.setupGuiState();
                 mc.getRenderTarget().bindWrite(true);
-                this.outlineShader.use();
-                RenderUtils.drawFramebufferFullscreen(this.outlineFramebuffer);
-                this.outlineShader.stop();
-                this.outlineFramebuffer.clear();
+                this.coverage.draw(this.outlineFramebuffer, this.outlineShader);
+            } finally {
                 mc.getRenderTarget().bindWrite(true);
                 GlStateManager.popAttributes();
                 GlStateManager.popMatrix();
@@ -217,8 +236,7 @@ public class PlayerESP extends Module {
     }
 
     private void runHeavyGlowPass(float partialTicks) {
-        if (GLX.useFbo() && this.heavyGlowShader.isValid() && this.visibleRenderStateCount != 0) {
-            this.outlineFramebuffer = this.createOutlineFramebuffer(this.outlineFramebuffer);
+        if (this.heavyGlowShader.isValid()) {
             EntityRenderDispatcher renderManager = mc.getEntityRenderDispatcher();
             boolean shadows = renderManager.shouldRenderShadow();
             int matrixMode = GL11.glGetInteger(2976);
@@ -228,8 +246,7 @@ public class PlayerESP extends Module {
             GL11.glPushMatrix();
 
             try {
-                this.outlineFramebuffer.clear();
-                this.outlineFramebuffer.bindWrite(true);
+                this.beginOutlineMask();
                 ((IAccessorEntityRenderer) mc.gameRenderer).callSetupCameraTransform(partialTicks, 0);
                 renderManager.setRenderShadow(false);
                 GlStateManager.disableLighting();
@@ -244,24 +261,8 @@ public class PlayerESP extends Module {
                 GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
                 renderingOutlinePass = true;
 
-                for (int i = 0; i < this.visibleRenderStateCount; i++) {
-                    PlayerESP.EspRenderState renderState = this.visibleRenderStates.get(i);
-                    LivingEntity entity = renderState.entity;
-                    boolean invisible = entity.isInvisible();
-
-                    try {
-                        if (this.showInvis.isToggled()) {
-                            entity.setInvisible(false);
-                        }
-
-                        this.heavyGlowShader.useMask(this.resolveOutlineColor(renderState));
-                        renderManager.render(entity, partialTicks, true);
-                    } finally {
-                        this.heavyGlowShader.stopMask();
-                        entity.setInvisible(invisible);
-                    }
-                }
-
+                this.renderOutlinePlayers(renderManager, partialTicks, true);
+                this.heavyGlowShader.stopMask();
                 renderingOutlinePass = false;
                 mc.gameRenderer.disableLightMap();
                 mc.getRenderTarget().bindWrite(true);
@@ -274,9 +275,11 @@ public class PlayerESP extends Module {
                 GlStateManager.enableBlend();
                 GlStateManager.blendFuncSeparate(770, 771, 1, 0);
                 GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
-                this.heavyGlowShader.render(this.outlineFramebuffer);
+                this.heavyGlowShader.render(this.outlineFramebuffer, this.coverage);
             } finally {
-                this.heavyGlowShader.stopMask();
+                if (renderingOutlinePass) {
+                    this.heavyGlowShader.stopMask();
+                }
                 renderingOutlinePass = false;
                 renderManager.setRenderShadow(shadows);
                 mc.getRenderTarget().bindWrite(true);
@@ -299,19 +302,38 @@ public class PlayerESP extends Module {
         }
     }
 
-    private RenderTarget createOutlineFramebuffer(RenderTarget framebuffer) {
-        int width = mc.width;
-        int height = mc.height;
-        if (framebuffer == null || framebuffer.viewWidth != width || framebuffer.viewHeight != height) {
-            if (framebuffer != null) {
-                framebuffer.destroyBuffers();
+    private void beginOutlineMask() {
+        this.outlineFramebuffer = RenderUtils.createFrameBuffer(this.outlineFramebuffer, false);
+        this.outlineFramebuffer.bindWrite(true);
+        GlStateManager.clearColor(0.0F, 0.0F, 0.0F, 0.0F);
+        GlStateManager.clear(GL11.GL_COLOR_BUFFER_BIT);
+    }
+
+    private void renderOutlinePlayers(EntityRenderDispatcher dispatcher, float partialTicks, boolean heavy) {
+        int previousColor = 0;
+        for (int i = 0; i < this.visibleRenderStateCount; i++) {
+            EspRenderState state = this.visibleRenderStates.get(i);
+            LivingEntity entity = state.entity;
+            int color = this.resolveOutlineColor(state);
+            if (heavy) {
+                this.heavyGlowShader.useMask(color);
+            } else if (i == 0 || color != previousColor) {
+                this.glowShader.setColorFromARGB(color);
             }
+            previousColor = color;
 
-            framebuffer = new RenderTarget(width, height, false);
+            boolean invisible = entity.isInvisible();
+            try {
+                if (invisible && this.showInvis.isToggled()) {
+                    entity.setInvisible(false);
+                }
+                dispatcher.render(entity, partialTicks, true);
+            } finally {
+                if (entity.isInvisible() != invisible) {
+                    entity.setInvisible(invisible);
+                }
+            }
         }
-
-        framebuffer.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
-        return framebuffer;
     }
 
     private void clearRenderStates() {
@@ -322,6 +344,7 @@ public class PlayerESP extends Module {
         this.visibleRenderStates.clear();
         this.visibleRenderStateCount = 0;
         this.playerRenderStates.clear();
+        this.skeletonIndexReady = false;
     }
 
     private void updateRenderStates() {
@@ -330,6 +353,7 @@ public class PlayerESP extends Module {
         // The visible list only aliases pooled states; retiring their entity below also clears those references.
         this.visibleRenderStateCount = 0;
         this.playerRenderStates.clear();
+        this.skeletonIndexReady = false;
         double maxDistSq = this.maxDistance.getInput() * this.maxDistance.getInput();
         if (Feral.DEBUG && ModuleManager.debug.debugEntities.isToggled()) {
             for (Entity entity : mc.world.entities) {
@@ -347,8 +371,8 @@ public class PlayerESP extends Module {
                 if ((player != selfPlayer || allowSelf)
                         && player.deathTicks == 0
                         && (this.showInvis.isToggled() || !player.isInvisible())
-                        && (selfPlayer == player || !AntiBot.isBot(player))
-                        && RenderUtils.isWithinDistanceSqToRenderView(player, maxDistSq)) {
+                        && RenderUtils.isWithinDistanceSqToRenderView(player, maxDistSq)
+                        && (selfPlayer == player || !AntiBot.isBot(player))) {
                     this.addRenderState(player, this.resolveStaticColor(player));
                 }
             }
@@ -371,9 +395,6 @@ public class PlayerESP extends Module {
 
         PlayerESP.EspRenderState renderState = this.renderStates.get(this.renderStateCount++);
         renderState.set(entity, staticColor);
-        if (entity instanceof PlayerEntity) {
-            this.playerRenderStates.put((PlayerEntity) entity, renderState);
-        }
     }
 
     private void addVisibleRenderState(PlayerESP.EspRenderState renderState) {
@@ -435,30 +456,43 @@ public class PlayerESP extends Module {
             int screenWidth = scaledResolution.getWidth();
             int screenHeight = scaledResolution.getHeight();
 
-            for (int i = 0; i < this.visibleRenderStateCount; i++) {
-                this.renderTwoD(
-                        this.visibleRenderStates.get(i), renderManager, screenWidth, screenHeight, partialTicks);
+            boolean drawing = false;
+            try {
+                for (int i = 0; i < this.visibleRenderStateCount; i++) {
+                    drawing = this.renderTwoD(
+                            this.visibleRenderStates.get(i),
+                            renderManager,
+                            screenWidth,
+                            screenHeight,
+                            partialTicks,
+                            drawing);
+                }
+            } finally {
+                if (drawing) {
+                    RenderUtils.end2DEspBoxes();
+                }
             }
         }
     }
 
-    private void renderTwoD(
+    private boolean renderTwoD(
             PlayerESP.EspRenderState renderState,
             EntityRenderDispatcher renderManager,
             int screenWidth,
             int screenHeight,
-            float partialTicks) {
+            float partialTicks,
+            boolean drawing) {
         LivingEntity en = renderState.entity;
         double playerX = RenderUtils.lerpX(en, partialTicks) - renderManager.cameraX;
         double playerY = RenderUtils.lerpY(en, partialTicks) - renderManager.cameraY;
         double playerZ = RenderUtils.lerpZ(en, partialTicks) - renderManager.cameraZ;
-        Box bbox = en.getShape().grown(0.1, 0.1, 0.1);
-        double minRelX = bbox.minX - en.x + playerX;
-        double minRelY = bbox.minY - en.y + playerY;
-        double minRelZ = bbox.minZ - en.z + playerZ;
-        double maxRelX = bbox.maxX - en.x + playerX;
-        double maxRelY = bbox.maxY - en.y + playerY;
-        double maxRelZ = bbox.maxZ - en.z + playerZ;
+        Box bbox = en.getShape();
+        double minRelX = bbox.minX - 0.1 - en.x + playerX;
+        double minRelY = bbox.minY - 0.1 - en.y + playerY;
+        double minRelZ = bbox.minZ - 0.1 - en.z + playerZ;
+        double maxRelX = bbox.maxX + 0.1 - en.x + playerX;
+        double maxRelY = bbox.maxY + 0.1 - en.y + playerY;
+        double maxRelZ = bbox.maxZ + 0.1 - en.z + playerZ;
         double minX = Double.POSITIVE_INFINITY;
         double minY = Double.POSITIVE_INFINITY;
         double maxX = Double.NEGATIVE_INFINITY;
@@ -500,9 +534,14 @@ public class PlayerESP extends Module {
             maxX = Math.min(screenWidth, maxX);
             maxY = Math.min(screenHeight, maxY);
             if (!(maxX <= minX) && !(maxY <= minY)) {
-                RenderUtils.draw2DEspBox(minX, minY, maxX, maxY, renderState.renderColor);
+                if (!drawing) {
+                    RenderUtils.begin2DEspBoxes();
+                }
+                RenderUtils.draw2DEspBoxLines(minX, minY, maxX, maxY, renderState.renderColor);
+                return true;
             }
         }
+        return drawing;
     }
 
     public void renderSkeleton(PlayerEntity player, HumanoidModel modelBiped, int color, float partialTicks) {
@@ -515,8 +554,6 @@ public class PlayerESP extends Module {
         double posY = RenderUtils.lerpY(player, partialTicks) - viewerPosY;
         double posZ = RenderUtils.lerpZ(player, partialTicks) - viewerPosZ;
         boolean wasBlendEnabled = GL11.glIsEnabled(GL11.GL_BLEND);
-        GL11.glPushMatrix();
-        GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
         if (!wasBlendEnabled) {
             GL11.glEnable(GL11.GL_BLEND);
         }
@@ -559,7 +596,7 @@ public class PlayerESP extends Module {
         GL11.glRotatef(-leftLegRotX, 1.0F, 0.0F, 0.0F);
         GL11.glTranslated(-0.15, 0.0, 0.0);
         this.drawLine(0.15, 0.0, 0.0, -0.15, 0.0, 0.0);
-        if (player.isSneaking()) {
+        if (isSneaking) {
             GL11.glRotatef(20.0F, 1.0F, 0.0F, 0.0F);
         }
 
@@ -595,8 +632,6 @@ public class PlayerESP extends Module {
         GL11.glRotated(player.pitch, 999.0, 0.0, 0.0);
         this.drawLine(0.0, 0.0, 0.0, 0.0, headHeight, 0.0);
         this.drawLine(0.0, headHeight, 0.0, 0.0, headHeight, 0.25);
-        GL11.glRotated(player.pitch, 999.0, 0.0, 0.0);
-        GL11.glRotated(-player.yaw, 0.0, 999.0, 0.0);
         if (!wasBlendEnabled) {
             GL11.glDisable(GL11.GL_BLEND);
         }
@@ -604,7 +639,6 @@ public class PlayerESP extends Module {
         GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glDisable(GL11.GL_LINE_SMOOTH);
         GL11.glEnable(GL11.GL_LIGHTING);
-        GL11.glPopMatrix();
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glPopMatrix();

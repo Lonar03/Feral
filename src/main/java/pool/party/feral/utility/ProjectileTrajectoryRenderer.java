@@ -2,6 +2,7 @@ package pool.party.feral.utility;
 
 import java.awt.Color;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -10,6 +11,7 @@ import net.minecraft.block.LiquidBlock;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.render.entity.EntityRenderDispatcher;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.ArmorStandEntity;
 import net.minecraft.entity.living.LivingEntity;
@@ -41,31 +43,13 @@ public final class ProjectileTrajectoryRenderer {
     private static final Minecraft mc = Minecraft.getInstance();
     private static final Color FIREBALL_COLOR = new Color(255, 150, 0);
     private static final Color PEARL_COLOR = new Color(210, 0, 255);
-    private static final float FIREBALL_TRAJECTORY_LINE_WIDTH = 2.0F;
-    private static final float FIREBALL_TRAJECTORY_SHADE_ALPHA = 0.18F;
-    private static final double FIREBALL_ACCELERATION = 0.1;
-    private static final double FIRST_PERSON_RENDER_CLIP_DISTANCE = 0.5;
-    private static final double ARROW_GRAVITY = 0.05;
     private static final double THROWABLE_GRAVITY = 0.03;
     private static final double PROJECTILE_DRAG = 0.99;
-    private static final double ARROW_WATER_DRAG = 0.6;
-    private static final double THROWABLE_WATER_DRAG = 0.8;
-    private static final double WATER_FLOW_ACCELERATION = 0.014;
-    private static final double WATER_CHECK_EXPAND_Y = -0.4F;
-    private static final double WATER_CHECK_CONTRACT = 0.001;
-    private static final double COLLISION_EPSILON_SQ = 1.0E-7;
-    private static final double ENTITY_HIT_EXPANSION = 0.3;
-    private static final int PROJECTILE_TRAJECTORY_MAX_TICKS = 120;
-    private static final int PROJECTILE_TRAJECTORY_SUBDIVISIONS = 4;
-    private static final int PROJECTILE_IGNORE_OWNER_TICKS = 5;
-    private static final double ARROW_TRAJECTORY_MARKER_BACK_OFFSET = 0.12;
-    private static final double ARROW_TRAJECTORY_MARKER_INNER_RADIUS = 0.02;
-    private static final double ARROW_TRAJECTORY_MARKER_OUTER_RADIUS = 0.15;
-    private static final float ARROW_TRAJECTORY_MARKER_LINE_WIDTH = 2.0F;
-    private static final float ARROW_TRAJECTORY_MARKER_ALPHA = 1.0F;
-    private static final double ARROW_TRAJECTORY_MARKER_SPIN_SPEED = 0.35;
-    private static final double ARROW_TRAJECTORY_MARKER_INNER_BACK_SWEEP = 0.01;
-    private static final double ARROW_TRAJECTORY_MARKER_OUTER_BACK_SWEEP = 0.05;
+    private static final FluidState DRY = new FluidState(false, new Vec3d(0, 0, 0));
+    private static final BlockCollisionResult MISS = new BlockCollisionResult(null, Double.MAX_VALUE);
+    private final Map<Entity, Path> flying = new IdentityHashMap<>();
+    private final Map<FireballEntity, FireballSImulator.Result> fireballs = new IdentityHashMap<>();
+    private boolean drawing;
     private static final int ENDER_PEARL_SPAWN_TYPE = 65;
     private static final int PEARL_LAUNCH_FIX_TICKS = 12;
     private final Map<FireballEntity, Vec3d> fireballAccelerationOverrides = new ConcurrentHashMap<>();
@@ -90,6 +74,7 @@ public final class ProjectileTrajectoryRenderer {
     public final List<Vec3d> pearlLandings = new ArrayList<>();
 
     public void configureTarget(boolean crossTarget, boolean autoScale, float targetLineWidth, boolean bowDepth) {
+        if (this.crossTarget != crossTarget) fireballs.clear();
         this.crossTarget = crossTarget;
         this.bowDepth = bowDepth;
         this.autoScale = autoScale;
@@ -97,6 +82,10 @@ public final class ProjectileTrajectoryRenderer {
     }
 
     public void clear() {
+        flying.clear();
+        fireballs.clear();
+        fireballExplosions.clear();
+        pearlLandings.clear();
         this.fireballAccelerationOverrides.clear();
         this.pearlLaunches.clear();
         this.arrowPreview = null;
@@ -111,6 +100,9 @@ public final class ProjectileTrajectoryRenderer {
             this.world = mc.world;
         }
 
+        flying.clear();
+        fireballs.clear();
+        if (fireballAccelerationOverrides.isEmpty()) return;
         this.fireballAccelerationOverrides
                 .keySet()
                 .removeIf(fireball -> fireball.removed
@@ -209,10 +201,35 @@ public final class ProjectileTrajectoryRenderer {
 
     /** Where this thrown pearl puts you, or null if it doesn't land within the predicted ticks. */
     public Vec3d predictPearlLanding(EnderPearlEntity pearl) {
-        ProjectileTrajectoryRenderer.ProjectileTrajectoryProps props =
-                new ProjectileTrajectoryRenderer.ProjectileTrajectoryProps(
-                        0.03, 0.99, 0.8, Math.max(pearl.width * 0.5, 0.125), pearl.width, pearl.height, false, 5);
-        return this.predictProjectileTrajectory(pearl, props, mc.player).landingOrigin;
+        return predictFlying(pearl, mc.player).landingOrigin;
+    }
+
+    // Nothing to set up on frames without a visible path. Restore the caller's state after the last line.
+    public void beginLine(boolean depth, float width, float red, float green, float blue) {
+        if (!drawing) {
+            GL11.glPushAttrib(GL11.GL_ENABLE_BIT
+                    | GL11.GL_COLOR_BUFFER_BIT
+                    | GL11.GL_DEPTH_BUFFER_BIT
+                    | GL11.GL_LINE_BIT
+                    | GL11.GL_CURRENT_BIT);
+            drawing = true;
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+            GL11.glEnable(GL11.GL_LINE_SMOOTH);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            GL11.glDepthMask(false);
+        }
+        if (depth) GL11.glEnable(GL11.GL_DEPTH_TEST);
+        else GL11.glDisable(GL11.GL_DEPTH_TEST);
+        GL11.glLineWidth(width);
+        GL11.glColor4f(red, green, blue, 1);
+    }
+
+    public void finishLines() {
+        if (drawing) {
+            drawing = false;
+            GL11.glPopAttrib();
+        }
     }
 
     public void renderThrown(Entity entity, float partialTicks) {
@@ -220,7 +237,8 @@ public final class ProjectileTrajectoryRenderer {
             if (entity instanceof FireballEntity) {
                 this.renderFireballTrajectory((FireballEntity) entity, partialTicks);
             } else if (entity instanceof ArrowEntity && !((IAccessorEntityArrow) entity).getInGround()) {
-                this.renderArrowTrajectory((ArrowEntity) entity, partialTicks);
+                renderPredictedTrajectory(
+                        entity, partialTicks, predictFlying(entity, ((ArrowEntity) entity).shooter), Color.WHITE);
             } else if (entity instanceof EnderPearlEntity) {
                 EnderPearlEntity pearl = (EnderPearlEntity) entity;
                 this.renderPearlTrajectory(pearl, pearl.getThrower(), partialTicks);
@@ -285,7 +303,8 @@ public final class ProjectileTrajectoryRenderer {
 
                     this.arrowPreview.shooter = player;
                     this.positionPreview(this.arrowPreview, posX, posY, posZ, direction, velocity);
-                    this.renderArrowTrajectory(this.arrowPreview, partialTicks);
+                    renderPredictedTrajectory(
+                            arrowPreview, partialTicks, predictFlying(arrowPreview, player), Color.WHITE);
                 } else {
                     if (this.pearlPreview == null) {
                         this.pearlPreview = new EnderPearlEntity(mc.world);
@@ -312,9 +331,13 @@ public final class ProjectileTrajectoryRenderer {
 
     private void renderFireballTrajectory(FireballEntity fireball, float partialTicks) {
         Vec3d accelerationOverride = this.fireballAccelerationOverrides.get(fireball);
-        FireballSImulator.Result result = this.crossTarget
-                ? FireballSImulator.simulateCenterLine(fireball, accelerationOverride)
-                : FireballSImulator.simulate(fireball, accelerationOverride);
+        FireballSImulator.Result result = fireballs.get(fireball);
+        if (result == null) {
+            result = this.crossTarget
+                    ? FireballSImulator.simulateCenterLine(fireball, accelerationOverride)
+                    : FireballSImulator.simulate(fireball, accelerationOverride);
+            if (fireball != fireballPreview) fireballs.put(fireball, result);
+        }
         Vec3d impactPosition = result.getImpactPosition();
         if (result.getExplosionPosition() != null) {
             this.fireballExplosions.add(result.getExplosionPosition());
@@ -346,15 +369,7 @@ public final class ProjectileTrajectoryRenderer {
             float red = fireballColor.getRed() / 255.0F;
             float green = fireballColor.getGreen() / 255.0F;
             float blue = fireballColor.getBlue() / 255.0F;
-            GL11.glPushMatrix();
-            GL11.glEnable(GL11.GL_BLEND);
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-            GL11.glEnable(GL11.GL_LINE_SMOOTH);
-            GL11.glDisable(GL11.GL_TEXTURE_2D);
-            GL11.glDisable(GL11.GL_DEPTH_TEST);
-            GL11.glDepthMask(false);
-            GL11.glLineWidth(2.0F);
-            GL11.glColor4f(red, green, blue, 1.0F);
+            beginLine(false, 2, red, green, blue);
             GL11.glBegin(GL11.GL_LINES);
             GL11.glVertex3d(startX - viewerX, startY - viewerY, startZ - viewerZ);
             GL11.glVertex3d(targetPosition.x - viewerX, targetPosition.y - viewerY, targetPosition.z - viewerZ);
@@ -373,63 +388,23 @@ public final class ProjectileTrajectoryRenderer {
                         this.autoScale,
                         this.targetLineWidth);
             } else {
-                Box impactBox = this.getImpactBox(fireball, impactPosition);
+                Box impactBox = bounds(impactPosition, fireball.width, fireball.height);
                 RenderUtils.drawOutlinedBox(impactBox, viewerX, viewerY, viewerZ);
                 RenderUtils.drawBoundingBox(impactBox.moved(-viewerX, -viewerY, -viewerZ), red, green, blue, 0.18F);
             }
-
-            GL11.glLineWidth(1.0F);
-            GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GL11.glDepthMask(true);
-            GL11.glEnable(GL11.GL_DEPTH_TEST);
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
-            GL11.glDisable(GL11.GL_LINE_SMOOTH);
-            GL11.glDisable(GL11.GL_BLEND);
-            GL11.glPopMatrix();
         }
     }
 
-    private void renderArrowTrajectory(ArrowEntity arrowEntity, float partialTicks) {
-        ProjectileTrajectoryRenderer.ProjectileTrajectoryProps props =
-                new ProjectileTrajectoryRenderer.ProjectileTrajectoryProps(
-                        0.05,
-                        0.99,
-                        0.6,
-                        Math.max(arrowEntity.width * 0.5, 0.25),
-                        arrowEntity.width,
-                        arrowEntity.height,
-                        true,
-                        5);
-        this.renderPredictedTrajectory(
-                arrowEntity,
-                partialTicks,
-                this.predictProjectileTrajectory(arrowEntity, props, arrowEntity.shooter),
-                Color.WHITE);
+    private void renderPearlTrajectory(EnderPearlEntity pearl, Entity owner, float partialTicks) {
+        Path prediction = predictFlying(pearl, owner);
+        if (prediction.landingOrigin != null) pearlLandings.add(prediction.landingOrigin);
+        renderPredictedTrajectory(pearl, partialTicks, prediction, PEARL_COLOR);
     }
 
-    private void renderPearlTrajectory(EnderPearlEntity pearlEntity, Entity owner, float partialTicks) {
-        ProjectileTrajectoryRenderer.ProjectileTrajectoryProps props =
-                new ProjectileTrajectoryRenderer.ProjectileTrajectoryProps(
-                        0.03,
-                        0.99,
-                        0.8,
-                        Math.max(pearlEntity.width * 0.5, 0.125),
-                        pearlEntity.width,
-                        pearlEntity.height,
-                        false,
-                        5);
-        Color pearlColor = PEARL_COLOR;
-        ProjectileTrajectoryRenderer.TrajectoryPrediction prediction =
-                this.predictProjectileTrajectory(pearlEntity, props, owner);
-        if (prediction.landingOrigin != null) {
-            this.pearlLandings.add(prediction.landingOrigin);
-        }
-
-        this.renderPredictedTrajectory(pearlEntity, partialTicks, prediction, pearlColor);
-    }
-
-    private ProjectileTrajectoryRenderer.TrajectoryPrediction predictProjectileTrajectory(
-            Entity projectile, ProjectileTrajectoryRenderer.ProjectileTrajectoryProps props, Entity owner) {
+    private Path predictFlying(Entity projectile, Entity owner) {
+        boolean preview = projectile == arrowPreview || projectile == pearlPreview;
+        Path cached = flying.get(projectile);
+        if (cached != null && cached.owner == owner) return cached;
         double posX = projectile.x;
         double posY = projectile.y;
         double posZ = projectile.z;
@@ -455,142 +430,229 @@ public final class ProjectileTrajectoryRenderer {
             motionZ = realZ;
         }
 
-        List<Vec3d> points = new ArrayList<>();
-        points.add(new Vec3d(posX, posY, posZ));
+        Motion model = projectile instanceof ArrowEntity ? Motion.ARROW : Motion.PEARL;
+        Path path = simulate(
+                model,
+                new Vec3d(posX, posY, posZ),
+                motionX,
+                motionY,
+                motionZ,
+                120,
+                0,
+                projectile,
+                owner,
+                ticksInAir,
+                true);
+        if (!preview) flying.put(projectile, path);
+        return path;
+    }
 
-        for (int tick = 0; tick < 120; tick++) {
-            ProjectileTrajectoryRenderer.FluidState fluidState =
-                    this.sampleFluidState(posX, posY, posZ, props.width, props.height, projectile);
-            double[] motion = new double[] {motionX, motionY, motionZ};
-            this.applyWaterFlowAcceleration(fluidState, motion);
-            motionX = motion[0];
-            motionY = motion[1];
-            motionZ = motion[2];
-            double nextX = posX + motionX;
-            double nextY = posY + motionY;
-            double nextZ = posZ + motionZ;
-            Vec3d start = new Vec3d(posX, posY, posZ);
-            Vec3d end = new Vec3d(nextX, nextY, nextZ);
-            ProjectileTrajectoryRenderer.BlockCollisionResult blockCollision =
-                    getNearestBlockCollision(start, end, props.ignoreBlockWithoutBoundingBox);
-            HitResult blockHit = blockCollision.hit;
-            double bestDistanceSq = blockCollision.distanceSq;
-            Vec3d clampedEnd = blockHit != null ? blockHit.facePos : end;
-            Box broadBox = new Box(
-                            posX - props.hitboxRadius,
-                            posY - props.hitboxRadius,
-                            posZ - props.hitboxRadius,
-                            posX + props.hitboxRadius,
-                            posY + props.hitboxRadius,
-                            posZ + props.hitboxRadius)
-                    .expanded(motionX, motionY, motionZ)
-                    .grown(1.0, 1.0, 1.0);
-            Vec3d bestEntityHit = null;
-            Direction bestEntityHitFace = null;
+    public enum Motion {
+        ARROW(0.05, 0.6),
+        PEARL(0.03, 0.8),
+        THROWABLE(0.03, 0.8),
+        EXPERIENCE(0.07, 0.8),
+        POTION(0.05, 0.8),
+        HOOK(0.04, 0.92);
+        final double gravity, waterDrag;
 
-            for (Entity entity : mc.world.getEntities(projectile, broadBox)) {
-                if (entity instanceof LivingEntity
-                        && !(entity instanceof ArmorStandEntity)
-                        && entity.hasCollision()
-                        && ((LivingEntity) entity).deathTicks == 0
-                        && (!(entity instanceof PlayerEntity) || !AntiBot.isBot(entity))
-                        && (owner == null || !entity.is(owner) || ticksInAir >= props.ignoreOwnerTicks)) {
-                    Box expandedBox = entity.getShape().grown(0.3, 0.3, 0.3);
-                    HitResult entityHit = expandedBox.clip(start, clampedEnd);
-                    if (entityHit != null) {
-                        double distanceSq = start.squaredDistanceTo(entityHit.facePos);
-                        if (distanceSq + 1.0E-7 < bestDistanceSq) {
-                            bestDistanceSq = distanceSq;
-                            bestEntityHit = entityHit.facePos;
-                            bestEntityHitFace = entityHit.face;
-                        }
+        Motion(double gravity, double waterDrag) {
+            this.gravity = gravity;
+            this.waterDrag = waterDrag;
+        }
+    }
+
+    /** One world-space vertex per physics step. Camera interpolation belongs only to drawing. */
+    public static final class Path {
+        final List<Vec3d> points;
+        final Entity owner;
+        public Vec3d impactPosition, landingOrigin;
+        public BlockPos hitBlockPos;
+        public Entity hitEntity;
+        public Box hitEntityBox;
+        public Direction hitFace = Direction.UP;
+        private double lastFraction = 1;
+
+        private Path(Entity owner, boolean collect) {
+            this.owner = owner;
+            this.points = collect ? new ArrayList<>() : null;
+        }
+
+        // Keep the first segment steady through tick boundaries, then taper to the server hit.
+        private double handWeight(double step, int last) {
+            if (impactPosition == null) return 1;
+            if (last == 1) return 1 - step;
+            return step <= 1 ? 1 : (last - step) / (last - 1);
+        }
+
+        public void drawHeld(double dx, double dy, double dz, double clip, boolean shorten) {
+            EntityRenderDispatcher camera = mc.getEntityRenderDispatcher();
+            int last = points.size() - 1;
+            if (last < 1) return;
+            GL11.glBegin(GL11.GL_LINE_STRIP);
+            Vec3d prev = points.get(0);
+            boolean started = false;
+            for (int i = 1; i <= last; i++) {
+                Vec3d point = points.get(i);
+                if (!started) {
+                    double length = prev.distanceTo(point);
+                    if (clip > 0 && length <= clip) {
+                        clip -= length;
+                        prev = point;
+                        continue;
                     }
+                    double fraction = length > 0 ? clip / length : 0;
+                    // Shorten skipped the first visible quarter-tick vertex in the old subdivided line.
+                    if (shorten) {
+                        double ticks = i == last ? lastFraction : 1;
+                        fraction = ticks > 0 ? (Math.floor(fraction * ticks * 4) + 1) / (4 * ticks) : 1;
+                    }
+                    if (fraction < 1) {
+                        double weight = handWeight(i - 1 + fraction, last);
+                        GL11.glVertex3d(
+                                prev.x + (point.x - prev.x) * fraction + dx * weight - camera.cameraX,
+                                prev.y + (point.y - prev.y) * fraction + dy * weight - camera.cameraY,
+                                prev.z + (point.z - prev.z) * fraction + dz * weight - camera.cameraZ);
+                    }
+                    started = true;
+                }
+                double weight = handWeight(i, last);
+                GL11.glVertex3d(
+                        point.x + dx * weight - camera.cameraX,
+                        point.y + dy * weight - camera.cameraY,
+                        point.z + dz * weight - camera.cameraZ);
+            }
+            GL11.glEnd();
+        }
+    }
+
+    public static Path predictHeld(
+            Motion model, Vec3d start, double vx, double vy, double vz, int steps, double eggRange, boolean collect) {
+        return simulate(model, start, vx, vy, vz, steps, eggRange, null, null, 0, collect);
+    }
+
+    // Held, spread-test and flying paths share the same world queries and collision ordering.
+    private static Path simulate(
+            Motion model,
+            Vec3d start,
+            double vx,
+            double vy,
+            double vz,
+            int steps,
+            double eggRange,
+            Entity projectile,
+            Entity owner,
+            int age,
+            boolean collect) {
+        Path path = new Path(owner, collect);
+        boolean held = projectile == null, arrow = model == Motion.ARROW;
+        double width = held ? (arrow ? 0.5 : 0.25) : projectile.width;
+        double height = held ? width : projectile.height;
+        double radius = held ? width : Math.max(width * 0.5, arrow ? 0.25 : 0.125);
+        Entity excluded = held ? mc.getCamera() : projectile;
+        double travelled = 0;
+        if (collect) path.points.add(start);
+        for (int i = 0; i < steps; i++) {
+            double x = start.x, y = start.y, z = start.z;
+            FluidState water = sampleWater(mc.world, bounds(start, width, height), held ? mc.player : projectile);
+            if (water.inWater) {
+                vx += water.flowDirection.x * 0.014;
+                vy += water.flowDirection.y * 0.014;
+                vz += water.flowDirection.z * 0.014;
+            }
+            Vec3d end = new Vec3d(x + vx, y + vy, z + vz);
+            BlockCollisionResult block = getNearestBlockCollision(start, end, arrow);
+            HitResult hit = block.hit;
+            Vec3d clamped = hit == null ? end : hit.facePos;
+            double best = block.distanceSq;
+            Box broad = new Box(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius)
+                    .expanded(vx, vy, vz)
+                    .grown(1, 1, 1);
+            for (Entity entity : mc.world.getEntities(excluded, broad)) {
+                if (!(entity instanceof LivingEntity)
+                        || entity instanceof ArmorStandEntity
+                        || !entity.hasCollision()
+                        || ((LivingEntity) entity).deathTicks != 0
+                        || entity instanceof PlayerEntity && AntiBot.isBot(entity)
+                        || owner != null && age + i < 5 && entity.is(owner)) continue;
+                Box box = entity.getShape().grown(0.3, 0.3, 0.3);
+                HitResult candidate = box.clip(start, clamped);
+                if (candidate == null) continue;
+                double distance = start.squaredDistanceTo(candidate.facePos);
+                if (distance + 1.0E-7 < best) {
+                    best = distance;
+                    path.hitEntity = entity;
+                    path.hitEntityBox = box;
+                    hit = candidate;
                 }
             }
-
-            if (bestEntityHit != null) {
-                this.addHitSegmentPoints(points, posX, posY, posZ, motionX, motionY, motionZ, bestEntityHit);
-                return new ProjectileTrajectoryRenderer.TrajectoryPrediction(
-                        points,
-                        bestEntityHit,
-                        null,
-                        bestEntityHitFace,
-                        props.width,
-                        props.height,
-                        pearlTeleport(start),
-                        start);
+            if (hit != null) {
+                path.impactPosition = hit.facePos;
+                path.hitFace = hit.face;
+                if (path.hitEntity == null) path.hitBlockPos = hit.getPos();
+                if (model == Motion.PEARL) path.landingOrigin = pearlTeleport(start);
+                if (collect) {
+                    path.points.add(hit.facePos);
+                    double speedSq = vx * vx + vy * vy + vz * vz;
+                    path.lastFraction = speedSq > 0 ? Math.min(1, Math.sqrt(best / speedSq)) : 0;
+                }
+                return path;
             }
-
-            if (blockHit != null) {
-                this.addHitSegmentPoints(points, posX, posY, posZ, motionX, motionY, motionZ, blockHit.facePos);
-                return new ProjectileTrajectoryRenderer.TrajectoryPrediction(
-                        points,
-                        blockHit.facePos,
-                        blockHit.getPos(),
-                        blockHit.face,
-                        props.width,
-                        props.height,
-                        pearlTeleport(start),
-                        start);
+            if (eggRange > 0) {
+                double length = Math.sqrt(vx * vx + vy * vy + vz * vz);
+                if (length > 0 && travelled + length >= eggRange) {
+                    double t = (eggRange - travelled) / length;
+                    path.lastFraction = t;
+                    path.impactPosition = new Vec3d(x + vx * t, y + vy * t, z + vz * t);
+                    if (collect) path.points.add(path.impactPosition);
+                    return path;
+                }
+                travelled += length;
             }
-
-            this.addFullSegmentPoints(points, posX, posY, posZ, motionX, motionY, motionZ);
-            posX = nextX;
-            posY = nextY;
-            posZ = nextZ;
-            motionX *= fluidState.inWater ? props.dragInWater : props.drag;
-            motionY *= fluidState.inWater ? props.dragInWater : props.drag;
-            motionZ *= fluidState.inWater ? props.dragInWater : props.drag;
-            motionY -= props.gravity;
-            ticksInAir++;
-            if (posY < -64.0) {
+            if (i + 1 == steps || end.y < -64) {
+                if (model == Motion.HOOK) path.impactPosition = end;
+                if (collect) {
+                    path.lastFraction = held ? 0.75 : 1;
+                    path.points.add(held ? new Vec3d(x + vx * 0.75, y + vy * 0.75, z + vz * 0.75) : end);
+                }
                 break;
             }
+            if (collect) path.points.add(end);
+            start = end;
+            double drag = water.inWater ? model.waterDrag : PROJECTILE_DRAG;
+            if (model == Motion.HOOK) {
+                double submerged = submersion(bounds(end, width, height));
+                vy += 0.04F * (submerged * 2 - 1);
+                drag = 0.92;
+                if (submerged > 0) {
+                    drag *= 0.9;
+                    vy *= 0.8;
+                }
+            }
+            vx *= drag;
+            vy *= drag;
+            vz *= drag;
+            if (model != Motion.HOOK) vy -= model.gravity;
         }
-
-        return new ProjectileTrajectoryRenderer.TrajectoryPrediction(
-                points, null, null, null, props.width, props.height, null, null);
+        return path;
     }
 
-    private void addFullSegmentPoints(
-            List<Vec3d> points, double posX, double posY, double posZ, double motionX, double motionY, double motionZ) {
-        for (int step = 1; step <= 4; step++) {
-            double t = step / 4.0;
-            points.add(new Vec3d(posX + motionX * t, posY + motionY * t, posZ + motionZ * t));
-        }
+    private static Box bounds(Vec3d pos, double width, double height) {
+        double hw = width * 0.5;
+        return new Box(pos.x - hw, pos.y, pos.z - hw, pos.x + hw, pos.y + height, pos.z + hw);
     }
 
-    private void addHitSegmentPoints(
-            List<Vec3d> points,
-            double posX,
-            double posY,
-            double posZ,
-            double motionX,
-            double motionY,
-            double motionZ,
-            Vec3d hitVec) {
-        double segmentLengthSq = motionX * motionX + motionY * motionY + motionZ * motionZ;
-        double hitDx = hitVec.x - posX;
-        double hitDy = hitVec.y - posY;
-        double hitDz = hitVec.z - posZ;
-        double hitDistanceSq = hitDx * hitDx + hitDy * hitDy + hitDz * hitDz;
-        double hitT = segmentLengthSq > 0.0 ? Math.sqrt(hitDistanceSq / segmentLengthSq) : 0.0;
-        hitT = Math.max(0.0, Math.min(1.0, hitT));
-        int subCount = (int) Math.ceil(hitT * 4.0);
-
-        for (int step = 1; step < subCount; step++) {
-            double t = step / 4.0;
-            points.add(new Vec3d(posX + motionX * t, posY + motionY * t, posZ + motionZ * t));
+    private static double submersion(Box box) {
+        double amount = 0, h = box.maxY - box.minY;
+        for (int i = 0; i < 5; i++) {
+            Box slice =
+                    new Box(box.minX, box.minY + h * i / 5, box.minZ, box.maxX, box.minY + h * (i + 1) / 5, box.maxZ);
+            if (mc.world.containsLiquid(slice, Material.WATER)) amount += 0.2;
         }
-
-        points.add(hitVec);
+        return amount;
     }
 
-    private void renderPredictedTrajectory(
-            Entity projectile,
-            float partialTicks,
-            ProjectileTrajectoryRenderer.TrajectoryPrediction prediction,
-            Color color) {
+    private void renderPredictedTrajectory(Entity projectile, float partialTicks, Path prediction, Color color) {
         if (prediction.points.size() >= 2) {
             double viewerX = mc.getEntityRenderDispatcher().cameraX;
             double viewerY = mc.getEntityRenderDispatcher().cameraY;
@@ -601,20 +663,7 @@ public final class ProjectileTrajectoryRenderer {
             float red = color.getRed() / 255.0F;
             float green = color.getGreen() / 255.0F;
             float blue = color.getBlue() / 255.0F;
-            GL11.glPushMatrix();
-            GL11.glEnable(GL11.GL_BLEND);
-            GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
-            GL11.glEnable(GL11.GL_LINE_SMOOTH);
-            GL11.glDisable(GL11.GL_TEXTURE_2D);
-            if (this.bowDepth && projectile == this.arrowPreview) {
-                GL11.glEnable(GL11.GL_DEPTH_TEST);
-            } else {
-                GL11.glDisable(GL11.GL_DEPTH_TEST);
-            }
-
-            GL11.glDepthMask(false);
-            GL11.glLineWidth(2.0F);
-            GL11.glColor4f(red, green, blue, 1.0F);
+            beginLine(bowDepth && projectile == arrowPreview, 2, red, green, blue);
             GL11.glBegin(GL11.GL_LINE_STRIP);
             GL11.glVertex3d(startX - viewerX, startY - viewerY, startZ - viewerZ);
 
@@ -659,15 +708,6 @@ public final class ProjectileTrajectoryRenderer {
                         green,
                         blue);
             }
-
-            GL11.glLineWidth(1.0F);
-            GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
-            GL11.glDepthMask(true);
-            GL11.glEnable(GL11.GL_DEPTH_TEST);
-            GL11.glEnable(GL11.GL_TEXTURE_2D);
-            GL11.glDisable(GL11.GL_LINE_SMOOTH);
-            GL11.glDisable(GL11.GL_BLEND);
-            GL11.glPopMatrix();
         }
     }
 
@@ -717,7 +757,7 @@ public final class ProjectileTrajectoryRenderer {
     }
 
     private void renderArrowTrajectoryStartMarker(
-            ProjectileTrajectoryRenderer.TrajectoryPrediction prediction,
+            Path prediction,
             Entity projectile,
             float partialTicks,
             double startX,
@@ -794,11 +834,7 @@ public final class ProjectileTrajectoryRenderer {
     }
 
     private Vec3d getArrowTrajectoryMarkerDirection(
-            ProjectileTrajectoryRenderer.TrajectoryPrediction prediction,
-            Entity projectile,
-            double startX,
-            double startY,
-            double startZ) {
+            Path prediction, Entity projectile, double startX, double startY, double startZ) {
         Vec3d direction =
                 this.normalizeVec3(new Vec3d(projectile.velocityX, projectile.velocityY, projectile.velocityZ));
         if (direction != null) {
@@ -840,59 +876,21 @@ public final class ProjectileTrajectoryRenderer {
         return new Vec3d(vector.x * invLength, vector.y * invLength, vector.z * invLength);
     }
 
-    private Box getPredictedImpactBox(Entity projectile, ProjectileTrajectoryRenderer.TrajectoryPrediction prediction) {
-        if (projectile instanceof ArrowEntity) {
-            return this.getProjectileImpactBox(prediction);
-        } else if (prediction.hitBlockPos != null) {
-            Box selectionBox = BlockUtils.getBlockSelectionBox(prediction.hitBlockPos);
-            return selectionBox != null
-                    ? selectionBox
-                    : new Box(
-                            prediction.hitBlockPos.getX(),
-                            prediction.hitBlockPos.getY(),
-                            prediction.hitBlockPos.getZ(),
-                            prediction.hitBlockPos.getX() + 1.0,
-                            prediction.hitBlockPos.getY() + 1.0,
-                            prediction.hitBlockPos.getZ() + 1.0);
-        } else {
-            return this.getProjectileImpactBox(prediction);
-        }
-    }
-
-    private Box getProjectileImpactBox(ProjectileTrajectoryRenderer.TrajectoryPrediction prediction) {
-        double halfWidth = prediction.width * 0.5;
-        return new Box(
-                prediction.impactPosition.x - halfWidth,
-                prediction.impactPosition.y,
-                prediction.impactPosition.z - halfWidth,
-                prediction.impactPosition.x + halfWidth,
-                prediction.impactPosition.y + prediction.height,
-                prediction.impactPosition.z + halfWidth);
-    }
-
-    private Box getImpactBox(FireballEntity fireball, Vec3d impactPosition) {
-        double halfWidth = fireball.width * 0.5;
-        return new Box(
-                impactPosition.x - halfWidth,
-                impactPosition.y,
-                impactPosition.z - halfWidth,
-                impactPosition.x + halfWidth,
-                impactPosition.y + fireball.height,
-                impactPosition.z + halfWidth);
-    }
-
-    private ProjectileTrajectoryRenderer.FluidState sampleFluidState(
-            double posX, double posY, double posZ, double width, double height, Entity projectile) {
-        Box entityBox = new Box(
-                posX - width * 0.5, posY, posZ - width * 0.5, posX + width * 0.5, posY + height, posZ + width * 0.5);
-        return sampleWater(entityBox, projectile);
+    private Box getPredictedImpactBox(Entity projectile, Path prediction) {
+        BlockPos pos = prediction.hitBlockPos;
+        if (projectile instanceof ArrowEntity || pos == null)
+            return bounds(prediction.impactPosition, projectile.width, projectile.height);
+        Box box = BlockUtils.getBlockSelectionBox(pos);
+        return box != null
+                ? box
+                : new Box(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1);
     }
 
     /**
      * Vanilla's water check for an entity with this box: whether it's in water and the normalized flow direction
      * pushing it ({@code entity} is passed to the water blocks, which only use it as the one being pushed).
      */
-    public static ProjectileTrajectoryRenderer.FluidState sampleWater(Box entityBox, Entity entity) {
+    static FluidState sampleWater(World world, Box entityBox, Entity entity) {
         Box waterCheckBox = entityBox.grown(0.0, -0.4F, 0.0).contract(0.001, 0.001, 0.001);
         int minX = MathHelper.floor(waterCheckBox.minX);
         int maxX = MathHelper.floor(waterCheckBox.maxX + 1.0);
@@ -900,46 +898,38 @@ public final class ProjectileTrajectoryRenderer {
         int maxY = MathHelper.floor(waterCheckBox.maxY + 1.0);
         int minZ = MathHelper.floor(waterCheckBox.minZ);
         int maxZ = MathHelper.floor(waterCheckBox.maxZ + 1.0);
-        if (!mc.world.isAreaLoaded(new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), true)) {
-            return new ProjectileTrajectoryRenderer.FluidState(false, new Vec3d(0.0, 0.0, 0.0));
+        if (!world.isAreaLoaded(new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), true)) {
+            return DRY;
         }
 
         boolean inWater = false;
-        Vec3d flowDirection = new Vec3d(0.0, 0.0, 0.0);
+        Vec3d flowDirection = DRY.flowDirection;
         Mutable mutablePos = new Mutable();
 
         for (int x = minX; x < maxX; x++) {
             for (int y = minY; y < maxY; y++) {
                 for (int z = minZ; z < maxZ; z++) {
                     mutablePos.set(x, y, z);
-                    BlockState blockState = mc.world.getBlockState(mutablePos);
+                    BlockState blockState = world.getBlockState(mutablePos);
                     if (blockState.getBlock().getMaterial() == Material.WATER) {
                         double liquidSurfaceY =
                                 y + 1 - LiquidBlock.getHeightLoss((Integer) blockState.get(LiquidBlock.LEVEL));
                         if (maxY >= liquidSurfaceY) {
                             inWater = true;
-                            flowDirection = blockState
-                                    .getBlock()
-                                    .applyMaterialDrag(mc.world, mutablePos, entity, flowDirection);
+                            flowDirection =
+                                    blockState.getBlock().applyMaterialDrag(world, mutablePos, entity, flowDirection);
                         }
                     }
                 }
             }
         }
 
+        if (!inWater) return DRY;
         if (flowDirection.length() > 0.0) {
             flowDirection = flowDirection.normalize();
         }
 
         return new ProjectileTrajectoryRenderer.FluidState(inWater, flowDirection);
-    }
-
-    private void applyWaterFlowAcceleration(ProjectileTrajectoryRenderer.FluidState fluidState, double[] motion) {
-        if (fluidState.inWater && !(fluidState.flowDirection.length() <= 0.0)) {
-            motion[0] += fluidState.flowDirection.x * 0.014;
-            motion[1] += fluidState.flowDirection.y * 0.014;
-            motion[2] += fluidState.flowDirection.z * 0.014;
-        }
     }
 
     private static Box getBlockSweepBounds(Vec3d start, Vec3d end) {
@@ -979,10 +969,10 @@ public final class ProjectileTrajectoryRenderer {
         int minZ = MathHelper.floor(sweepBounds.minZ);
         int maxZ = MathHelper.floor(sweepBounds.maxZ + 1.0);
         if (!mc.world.isAreaLoaded(new BlockPos(minX, minY, minZ), new BlockPos(maxX, maxY, maxZ), true)) {
-            return new ProjectileTrajectoryRenderer.BlockCollisionResult(null, Double.MAX_VALUE);
+            return MISS;
         }
 
-        List<Box> collisionBoxes = new ArrayList<>();
+        List<Box> collisionBoxes = null;
         Mutable mutablePos = new Mutable();
         HitResult bestHit = null;
         double bestDistanceSq = Double.MAX_VALUE;
@@ -996,7 +986,8 @@ public final class ProjectileTrajectoryRenderer {
                     if ((!ignoreBlockWithoutBoundingBox
                                     || block.getCollisionShape(mc.world, mutablePos, blockState) != null)
                             && block.canRayTrace(blockState, false)) {
-                        collisionBoxes.clear();
+                        if (collisionBoxes == null) collisionBoxes = new ArrayList<>();
+                        else collisionBoxes.clear();
                         Box vanillaProjectileBounds = getVanillaProjectileBounds(block, mutablePos);
                         block.addCollisions(mc.world, mutablePos, blockState, sweepBounds, collisionBoxes, null);
 
@@ -1018,7 +1009,7 @@ public final class ProjectileTrajectoryRenderer {
             }
         }
 
-        return new ProjectileTrajectoryRenderer.BlockCollisionResult(bestHit, bestDistanceSq);
+        return bestHit == null ? MISS : new BlockCollisionResult(bestHit, bestDistanceSq);
     }
 
     /**
@@ -1033,7 +1024,7 @@ public final class ProjectileTrajectoryRenderer {
                 rayTraceBlockCollisionBoxes(start, end, ignoreBlockWithoutBoundingBox);
         return collisionBoxHit.hit != null && collisionBoxHit.distanceSq + 1.0E-7 < vanillaDistanceSq
                 ? collisionBoxHit
-                : new ProjectileTrajectoryRenderer.BlockCollisionResult(vanillaHit, vanillaDistanceSq);
+                : vanillaHit == null ? MISS : new BlockCollisionResult(vanillaHit, vanillaDistanceSq);
     }
 
     public static final class BlockCollisionResult {
@@ -1053,68 +1044,6 @@ public final class ProjectileTrajectoryRenderer {
         private FluidState(boolean inWater, Vec3d flowDirection) {
             this.inWater = inWater;
             this.flowDirection = flowDirection;
-        }
-    }
-
-    private static final class ProjectileTrajectoryProps {
-        final double gravity;
-        final double drag;
-        final double dragInWater;
-        final double hitboxRadius;
-        final double width;
-        final double height;
-        final boolean ignoreBlockWithoutBoundingBox;
-        final int ignoreOwnerTicks;
-
-        private ProjectileTrajectoryProps(
-                double gravity,
-                double drag,
-                double dragInWater,
-                double hitboxRadius,
-                double width,
-                double height,
-                boolean ignoreBlockWithoutBoundingBox,
-                int ignoreOwnerTicks) {
-            this.gravity = gravity;
-            this.drag = drag;
-            this.dragInWater = dragInWater;
-            this.hitboxRadius = hitboxRadius;
-            this.width = width;
-            this.height = height;
-            this.ignoreBlockWithoutBoundingBox = ignoreBlockWithoutBoundingBox;
-            this.ignoreOwnerTicks = ignoreOwnerTicks;
-        }
-    }
-
-    private static final class TrajectoryPrediction {
-        final List<Vec3d> points;
-        final Vec3d impactPosition;
-        final BlockPos hitBlockPos;
-        final Direction hitFace;
-        final double width;
-        final double height;
-        /** The projectile's position at the start of the tick it hits something (where a pearl teleports to). */
-        final Vec3d landingOrigin;
-
-        final Vec3d preImpact;
-
-        private TrajectoryPrediction(
-                List<Vec3d> points,
-                Vec3d impactPosition,
-                BlockPos hitBlockPos,
-                Direction hitFace,
-                double width,
-                double height,
-                Vec3d landingOrigin,
-                Vec3d preImpact) {
-            this.points = points;
-            this.preImpact = preImpact;
-            this.impactPosition = impactPosition;
-            this.hitBlockPos = hitBlockPos;
-            this.hitFace = hitFace;
-            this.width = width;
-            this.height = height;
-            this.landingOrigin = landingOrigin;
         }
     }
 }

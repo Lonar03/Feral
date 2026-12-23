@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.regex.Pattern;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.render.Window;
@@ -53,6 +54,7 @@ public final class BigCatGui extends ScriptDefaults {
 
     private static final ScriptDefaults.modules modules = new ScriptDefaults.modules(scriptName);
     private static final String[] LOGO_LETTERS = {"F", "e", "r", "a", "l"};
+    private static final Pattern ARRAY_INFO_COLOR_CODE = Pattern.compile("§.");
 
     private BigCatGui() {}
 
@@ -149,6 +151,7 @@ public final class BigCatGui extends ScriptDefaults {
     private final KeyedAnim modeAnim = new KeyedAnim();
     private final KeyedAnim listAnim = new KeyedAnim();
     private final HashMap arrayAnim = new HashMap();
+    private float[] arrayWidths = new float[0];
     private float arrayListAnim = 0f;
     private float arrayInfoAnim = 0f;
     private int lastArrayCorner = Integer.MIN_VALUE;
@@ -648,9 +651,19 @@ public final class BigCatGui extends ScriptDefaults {
         for (int i = 0; i < shown.size(); i++) {
             onNames.add(((pool.party.feral.module.Module) shown.get(i)).getName());
         }
-        List<String> closing = new ArrayList<>(arrayAnim.keySet());
-        closing.removeIf(onNames::contains);
-        appendClosingModules(shown, closing);
+        List<String> closing = null;
+        for (Object key : arrayAnim.keySet()) {
+            String name = (String) key;
+            if (!onNames.contains(name)) {
+                if (closing == null) {
+                    closing = new ArrayList<>();
+                }
+                closing.add(name);
+            }
+        }
+        if (closing != null) {
+            appendClosingModules(shown, closing);
+        }
         int n = shown.size();
         if (n == 0) {
             return;
@@ -796,12 +809,19 @@ public final class BigCatGui extends ScriptDefaults {
 
     private void sortByWidth(ArrayList list, pool.party.feral.utility.font.FeralFontRenderer fr, float infoF) {
         int n = list.size();
-        // Info may call a script, so retain the original evaluation order while suffixes are visible.
+        // A script can change other suffixes. Keep the original callback order for lists containing one.
         float[] widths = null;
-        if (n > 2 && !(infoF > 0.001f)) {
-            widths = new float[n];
+        boolean measureOnce = n > 2;
+        if (infoF > 0.001f) {
+            for (int i = 0; i < n && measureOnce; i++) measureOnce = ((Module) list.get(i)).script == null;
+        }
+        if (measureOnce) {
+            if (arrayWidths.length < n) {
+                arrayWidths = new float[n];
+            }
+            widths = arrayWidths;
             for (int i = 0; i < n; i++) {
-                widths[i] = tw(fr, ((pool.party.feral.module.Module) list.get(i)).getName());
+                widths[i] = rowWidth((Module) list.get(i), fr, infoF);
             }
         }
         for (int i = 0; i < n - 1; i++) {
@@ -844,7 +864,10 @@ public final class BigCatGui extends ScriptDefaults {
         // Prefer the module's own HUD info (same text the built-in HUD shows), minus color codes.
         String info = mod.getInfo();
         if (info != null) {
-            info = info.replaceAll("§.", "").trim();
+            if (info.indexOf('§') >= 0) {
+                info = ARRAY_INFO_COLOR_CODE.matcher(info).replaceAll("");
+            }
+            info = info.trim();
             if (info.length() > 0) {
                 return info;
             }

@@ -86,6 +86,16 @@ public class RenderUtils implements IMinecraftInstance {
     private static final int[][] scissorPushStack;
     private static int scissorPushDepth;
     private static final Map<String, Identifier> iconCache;
+    private static final double[] ESP_RING_COS = new double[90];
+    private static final double[] ESP_RING_SIN = new double[90];
+
+    static {
+        for (int i = 0; i < ESP_RING_COS.length; i++) {
+            double angle = (Math.PI * 2) * i / 45 + Math.toRadians(180.0);
+            ESP_RING_COS[i] = Math.cos(angle);
+            ESP_RING_SIN[i] = Math.sin(angle);
+        }
+    }
 
     public static final class DirectionalGeometry {
         public double x;
@@ -109,7 +119,7 @@ public class RenderUtils implements IMinecraftInstance {
             this.z = lerpZ(entity, partialTicks) - mc.getEntityRenderDispatcher().cameraZ;
         }
 
-        public void direction(boolean render3D, Vec3d projected, int width, int height, float cameraYaw) {
+        public void direction(boolean render3D, double[] projected, int width, int height, float cameraYaw) {
             this.inFrustum = false;
             double dx;
             double dy;
@@ -118,9 +128,9 @@ public class RenderUtils implements IMinecraftInstance {
                 dx = Math.sin(angle);
                 dy = -Math.cos(angle);
             } else {
-                dx = projected.x - width / 2.0;
-                dy = projected.y - height / 2.0;
-                this.inFrustum = projected.z < 1.0003684;
+                dx = projected[0] - width / 2.0;
+                dy = projected[1] - height / 2.0;
+                this.inFrustum = projected[2] < 1.0003684;
                 if (!this.inFrustum) {
                     dx *= -1.0;
                     dy *= -1.0;
@@ -381,6 +391,15 @@ public class RenderUtils implements IMinecraftInstance {
         beginRect();
         rawRect(left, top, right, bottom, color);
         endRect();
+    }
+
+    /** Append a rectangle to a POSITION_COLOR batch in screen coordinates. */
+    public static void colorRect(
+            BufferBuilder buffer, double left, double top, double right, double bottom, double z, int argb) {
+        drawBoxFaceVertex(buffer, left, top, z, argb);
+        drawBoxFaceVertex(buffer, left, bottom, z, argb);
+        drawBoxFaceVertex(buffer, right, bottom, z, argb);
+        drawBoxFaceVertex(buffer, right, top, z, argb);
     }
 
     public static void drawPlayerBoundingBox(Vec3d pos, int color) {
@@ -672,6 +691,20 @@ public class RenderUtils implements IMinecraftInstance {
         }
     }
 
+    /** A single pass over all six faces, including when culling is disabled. */
+    public static void drawSolidBox(Box box, int argb) {
+        Tesselator ts = Tesselator.getInstance();
+        BufferBuilder wr = ts.getBuffer();
+        wr.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
+        drawBoxFaceVertices(wr, Direction.UP, box, argb, argb);
+        drawBoxFaceVertices(wr, Direction.DOWN, box, argb, argb);
+        drawBoxFaceVertices(wr, Direction.NORTH, box, argb, argb);
+        drawBoxFaceVertices(wr, Direction.SOUTH, box, argb, argb);
+        drawBoxFaceVertices(wr, Direction.EAST, box, argb, argb);
+        drawBoxFaceVertices(wr, Direction.WEST, box, argb, argb);
+        ts.end();
+    }
+
     public static void drawBoxFace(
             Box box, Direction face, int overlayColor, int outlineColor, boolean overlay, boolean outline) {
         Tesselator ts = Tesselator.getInstance();
@@ -845,9 +878,16 @@ public class RenderUtils implements IMinecraftInstance {
                 GlStateManager.disableDepthTest();
                 GL11.glScalef(0.03F + d, 0.03F + d, 0.03F + d);
                 int i = (int) (21.0 + shift * 2.0);
-                GuiElement.fill(i, -1, i + 4, 75, Color.black.getRGB());
-                GuiElement.fill(i + 1, barHeight, i + 3, 74, Color.darkGray.getRGB());
-                GuiElement.fill(i + 1, 0, i + 3, barHeight, healthColor);
+                GlStateManager.enableBlend();
+                GlStateManager.disableTexture();
+                GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+                GL11.glBegin(GL11.GL_QUADS);
+                healthBarQuad(i, -1, i + 4, 75, Color.black.getRGB());
+                healthBarQuad(i + 1, barHeight, i + 3, 74, Color.darkGray.getRGB());
+                healthBarQuad(i + 1, 0, i + 3, barHeight, healthColor);
+                GL11.glEnd();
+                GlStateManager.enableTexture();
+                GlStateManager.disableBlend();
                 GlStateManager.enableDepthTest();
             } else if (type == 6) {
                 drawCircle(x, y, z, 0.7F, 45, 1.5F, color, color == 0);
@@ -860,14 +900,15 @@ public class RenderUtils implements IMinecraftInstance {
                 float r = (color >> 16 & 0xFF) / 255.0F;
                 float g = (color >> 8 & 0xFF) / 255.0F;
                 float b = (color & 0xFF) / 255.0F;
-                Box bbox = e.getShape().grown(0.1 + expand, 0.1 + expand, 0.1 + expand);
+                Box bbox = e.getShape();
+                double padding = 0.1 + expand;
                 Box axis = new Box(
-                        bbox.minX - e.x + x,
-                        bbox.minY - e.y + y,
-                        bbox.minZ - e.z + z,
-                        bbox.maxX - e.x + x,
-                        bbox.maxY - e.y + y,
-                        bbox.maxZ - e.z + z);
+                        bbox.minX - padding - e.x + x,
+                        bbox.minY - padding - e.y + y,
+                        bbox.minZ - padding - e.z + z,
+                        bbox.maxX + padding - e.x + x,
+                        bbox.maxY + padding - e.y + y,
+                        bbox.maxZ + padding - e.z + z);
                 GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
                 GL11.glEnable(GL11.GL_BLEND);
                 GL11.glDisable(GL11.GL_TEXTURE_2D);
@@ -889,6 +930,17 @@ public class RenderUtils implements IMinecraftInstance {
 
             GlStateManager.popMatrix();
         }
+    }
+
+    // Same winding and final current color as GuiElement.fill, including out-of-range health.
+    private static void healthBarQuad(int left, int y1, int right, int y2, int rgb) {
+        int top = Math.min(y1, y2);
+        int bottom = Math.max(y1, y2);
+        GlStateManager.color4f((rgb >> 16 & 255) / 255.0F, (rgb >> 8 & 255) / 255.0F, (rgb & 255) / 255.0F, 1.0F);
+        GL11.glVertex2i(right, top);
+        GL11.glVertex2i(left, top);
+        GL11.glVertex2i(left, bottom);
+        GL11.glVertex2i(right, bottom);
     }
 
     public static void drawPolygon(double n, double n2, double n3, int n4, int n5) {
@@ -977,8 +1029,6 @@ public class RenderUtils implements IMinecraftInstance {
         vb.vertex(abb.maxX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
-        ts.end();
-        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.maxX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
@@ -987,8 +1037,6 @@ public class RenderUtils implements IMinecraftInstance {
         vb.vertex(abb.minX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
-        ts.end();
-        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.minX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
@@ -997,8 +1045,6 @@ public class RenderUtils implements IMinecraftInstance {
         vb.vertex(abb.minX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
-        ts.end();
-        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.minX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
@@ -1007,8 +1053,6 @@ public class RenderUtils implements IMinecraftInstance {
         vb.vertex(abb.minX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
-        ts.end();
-        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.minX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
@@ -1017,8 +1061,6 @@ public class RenderUtils implements IMinecraftInstance {
         vb.vertex(abb.maxX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.minY, abb.minZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.maxX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
-        ts.end();
-        vb.begin(GL11.GL_QUADS, DefaultVertexFormat.POSITION_COLOR);
         vb.vertex(abb.minX, abb.maxY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.minY, abb.maxZ).color(r, g, b, a).nextVertex();
         vb.vertex(abb.minX, abb.maxY, abb.minZ).color(r, g, b, a).nextVertex();
@@ -1217,8 +1259,12 @@ public class RenderUtils implements IMinecraftInstance {
                 glColor(c, 1.0F);
             }
 
-            double angle = (Math.PI * 2) * i / sides + Math.toRadians(180.0);
-            GL11.glVertex3d(x + Math.cos(angle) * radius, y, z + Math.sin(angle) * radius);
+            if (sides == 45) {
+                GL11.glVertex3d(x + ESP_RING_COS[i] * radius, y, z + ESP_RING_SIN[i] * radius);
+            } else {
+                double angle = (Math.PI * 2) * i / sides + Math.toRadians(180.0);
+                GL11.glVertex3d(x + Math.cos(angle) * radius, y, z + Math.sin(angle) * radius);
+            }
         }
 
         GL11.glEnd();
@@ -1361,21 +1407,31 @@ public class RenderUtils implements IMinecraftInstance {
 
     /** The 2D ESP box: two dark outlines with a {@code rgb} colored one between them, in screen coordinates. */
     public static void draw2DEspBox(double minX, double minY, double maxX, double maxY, int rgb) {
-        GL11.glPushMatrix();
+        begin2DEspBoxes();
+        draw2DEspBoxLines(minX, minY, maxX, maxY, rgb);
+        end2DEspBoxes();
+    }
+
+    public static void begin2DEspBoxes() {
         GL11.glDisable(GL11.GL_TEXTURE_2D);
         GL11.glDisable(GL11.GL_DEPTH_TEST);
         GL11.glEnable(GL11.GL_LINE_SMOOTH);
         GL11.glLineWidth(1.0F);
+    }
+
+    public static void draw2DEspBoxLines(double minX, double minY, double maxX, double maxY, int rgb) {
         GL11.glColor4f(0.0F, 0.0F, 0.0F, 0.4F);
         drawLineLoopRect(minX, minY, maxX, maxY, 0.0);
         drawLineLoopRect(minX, minY, maxX, maxY, 1.0);
         glColor(rgb, 1.0F);
         drawLineLoopRect(minX, minY, maxX, maxY, 0.5);
+    }
+
+    public static void end2DEspBoxes() {
         GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glEnable(GL11.GL_TEXTURE_2D);
         GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glDisable(GL11.GL_LINE_SMOOTH);
-        GL11.glPopMatrix();
     }
 
     private static void drawLineLoopRect(double minX, double minY, double maxX, double maxY, double inset) {

@@ -11,9 +11,7 @@ public abstract class OutlineESPShader {
     private final Map<String, Integer> uniforms = new HashMap<>();
 
     public OutlineESPShader(String fragSrc) {
-        this(
-                fragSrc,
-                "#version 120\nvoid main() {\n  gl_TexCoord[0] = gl_MultiTexCoord0;\n  gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;\n}");
+        this(fragSrc, VERT);
     }
 
     protected OutlineESPShader(String fragSrc, String vertSrc) {
@@ -24,11 +22,20 @@ public abstract class OutlineESPShader {
             GL20.glAttachShader(this.programId, v);
             GL20.glAttachShader(this.programId, f);
             GL20.glLinkProgram(this.programId);
+            GL20.glDetachShader(this.programId, v);
+            GL20.glDetachShader(this.programId, f);
             if (GL20.glGetProgrami(this.programId, 35714) == 0) {
+                GL20.glDeleteProgram(this.programId);
                 this.programId = -1;
             } else {
                 this.onLink();
             }
+        }
+        if (v >= 0) {
+            GL20.glDeleteShader(v);
+        }
+        if (f >= 0) {
+            GL20.glDeleteShader(f);
         }
     }
 
@@ -36,7 +43,11 @@ public abstract class OutlineESPShader {
         int id = GL20.glCreateShader(type);
         GL20.glShaderSource(id, src);
         GL20.glCompileShader(id);
-        return GL20.glGetShaderi(id, 35713) == 0 ? -1 : id;
+        if (GL20.glGetShaderi(id, 35713) == 0) {
+            GL20.glDeleteShader(id);
+            return -1;
+        }
+        return id;
     }
 
     protected void cacheUniform(String name) {

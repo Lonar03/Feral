@@ -173,11 +173,11 @@ public class Nametags extends Module {
     }
 
     private void updateRenderStates(ForgeEvents.TickEvent.ClientTickEvent event) {
-        FeralFontRenderer fontRenderer = this.getNametagFontRenderer();
         Entity viewer = mc.getCamera();
         if (viewer == null) {
             this.setRenderStateCount(0);
         } else {
+            FeralFontRenderer fontRenderer = null;
             boolean renderDistance = this.showDistance.isToggled();
             boolean renderArmor = this.showArmor.isToggled();
             float baseScale = this.computeBaseScaleValue();
@@ -197,10 +197,14 @@ public class Nametags extends Module {
                     NametagRenderState state = this.renderStates.get(count++);
                     state.player = player;
                     state.distanceSq = distanceSq;
-                    state.displayName = this.buildDisplayName(player, renderDistance, (float) Math.sqrt(distanceSq));
+                    state.displayName = this.buildDisplayName(
+                            player, renderDistance, renderDistance ? (float) Math.sqrt(distanceSq) : 0.0F);
+                    if (fontRenderer == null) fontRenderer = this.getNametagFontRenderer();
                     state.stringHalfWidth = fontRenderer.getStringWidth(state.displayName) / 2;
                     state.relationshipColor = this.resolveRelationshipColor(player);
-                    state.teamColor = Utils.getColorFromEntity(player);
+                    state.teamColor = this.bgBorder.isToggled() && state.relationshipColor == -1
+                            ? Utils.getColorFromEntity(player)
+                            : -1;
                     state.baseScale = baseScale;
                     state.yOffset = (player.isSneaking() ? player.height - 0.3F : player.height) + 0.3F;
                     state.updateItems(renderArmor);
@@ -208,7 +212,10 @@ public class Nametags extends Module {
             }
 
             this.setRenderStateCount(count);
-            if (count > 1) this.renderStates.subList(0, count).sort(FAR_TO_NEAR);
+            if (count > 1) {
+                if (count == this.renderStates.size()) this.renderStates.sort(FAR_TO_NEAR);
+                else this.renderStates.subList(0, count).sort(FAR_TO_NEAR);
+            }
         }
     }
 
@@ -223,10 +230,11 @@ public class Nametags extends Module {
     }
 
     private void renderNametags(float partialTicks, float hiddenOpacity) {
+        if (this.renderStateCount == 0) return;
         EntityRenderDispatcher renderManager = mc.getEntityRenderDispatcher();
         TextRenderer itemFontRenderer = mc.textRenderer;
-        FeralFontRenderer textRenderer = this.getNametagFontRenderer();
-        if (renderManager != null && itemFontRenderer != null && this.renderStateCount != 0) {
+        if (renderManager != null && itemFontRenderer != null) {
+            FeralFontRenderer textRenderer = this.getNametagFontRenderer();
             ((IAccessorEntityRenderer) mc.gameRenderer).callSetupCameraTransform(partialTicks, 0);
             boolean frontView = mc.options.perspective == 2;
             if (frontView) {
@@ -244,17 +252,16 @@ public class Nametags extends Module {
                 }
             } finally {
                 if (layered) DepthLayer.finish();
+                GlStateManager.enableDepthTest();
+                GlStateManager.depthMask(true);
+                GlStateManager.disableLighting();
+                GlStateManager.disableRescaleNormal();
+                GlStateManager.disableBlend();
+                GlStateManager.enableAlphaTest();
+                GlStateManager.enableTexture();
+                GlStateManager.blendFuncSeparate(770, 771, 1, 0);
+                GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
             }
-
-            GlStateManager.enableDepthTest();
-            GlStateManager.depthMask(true);
-            GlStateManager.disableLighting();
-            GlStateManager.disableRescaleNormal();
-            GlStateManager.disableBlend();
-            GlStateManager.enableAlphaTest();
-            GlStateManager.enableTexture();
-            GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-            GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
         }
     }
 
@@ -327,11 +334,8 @@ public class Nametags extends Module {
         return (float) this.scale.getInput() * 0.02F;
     }
 
-    private float computeScaleValue(float distance, boolean scaleByDistance) {
+    private float computeScaleValue(float distance) {
         float scaleValue = this.computeBaseScaleValue();
-        if (!scaleByDistance) {
-            return scaleValue;
-        }
 
         float effectiveDistance = Math.max(1.0F, distance);
         float scaledValue = scaleValue * (effectiveDistance / 5.0F);
@@ -370,7 +374,7 @@ public class Nametags extends Module {
             double z = RenderUtils.lerpZ(entity, partialTicks) - renderManager.cameraZ;
             float renderScale = state.baseScale;
             if (this.autoScale.isToggled()) {
-                renderScale = this.computeScaleValue((float) Math.sqrt(x * x + y * y + z * z), true);
+                renderScale = this.computeScaleValue((float) Math.sqrt(x * x + y * y + z * z));
             }
 
             GlStateManager.pushMatrix();
@@ -384,23 +388,24 @@ public class Nametags extends Module {
 
             GlStateManager.scalef(-renderScale, -renderScale, renderScale);
             GlStateManager.translatef(0.0F, -10.0F, 0.0F);
-            if (layered
-                    && !DepthLayer.beginTag(
-                            Math.max(state.stringHalfWidth, state.totalItems * ITEM_SPACING / 2) + 6,
-                            state.totalItems == 0 ? -8 : -32,
-                            (int) textRenderer.getTextBottomOffset() + 6)) {
-                GlStateManager.popMatrix();
-                return;
-            }
             try {
+                if (layered
+                        && !DepthLayer.beginTag(
+                                Math.max(state.stringHalfWidth, state.totalItems * ITEM_SPACING / 2) + 6,
+                                state.totalItems == 0 ? -8 : -32,
+                                (int) textRenderer.getTextBottomOffset() + 6)) {
+                    return;
+                }
                 RenderUtils.prepareWorldTextState();
                 if (this.background.getInput() > 0.01 || this.bgBorder.isToggled() || state.relationshipColor != -1) {
                     this.renderBackground(
                             state.stringHalfWidth, 0.0F, state.teamColor, state.relationshipColor, textRenderer);
                 }
                 this.drawDisplayName(state, textRenderer);
-                RenderUtils.prepareWorldTextState();
-                if (state.totalItems > 0 && !layered) RenderUtils.captureItemProjection();
+                if (state.totalItems > 0) {
+                    RenderUtils.prepareWorldTextState();
+                    if (!layered) RenderUtils.captureItemProjection();
+                }
                 int iconX = -(state.totalItems * ITEM_SPACING) / 2;
                 for (int i = 0; i < state.totalItems; i++) {
                     this.renderItemStack(state.items[i], iconX, -20, itemFontRenderer);
@@ -409,13 +414,6 @@ public class Nametags extends Module {
             } finally {
                 GlStateManager.popMatrix();
             }
-
-            GlStateManager.enableDepthTest();
-            GlStateManager.depthMask(true);
-            GlStateManager.enableLighting();
-            GlStateManager.disableBlend();
-            GlStateManager.blendFuncSeparate(770, 771, 1, 0);
-            GlStateManager.color4f(1.0F, 1.0F, 1.0F, 1.0F);
         }
     }
 
@@ -433,118 +431,21 @@ public class Nametags extends Module {
         float innerRight = stringWidth + 3.0F;
         float innerTop = textY + fontRenderer.getTextTopOffset() - 3.0F;
         float innerBottom = textY + fontRenderer.getTextBottomOffset() + 2.0F;
-        boolean renderBaseFill = alpha > 0.01F;
-        if (renderBaseFill) {
-            worldRenderer.begin(7, DefaultVertexFormat.POSITION_COLOR);
-            worldRenderer
-                    .vertex(innerLeft, innerTop, 0.0)
-                    .color(0.0F, 0.0F, 0.0F, alpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(innerLeft, innerBottom, 0.0)
-                    .color(0.0F, 0.0F, 0.0F, alpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(innerRight, innerBottom, 0.0)
-                    .color(0.0F, 0.0F, 0.0F, alpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(innerRight, innerTop, 0.0)
-                    .color(0.0F, 0.0F, 0.0F, alpha)
-                    .nextVertex();
-            tessellator.end();
-        }
-
-        int borderColor = relationshipColor != -1 ? relationshipColor : teamColor;
+        worldRenderer.begin(7, DefaultVertexFormat.POSITION_COLOR);
+        int opacity = (int) (alpha * 255);
+        if (alpha > 0.01F)
+            RenderUtils.colorRect(worldRenderer, innerLeft, innerTop, innerRight, innerBottom, 0, opacity << 24);
         if (this.bgBorder.isToggled() || relationshipColor != -1) {
-            float red;
-            float green;
-            float blue;
-            if (borderColor != -1) {
-                red = (borderColor >> 16 & 0xFF) / 255.0F;
-                green = (borderColor >> 8 & 0xFF) / 255.0F;
-                blue = (borderColor & 0xFF) / 255.0F;
-            } else {
-                red = 0.6F;
-                green = 0.6F;
-                blue = 0.6F;
-            }
-
-            float borderThickness = 1.0F;
-            float borderAlpha = relationshipColor != -1 ? alpha : 1.0F;
-            float left = innerLeft - borderThickness;
-            float right = innerRight + borderThickness;
-            float top = innerTop - borderThickness;
-            float bottom = innerBottom + borderThickness;
-            float borderZ = -0.001F;
-            worldRenderer.begin(7, DefaultVertexFormat.POSITION_COLOR);
-            worldRenderer
-                    .vertex(left, top, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(left, innerTop, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(right, innerTop, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(right, top, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(left, innerBottom, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(left, bottom, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(right, bottom, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(right, innerBottom, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(left, innerTop, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(left, innerBottom, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(innerLeft, innerBottom, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(innerLeft, innerTop, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(innerRight, innerTop, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(innerRight, innerBottom, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(right, innerBottom, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            worldRenderer
-                    .vertex(right, innerTop, borderZ)
-                    .color(red, green, blue, borderAlpha)
-                    .nextVertex();
-            tessellator.end();
+            int rgb = relationshipColor != -1 ? relationshipColor : teamColor == -1 ? 0x999999 : teamColor;
+            int color = (rgb & 0xFFFFFF) | (relationshipColor != -1 ? opacity : 255) << 24;
+            float left = innerLeft - 1, right = innerRight + 1, top = innerTop - 1, bottom = innerBottom + 1;
+            float z = -0.001F;
+            RenderUtils.colorRect(worldRenderer, left, top, right, innerTop, z, color);
+            RenderUtils.colorRect(worldRenderer, left, innerBottom, right, bottom, z, color);
+            RenderUtils.colorRect(worldRenderer, left, innerTop, innerLeft, innerBottom, z, color);
+            RenderUtils.colorRect(worldRenderer, innerRight, innerTop, right, innerBottom, z, color);
         }
-
+        tessellator.end();
         GlStateManager.enableTexture();
     }
 
@@ -594,10 +495,13 @@ public class Nametags extends Module {
             RenderUtils.renderProjectedItem(stack, xPos, yPos);
             if (this.showEnchants.isToggled()) {
                 GlStateManager.pushMatrix();
-                GlStateManager.scaled(0.5, 0.5, 0.5);
-                GlStateManager.translatef(0.0F, -10.0F, 0.0F);
-                this.renderEnchantText(stack, xPos, yPos, fontRenderer);
-                GlStateManager.popMatrix();
+                try {
+                    GlStateManager.scaled(0.5, 0.5, 0.5);
+                    GlStateManager.translatef(0.0F, -10.0F, 0.0F);
+                    this.renderEnchantText(stack, xPos, yPos, fontRenderer);
+                } finally {
+                    GlStateManager.popMatrix();
+                }
             }
 
             GlStateManager.disableDepthTest();
@@ -606,11 +510,13 @@ public class Nametags extends Module {
                 fontRenderer.drawWithShadow(countStr, xPos + 17 - fontRenderer.getWidth(countStr), yPos + 9, 16777215);
             }
 
-            if (this.showDurability.isToggled() && stack.isDamageable() && stack.getDamage() > 0) {
-                int maxDamage = stack.getMaxDamage();
+            if (this.showDurability.isToggled() && stack.isDamageable()) {
                 int currentDamage = stack.getDamage();
-                float durabilityRatio = 1.0F - (float) currentDamage / maxDamage;
-                RenderUtils.drawDurabilityBar(xPos, yPos, durabilityRatio);
+                if (currentDamage > 0) {
+                    int maxDamage = stack.getMaxDamage();
+                    float durabilityRatio = 1.0F - (float) currentDamage / maxDamage;
+                    RenderUtils.drawDurabilityBar(xPos, yPos, durabilityRatio);
+                }
             }
 
             GlStateManager.enableDepthTest();
@@ -656,30 +562,10 @@ public class Nametags extends Module {
         fontRenderer.drawWithShadow(String.valueOf(level), x + advance, y, this.colorForEnchantLevel(level));
     }
 
+    private static final int[] ENCHANT_COLORS = {16777215, 5636095, 43690, 11141290, 16755200};
+
     private int colorForEnchantLevel(int level) {
-        if (level <= 5) {
-            if (level == 1) {
-                return 16777215;
-            }
-
-            if (level == 2) {
-                return 5636095;
-            }
-
-            if (level == 3) {
-                return 43690;
-            }
-
-            if (level == 4) {
-                return 11141290;
-            }
-
-            if (level == 5) {
-                return 16755200;
-            }
-        }
-
-        return 16733695;
+        return level >= 1 && level <= ENCHANT_COLORS.length ? ENCHANT_COLORS[level - 1] : 16733695;
     }
 
     private static class NametagRenderState {

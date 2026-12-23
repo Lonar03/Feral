@@ -18,7 +18,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.Supplier;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.Window;
 import pool.party.feral.FeralFiles;
@@ -47,7 +46,7 @@ public final class FontManager {
     private static final File FONT_DIRECTORY = new File(FeralFiles.DIR, "fonts");
     private static final List<SliderSetting> FONT_SETTINGS = Collections.synchronizedList(new ArrayList<>());
     private static final Map<String, Font> BASE_FONT_CACHE = new ConcurrentHashMap<>();
-    private static final Map<String, FeralFontRenderer> FONT_CACHE = new LinkedHashMap<>(16, 0.75F, true);
+    private static final Map<RendererKey, FeralFontRenderer> FONT_CACHE = new LinkedHashMap<>(16, 0.75F, true);
     private static volatile Map<String, FontManager.FontDefinition> fontDefinitions = Collections.emptyMap();
     private static volatile String[] hudFontOptions = new String[] {"Minecraft"};
 
@@ -191,27 +190,7 @@ public final class FontManager {
     }
 
     public static FeralFontRenderer getRenderer(String family, float fontSize, float thickness) {
-        final float safeFontSize = Math.max(1.0F, fontSize);
-        final float safeThickness = clampThickness(thickness);
-        if (family != null && !isMinecraftFont(family)) {
-            final FontManager.FontDefinition fontDefinition = fontDefinitions.get(family);
-            if (fontDefinition == null) {
-                return getMinecraftRenderer(safeFontSize);
-            }
-
-            String key = family + "#" + quantizeForCacheKey(safeFontSize) + "#t" + quantizeForCacheKey(safeThickness)
-                    + "#" + getUiScale();
-            return getCachedRenderer(key, new Supplier<FeralFontRenderer>() {
-                public FeralFontRenderer get() {
-                    Font baseFont = FontManager.getBaseFont(fontDefinition);
-                    return baseFont == null
-                            ? FontManager.getMinecraftRenderer(safeFontSize)
-                            : new GlyphFontRenderer(baseFont.deriveFont(safeFontSize), true, safeThickness);
-                }
-            });
-        } else {
-            return getMinecraftRenderer(safeFontSize);
-        }
+        return renderer(family, Math.max(1, fontSize), clampThickness(thickness), false);
     }
 
     public static FeralFontRenderer getRendererForPixelHeight(String family, float targetHeight) {
@@ -219,27 +198,26 @@ public final class FontManager {
     }
 
     public static FeralFontRenderer getRendererForPixelHeight(String family, float targetHeight, float thickness) {
-        final float safeTargetHeight = Math.max(1.0F, targetHeight);
-        final float safeThickness = clampThickness(thickness);
-        if (family != null && !isMinecraftFont(family)) {
-            final FontManager.FontDefinition fontDefinition = fontDefinitions.get(family);
-            if (fontDefinition == null) {
-                return getMinecraftRenderer(safeTargetHeight);
-            }
+        return renderer(family, Math.max(1, targetHeight), clampThickness(thickness), true);
+    }
 
-            String key = family + "#height#" + quantizeForCacheKey(safeTargetHeight) + "#t"
-                    + quantizeForCacheKey(safeThickness) + "#" + getUiScale();
-            return getCachedRenderer(key, new Supplier<FeralFontRenderer>() {
-                public FeralFontRenderer get() {
-                    Font baseFont = FontManager.getBaseFont(fontDefinition);
-                    return baseFont == null
-                            ? FontManager.getMinecraftRenderer(safeTargetHeight)
-                            : FontManager.createHeightMatchedRenderer(baseFont, safeTargetHeight, safeThickness);
-                }
-            });
-        } else {
-            return getMinecraftRenderer(safeTargetHeight);
+    private static synchronized FeralFontRenderer renderer(
+            String family, float size, float thickness, boolean byHeight) {
+        FontDefinition definition = isMinecraftFont(family) ? null : fontDefinitions.get(family);
+        if (definition == null) return getMinecraftRenderer(size);
+        RendererKey key = new RendererKey(definition, size, thickness, byHeight ? -getUiScale() : getUiScale());
+        FeralFontRenderer renderer = FONT_CACHE.get(key);
+        if (renderer == null) {
+            Font base = getBaseFont(definition);
+            renderer = base == null
+                    ? getMinecraftRenderer(size)
+                    : byHeight
+                            ? createHeightMatchedRenderer(base, size, thickness)
+                            : new GlyphFontRenderer(base.deriveFont(size), true, thickness);
+            FONT_CACHE.put(key, renderer);
+            trimFontCache();
         }
+        return renderer;
     }
 
     private static FeralFontRenderer createHeightMatchedRenderer(Font baseFont, float targetHeight, float thickness) {
@@ -265,12 +243,14 @@ public final class FontManager {
     private static FeralFontRenderer getMinecraftRenderer(float fontSize) {
         float vanillaHeight = Math.max(1.0F, Minecraft.getInstance().textRenderer.fontHeight);
         final float scale = Math.max(0.5F, Math.min(2.0F, fontSize / vanillaHeight));
-        String key = "Minecraft#" + quantizeForCacheKey(scale);
-        return getCachedRenderer(key, new Supplier<FeralFontRenderer>() {
-            public FeralFontRenderer get() {
-                return new MinecraftFontAdapter(Minecraft.getInstance().textRenderer, scale);
-            }
-        });
+        RendererKey key = new RendererKey(null, scale, 0, 0);
+        FeralFontRenderer renderer = FONT_CACHE.get(key);
+        if (renderer == null) {
+            renderer = new MinecraftFontAdapter(Minecraft.getInstance().textRenderer, scale);
+            FONT_CACHE.put(key, renderer);
+            trimFontCache();
+        }
+        return renderer;
     }
 
     public static boolean isMinecraftFont(String family) {
@@ -417,21 +397,29 @@ public final class FontManager {
         }
     }
 
-    private static float quantizeForCacheKey(float value) {
-        return Math.round(value * 100.0F) / 100.0F;
-    }
+    /** Same hundredth-pixel buckets without formatting floats on each overlay lookup. */
+    private static final class RendererKey {
+        private final FontDefinition font;
+        private final int size, thickness, scale;
 
-    private static synchronized FeralFontRenderer getCachedRenderer(
-            String key, Supplier<FeralFontRenderer> rendererSupplier) {
-        FeralFontRenderer renderer = FONT_CACHE.get(key);
-        if (renderer != null) {
-            return renderer;
+        RendererKey(FontDefinition font, float size, float thickness, int scale) {
+            this.font = font;
+            this.size = Math.round(size * 100);
+            this.thickness = Math.round(thickness * 100);
+            this.scale = scale; // Negative for height-matched fonts; zero for Minecraft.
         }
 
-        renderer = rendererSupplier.get();
-        FONT_CACHE.put(key, renderer);
-        trimFontCache();
-        return renderer;
+        @Override
+        public int hashCode() {
+            return ((System.identityHashCode(font) * 31 + size) * 31 + thickness) * 31 + scale;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (!(other instanceof RendererKey)) return false;
+            RendererKey key = (RendererKey) other;
+            return font == key.font && size == key.size && thickness == key.thickness && scale == key.scale;
+        }
     }
 
     private static synchronized void clearRendererCache() {
@@ -445,14 +433,14 @@ public final class FontManager {
     }
 
     private static void trimFontCache() {
-        while (FONT_CACHE.size() > 512) {
-            Iterator<Entry<String, FeralFontRenderer>> iterator =
+        while (FONT_CACHE.size() > MAX_CACHED_RENDERERS) {
+            Iterator<Entry<RendererKey, FeralFontRenderer>> iterator =
                     FONT_CACHE.entrySet().iterator();
             if (!iterator.hasNext()) {
                 return;
             }
 
-            Entry<String, FeralFontRenderer> eldestEntry = iterator.next();
+            Entry<RendererKey, FeralFontRenderer> eldestEntry = iterator.next();
             iterator.remove();
             if (eldestEntry.getValue() != null) {
                 eldestEntry.getValue().destroy();

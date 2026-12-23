@@ -11,38 +11,40 @@ public class OutlineShader extends OutlineESPShader {
         this.kernel = Math.max(1.0F, kernel);
     }
 
-    private static final String FRAG =
-            "#version 120\nuniform sampler2D tex;\nuniform vec2 texelSize;\nuniform float kernel;\nvoid main() {\n  vec4 c = texture2D(tex, gl_TexCoord[0].xy);\n  if (c.a > 0.0) { gl_FragColor = vec4(0.0); return; }\n  gl_FragColor = vec4(0.0);\n  for (float dx = -kernel; dx <= kernel; dx += 1.0)\n    for (float dy = -kernel; dy <= kernel; dy += 1.0) {\n      vec4 n = texture2D(tex, gl_TexCoord[0].xy + vec2(dx, dy) * texelSize);\n      if (n.a > 0.0) gl_FragColor = n;\n    }\n}";
+    private static final String FRAG = "#version 120\n"
+            + OutlineCoverage.TEST
+            + "uniform sampler2D tex;\n"
+            + "uniform vec2 texelSize;\n"
+            + "uniform float kernel;\n"
+            + "void main() {\n"
+            + "  vec2 uv = gl_TexCoord[0].xy;\n"
+            + "  gl_FragColor = vec4(0.0);\n"
+            + "  if (emptyTile(uv)) return;\n"
+            + "  if (texture2D(tex, uv).a > 0.0) return;\n"
+            + "  for (float dx = -kernel; dx <= kernel; dx += 1.0)\n"
+            + "    for (float dy = -kernel; dy <= kernel; dy += 1.0) {\n"
+            + "      vec4 n = texture2D(tex, uv + vec2(dx, dy) * texelSize);\n"
+            + "      if (n.a > 0.0) gl_FragColor = n;\n"
+            + "    }\n"
+            + "}";
 
     public OutlineShader() {
-        super(
-                "#version 120\nuniform sampler2D tex;\nuniform vec2 texelSize;\nuniform float kernel;\nvoid main() {\n  vec4 c = texture2D(tex, gl_TexCoord[0].xy);\n  if (c.a > 0.0) { gl_FragColor = vec4(0.0); return; }\n  gl_FragColor = vec4(0.0);\n  for (float dx = -kernel; dx <= kernel; dx += 1.0)\n    for (float dy = -kernel; dy <= kernel; dy += 1.0) {\n      vec4 n = texture2D(tex, gl_TexCoord[0].xy + vec2(dx, dy) * texelSize);\n      if (n.a > 0.0) gl_FragColor = n;\n    }\n}");
+        super(FRAG);
     }
 
     @Override
     public void onLink() {
-        this.cacheUniform("tex");
         this.cacheUniform("texelSize");
         this.cacheUniform("kernel");
+        this.cacheUniform("coverage");
+        this.cacheUniform("coverageScale");
     }
 
     @Override
     public void onUse() {
         GL20.glUseProgram(this.programId);
-        int u = this.uniform("tex");
-        if (u >= 0) {
-            GL20.glUniform1i(u, 0);
-        }
-
-        u = this.uniform("texelSize");
-        if (u >= 0) {
-            Minecraft mc = Minecraft.getInstance();
-            GL20.glUniform2f(u, 1.0F / mc.width, 1.0F / mc.height);
-        }
-
-        u = this.uniform("kernel");
-        if (u >= 0) {
-            GL20.glUniform1f(u, this.kernel);
-        }
+        Minecraft mc = Minecraft.getInstance();
+        GL20.glUniform2f(this.uniform("texelSize"), 1.0F / mc.width, 1.0F / mc.height);
+        GL20.glUniform1f(this.uniform("kernel"), this.kernel);
     }
 }

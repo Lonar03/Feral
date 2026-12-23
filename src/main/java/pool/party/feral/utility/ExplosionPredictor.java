@@ -1,9 +1,8 @@
 package pool.party.feral.utility;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.block.Block;
@@ -31,21 +30,17 @@ import net.minecraft.world.World;
  * game break (tracked from block update packets).
  */
 public final class ExplosionPredictor {
-    /** Vanilla explodes TNT 1/16 of its height above its feet; Hypixel's explosion packets show it at its feet. */
-    public static final float TNT_HEIGHT_OFFSET = 0.0F;
-
     private static final Minecraft mc = Minecraft.getInstance();
     private static final float STEP = 0.3F;
     private static final float STEP_DECAY = 0.22500001F;
     private static final float GLASS_RESISTANCE = 1.0E6F;
     private static final int CACHE_SIZE = 32;
     private final Set<Long> placedBlocks = ConcurrentHashMap.newKeySet();
-    private final Map<String, Result> cache = new LinkedHashMap<String, Result>(16, 0.75F, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Result> eldest) {
-            return this.size() > CACHE_SIZE;
-        }
-    };
+    private final List<Result> cache = new ArrayList<>();
+    // Rays revisit the same few hundred cells thousands of times. Allocate only when results are requested.
+    private float[] costs;
+    private byte[] tiers;
+    private int[] reached;
     private World world;
 
     public enum Source {
@@ -58,10 +53,18 @@ public final class ExplosionPredictor {
         public final List<BlockPos> sure;
         public final List<BlockPos> maybe;
 
-        private Result(Vec3d center, List<BlockPos> sure, List<BlockPos> maybe) {
+        private final Source source;
+        private final float power;
+        private final boolean bedWars, placedOnly;
+
+        private Result(Vec3d center, float power, Source source, boolean bedWars, boolean placedOnly) {
             this.center = center;
-            this.sure = sure;
-            this.maybe = maybe;
+            this.power = power;
+            this.source = source;
+            this.bedWars = bedWars;
+            this.placedOnly = placedOnly;
+            this.sure = new ArrayList<>();
+            this.maybe = new ArrayList<>();
         }
     }
 
@@ -76,6 +79,9 @@ public final class ExplosionPredictor {
 
     public void clear() {
         this.cache.clear();
+        this.costs = null;
+        this.tiers = null;
+        this.reached = null;
         this.placedBlocks.clear();
         this.world = null;
     }
@@ -105,20 +111,40 @@ public final class ExplosionPredictor {
     }
 
     public Result predict(Vec3d center, float power, Source source, boolean bedWarsRules, boolean placedOnly) {
-        String key = source.ordinal() + ":" + power + ":" + bedWarsRules + ":" + placedOnly + ":"
-                + Math.round(center.x * 32.0) + ":" + Math.round(center.y * 32.0) + ":" + Math.round(center.z * 32.0);
-        Result cached = this.cache.get(key);
-        if (cached == null) {
-            cached = this.compute(center, power, source, bedWarsRules, placedOnly);
-            this.cache.put(key, cached);
+        // Bound the scratch grid even if a malformed profile bypasses the slider.
+        if (!(power > 0)) return new Result(center, power, source, bedWarsRules, placedOnly);
+        power = Math.min(power, 6F);
+        for (int i = cache.size() - 1; i >= 0; i--) {
+            Result result = cache.get(i);
+            if (source == result.source
+                    && power == result.power
+                    && bedWarsRules == result.bedWars
+                    && placedOnly == result.placedOnly
+                    && center.x == result.center.x
+                    && center.y == result.center.y
+                    && center.z == result.center.z) return result;
         }
-
-        return cached;
+        Result result = compute(center, power, source, bedWarsRules, placedOnly);
+        if (cache.size() == CACHE_SIZE) cache.remove(0);
+        cache.add(result);
+        return result;
     }
 
     private Result compute(Vec3d center, float power, Source source, boolean bedWarsRules, boolean placedOnly) {
-        // 2 = breaks on any roll, 1 = only on a good roll.
-        Map<Long, Integer> reached = new LinkedHashMap<>();
+        // Even a maximum-strength ray through air loses STEP_DECAY each step.
+        int radius = (int) Math.ceil(power * 1.3 * STEP / STEP_DECAY) + 1;
+        int side = 2 * radius + 1, cells = side * side * side;
+        int x0 = MathHelper.floor(center.x) - radius;
+        int y0 = MathHelper.floor(center.y) - radius;
+        int z0 = MathHelper.floor(center.z) - radius;
+        if (costs == null || costs.length < cells) {
+            costs = new float[cells];
+            tiers = new byte[cells];
+            reached = new int[cells];
+        } else {
+            Arrays.fill(tiers, 0, cells, (byte) 0);
+        }
+        int count = 0;
         Mutable pos = new Mutable();
         float spread = power * 0.6F;
 
@@ -142,21 +168,27 @@ public final class ExplosionPredictor {
                     double z = center.z;
 
                     for (; strength > 0.0F; strength -= STEP_DECAY) {
-                        pos.set(MathHelper.floor(x), MathHelper.floor(y), MathHelper.floor(z));
-                        BlockState state = mc.world.getBlockState(pos);
-                        Block block = state.getBlock();
-                        if (block.getMaterial() != Material.AIR) {
-                            float resistance =
-                                    bedWarsRules && isGlass(block) ? GLASS_RESISTANCE : block.getBlastResistance(null);
-                            strength -= (resistance + 0.3F) * 0.3F;
-                            if (strength > 0.0F && this.canBreak(pos, block, source, bedWarsRules, placedOnly)) {
-                                long packed = pos.toLong();
-                                int tier = strength - spread > 0.0F ? 2 : 1;
-                                Integer previous = reached.get(packed);
-                                if (previous == null || previous < tier) {
-                                    reached.put(packed, tier);
-                                }
+                        int bx = MathHelper.floor(x), by = MathHelper.floor(y), bz = MathHelper.floor(z);
+                        int cell = ((bx - x0) * side + by - y0) * side + bz - z0;
+                        // 0 unseen, -1 air/protected, 1 breakable, 2 maybe, 3 sure.
+                        if (tiers[cell] == 0) {
+                            pos.set(bx, by, bz);
+                            Block block = mc.world.getBlockState(pos).getBlock();
+                            tiers[cell] = -1;
+                            costs[cell] = 0;
+                            if (block.getMaterial() != Material.AIR) {
+                                float resistance = bedWarsRules && isGlass(block)
+                                        ? GLASS_RESISTANCE
+                                        : block.getBlastResistance(null);
+                                costs[cell] = (resistance + 0.3F) * 0.3F;
+                                if (canBreak(pos, block, source, bedWarsRules, placedOnly)) tiers[cell] = 1;
                             }
+                        }
+                        strength -= costs[cell];
+                        if (strength > 0 && tiers[cell] > 0) {
+                            if (tiers[cell] == 1) reached[count++] = cell;
+                            if (strength > spread) tiers[cell] = 3;
+                            else if (tiers[cell] == 1) tiers[cell] = 2;
                         }
 
                         x += dirX * STEP;
@@ -167,13 +199,13 @@ public final class ExplosionPredictor {
             }
         }
 
-        List<BlockPos> sure = new ArrayList<>();
-        List<BlockPos> maybe = new ArrayList<>();
-        for (Map.Entry<Long, Integer> entry : reached.entrySet()) {
-            (entry.getValue() == 2 ? sure : maybe).add(BlockPos.fromLong(entry.getKey()));
+        Result result = new Result(center, power, source, bedWarsRules, placedOnly);
+        for (int i = 0; i < count; i++) {
+            int cell = reached[i];
+            (tiers[cell] == 3 ? result.sure : result.maybe)
+                    .add(new BlockPos(x0 + cell / (side * side), y0 + cell / side % side, z0 + cell % side));
         }
-
-        return new Result(center, sure, maybe);
+        return result;
     }
 
     private boolean canBreak(BlockPos pos, Block block, Source source, boolean bedWarsRules, boolean placedOnly) {

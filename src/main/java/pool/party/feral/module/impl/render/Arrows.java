@@ -40,6 +40,10 @@ public class Arrows extends Module {
     private final List<ArrowRenderState> renderStates = new ArrayList<>();
     private int renderStateCount;
     private World gameWorld;
+    private List<String> lastSidebar;
+    private boolean lastHypixel, lastGameHint, lastInGame;
+    private int lastBedDistance = -1;
+    private String bedLabel;
 
     public Arrows() {
         super("Arrows", Module.category.render);
@@ -87,6 +91,21 @@ public class Arrows extends Module {
         }
     }
 
+    @Override
+    public void onDisable() {
+        this.reset();
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        this.reset();
+    }
+
+    private void reset() {
+        this.clearStates();
+        this.lastSidebar = null;
+    }
+
     @ForgeEvents.SubscribeEvent
     public void onRenderTick(ForgeEvents.TickEvent.RenderTickEvent event) {
         if (event.phase != ForgeEvents.TickEvent.Phase.END
@@ -95,27 +114,62 @@ public class Arrows extends Module {
                 || this.renderStateCount == 0) return;
         try {
             BedTracker tracker = this.activeTracker();
-            FeralFontRenderer font = this.getArrowFontRenderer();
             Entity viewer = mc.getCamera() == null ? mc.player : mc.getCamera();
             boolean labels = this.renderDistance.isToggled();
-            boolean flash = flashOn();
+            boolean flash = labels && tracker != null && flashOn();
+            boolean offscreen = this.renderOnlyOffScreen.isToggled();
+            boolean tilt = this.tiltArrow.isToggled();
+            int style = (int) this.arrow.getInput();
+            double radius = this.radius.getInput();
+            double scale = this.scale.getInput();
+            FeralFontRenderer font = null;
+            boolean prepared = false;
+            boolean clearDepth = false;
             for (int i = 0; i < this.renderStateCount; i++) {
                 ArrowRenderState state = this.renderStates.get(i);
                 boolean bed = state.threat != null && tracker != null;
-                if (bed && state.player == viewer) continue;
-                if (this.renderIndicatorFor(state.player, state.color, event.renderTickTime, labels && !bed, font)
+                if (bed && state.player == viewer || offscreen && RenderUtils.isInViewFrustum(state.player)) continue;
+                if (!prepared) {
+                    if (labels || DirectionalArrowRenderer.usesFont(style)) font = this.getArrowFontRenderer();
+                    this.arrowRenderer.prepare(tilt);
+                    // Flat HUD elements share a depth plane. Tilted arrows can obscure the next label.
+                    clearDepth = i + 1 < this.renderStateCount
+                            && GL11.glIsEnabled(GL11.GL_DEPTH_TEST)
+                            && (tilt || GL11.glGetInteger(GL11.GL_DEPTH_FUNC) != GL11.GL_LEQUAL);
+                    prepared = true;
+                } else if (clearDepth) {
+                    GlStateManager.clear(GL11.GL_DEPTH_BUFFER_BIT);
+                }
+                if (this.arrowRenderer.renderPrepared(
+                                state.player,
+                                event.renderTickTime,
+                                style,
+                                radius,
+                                scale,
+                                state.color,
+                                labels && !bed,
+                                font)
                         && labels
                         && bed) {
-                    this.drawBedLabels(tracker, state.threat, font, viewer.distanceTo(state.player), flash);
+                    this.drawBedLabels(tracker, state.threat, font, viewer, flash);
                 }
             }
         } catch (Exception ignored) {
         }
     }
 
-    private void updateRenderStates() {
+    private void clearStates() {
+        for (int i = 0; i < this.renderStateCount; i++) {
+            ArrowRenderState state = this.renderStates.get(i);
+            state.player = null;
+            state.threat = null;
+        }
         this.renderStateCount = 0;
         this.gameWorld = null;
+    }
+
+    private void updateRenderStates() {
+        this.clearStates();
         if (!Utils.nullCheck()) return;
         BedTracker tracker = this.activeTracker();
         if (!inGame(tracker)) return;
@@ -128,9 +182,9 @@ public class Arrows extends Module {
         for (PlayerEntity player : mc.world.players) {
             if (player == null
                     || player == mc.player
+                    || mc.player.distanceTo(player) > range
                     || AntiBot.isBot(player)
-                    || this.hideTeammates.isToggled() && Utils.isTeammate(player)
-                    || mc.player.distanceTo(player) > range) continue;
+                    || this.hideTeammates.isToggled() && Utils.isTeammate(player)) continue;
             int color = -1;
             if (this.renderFriends.isToggled() && Utils.isFriended(player)) {
                 color = FRIEND_COLOR;
@@ -143,12 +197,24 @@ public class Arrows extends Module {
         }
     }
 
-    private static boolean inGame(BedTracker tracker) {
+    private boolean inGame(BedTracker tracker) {
         String mode = LocrawHelper.getMode();
         if (LocrawHelper.isLimbo() || LocrawHelper.getLobbyName() != null || "LOBBY".equalsIgnoreCase(mode))
             return false;
         List<String> sidebar = Utils.getSidebarLines();
         boolean hypixel = Utils.isHypixel();
+        boolean gameHint = tracker != null || mode != null || LocrawHelper.getMap() != null || !hypixel;
+        if (hypixel != lastHypixel || gameHint != lastGameHint || !sidebar.equals(lastSidebar)) {
+            lastInGame = checkSidebar(sidebar, hypixel, gameHint);
+            // getSidebarLines builds a fresh snapshot of at most 16 strings on every tick.
+            lastSidebar = sidebar;
+            lastHypixel = hypixel;
+            lastGameHint = gameHint;
+        }
+        return lastInGame;
+    }
+
+    private static boolean checkSidebar(List<String> sidebar, boolean hypixel, boolean gameHint) {
         if (hypixel && Utils.hasLobbyId(sidebar)) return false;
         int bedWars = Utils.getBedwarsStatus(sidebar);
         int skyWars = Utils.getSkyWarsStatus(sidebar);
@@ -158,12 +224,7 @@ public class Arrows extends Module {
             if (line.equals("Waiting...") || line.startsWith("Waiting for players") || line.startsWith("Starting in"))
                 return false;
         }
-        return bedWars == 2
-                || skyWars == 2
-                || tracker != null
-                || mode != null
-                || LocrawHelper.getMap() != null
-                || !hypixel;
+        return bedWars == 2 || skyWars == 2 || gameHint;
     }
 
     private boolean canRender() {
@@ -176,21 +237,6 @@ public class Arrows extends Module {
         state.player = player;
         state.color = color;
         state.threat = threat;
-    }
-
-    private boolean renderIndicatorFor(
-            PlayerEntity en, int color, float partialTicks, boolean distance, FeralFontRenderer font) {
-        return (!this.renderOnlyOffScreen.isToggled() || !RenderUtils.isInViewFrustum(en))
-                && this.arrowRenderer.render(
-                        en,
-                        partialTicks,
-                        (int) this.arrow.getInput(),
-                        this.radius.getInput(),
-                        this.scale.getInput(),
-                        this.tiltArrow.isToggled(),
-                        color,
-                        distance,
-                        font);
     }
 
     private BedTracker activeTracker() {
@@ -215,7 +261,7 @@ public class Arrows extends Module {
     }
 
     private void drawBedLabels(
-            BedTracker tracker, BedTracker.Threat threat, FeralFontRenderer font, double distance, boolean flash) {
+            BedTracker tracker, BedTracker.Threat threat, FeralFontRenderer font, Entity viewer, boolean flash) {
         int mode = (int) this.bedDistance.getInput();
         boolean showPlayer = mode != 1;
         boolean showBed = mode != 0 && threat == tracker.closest();
@@ -227,17 +273,22 @@ public class Arrows extends Module {
         boolean blink = this.blinkWhenClose.isToggled();
         boolean dynamic = this.dynamicColor.isToggled();
         if (showPlayer) {
+            double distance = viewer.distanceTo(threat.player);
             int color = !dynamic
                     ? -1
                     : distance < 9 ? 0xFFFF5555 : distance < 16 ? 0xFFFFAA00 : distance < 26 ? 0xFFFFFF55 : -1;
             if (threat.incoming && (!blink || flash)) color = CLOSE.getRGB();
-            drawLabel(font, (int) distance + "m", x, y, textScale, color);
+            drawLabel(font, DirectionalArrowRenderer.meters((int) distance), x, y, textScale, color);
         }
         if (showBed) {
             float bedScale = showPlayer ? textScale * 0.75F : textScale;
             int color = dynamic ? bedColor(threat.distance, tracker.alertRange()) : -1;
             if (blink && flash && threat.incoming && tracker.baseAtRisk()) color = CLOSE.getRGB();
-            drawLabel(font, (int) threat.distance + "b", x, showPlayer ? y - 9 * bedScale - 2 : y, bedScale, color);
+            if (bedLabel == null || lastBedDistance != (int) threat.distance) {
+                lastBedDistance = (int) threat.distance;
+                bedLabel = lastBedDistance + "b";
+            }
+            drawLabel(font, bedLabel, x, showPlayer ? y - 9 * bedScale - 2 : y, bedScale, color);
         }
     }
 
@@ -255,17 +306,20 @@ public class Arrows extends Module {
     private static int bedColor(double distance, double range) {
         double half = range / 2;
         if (distance >= range + 5) {
-            return RenderUtils.interpolateColorC(FAR, APPROACHING, (float) ((range + 15 - distance) / 10))
-                    .getRGB();
+            return fade(FAR, APPROACHING, (float) ((range + 15 - distance) / 10));
         }
         if (distance >= half) {
-            return RenderUtils.interpolateColorC(APPROACHING, CLOSE, (float) ((range + 5 - distance) / (half + 5)))
-                    .getRGB();
+            return fade(APPROACHING, CLOSE, (float) ((range + 5 - distance) / (half + 5)));
         }
-        return half <= 5
-                ? AT_BED.getRGB()
-                : RenderUtils.interpolateColorC(CLOSE, AT_BED, (float) ((half - distance) / (half - 5)))
-                        .getRGB();
+        return half <= 5 ? AT_BED.getRGB() : fade(CLOSE, AT_BED, (float) ((half - distance) / (half - 5)));
+    }
+
+    private static int fade(Color from, Color to, float amount) {
+        double t = Math.min(1, Math.max(0, amount));
+        int r = (int) (from.getRed() + (to.getRed() - from.getRed()) * t);
+        int g = (int) (from.getGreen() + (to.getGreen() - from.getGreen()) * t);
+        int b = (int) (from.getBlue() + (to.getBlue() - from.getBlue()) * t);
+        return 0xFF000000 | r << 16 | g << 8 | b;
     }
 
     @ForgeEvents.SubscribeEvent

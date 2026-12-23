@@ -5,18 +5,15 @@ import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.WeakHashMap;
 import javax.imageio.ImageIO;
 import net.minecraft.client.render.Culler;
-import net.minecraft.client.render.TextRenderer;
 import net.minecraft.client.render.Window;
 import net.minecraft.client.render.entity.EntityRenderDispatcher;
 import net.minecraft.client.render.item.ItemModelShaper;
@@ -37,9 +34,11 @@ import net.minecraft.text.StringUtils;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+import org.lwjgl.opengl.GL14;
+import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GLContext;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.setting.Setting;
 import pool.party.feral.module.setting.impl.ButtonSetting;
@@ -51,196 +50,180 @@ import pool.party.feral.platform.ornithe.ForgeEvents;
 import pool.party.feral.utility.OverlayEntityScans;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.WorldEntityScan.Kind;
+import pool.party.feral.utility.font.FeralFontRenderer;
+import pool.party.feral.utility.font.FontManager;
+import pool.party.feral.utility.font.MinecraftFontAdapter;
+import pool.party.feral.utility.shader.effects.Shader;
 
-/** Native port of Tnop's dropped-item overlay. */
 public class ItemESP extends Module {
-    private static final String[] DEFAULT_BLACKLIST = {
-        "minecraft:stone_sword",
-        "minecraft:ladder",
-        "minecraft:arrow",
-        "minecraft:wool:*",
-        "minecraft:end_stone",
-        "minecraft:planks:*",
-        "minecraft:log2:*"
-    };
+    private static final Identifier ASCII = new Identifier("textures/font/ascii.png");
     private static final int WHITE = 0xFFFFFFFF;
-    private static final int TNT_RED = 0xFFFF5555;
     private static final int NO_EFFECT = 4;
+    // Pairs of X/Y offsets. The last pair draws the foreground over the edge passes.
+    private static final float[][] OFFSETS = {
+        {-.5f, 0, .5f, 0, 0, -.5f, 0, .5f, 0, 0},
+        {.25f, .25f, -.25f, -.25f},
+        {.5f, .5f, -.5f, -.5f},
+        {-.5f, -.5f, .5f, .5f},
+        {0, 0}
+    };
     private static final int[] FACES = {0, 2, 3, 1, 4, 5, 7, 6, 0, 1, 5, 4, 2, 3, 7, 6, 0, 2, 6, 4, 1, 3, 7, 5};
     private static final int[] EDGES = {0, 2, 1, 3, 4, 6, 5, 7, 0, 1, 2, 3, 4, 5, 6, 7, 0, 4, 1, 5, 2, 6, 3, 7};
     private static final int[] RESOURCE_COLORS = {0xFF55FF55, 0xFF55FFFF, 0xFFFFD700, WHITE};
+    private static final Comparator<Group> BY_HEIGHT = Comparator.comparingDouble(group -> group.y);
     private static final Comparator<DropType> ITEM_ORDER = Comparator.comparingInt((DropType type) -> type.oreOrder)
             .thenComparing(type -> type.key)
             .thenComparingInt(type -> type.dye);
     // Baking creates new sprites on each resource reload.
     private static final Map<TextureAtlasSprite, Integer> TEXTURE_COLORS = new WeakHashMap<>();
 
-    private final SliderSetting boxOpacity;
-    private final SliderSetting scale;
-    private final SliderSetting labelMode;
-    private final SliderSetting effect;
-    private final SliderSetting backgroundRounding;
-    private final ColorSetting edgeColor;
-    private final ColorSetting backgroundColor;
-    private final ButtonSetting outline;
-    private final ButtonSetting background;
-    private final ButtonSetting itemCount;
-    private final ButtonSetting autoScale;
-    private final ButtonSetting oresOnly;
-    private final ItemListSetting blacklist;
+    private final GroupSetting display = add(new GroupSetting("Display"));
+    private final SliderSetting boxOpacity = add(new SliderSetting(display, "Box Opacity", "%", "Off", 25, 0, 100, 1));
+    private final ButtonSetting outline = add(new ButtonSetting(display, "Outline", false));
+    private final ButtonSetting autoScale = add(new ButtonSetting(display, "Auto Scale", true));
+    private final ButtonSetting itemCount = add(new ButtonSetting(display, "Item Count", true));
+    private final SliderSetting scale = add(new SliderSetting(display, "Scale", 1, 0.1, 2, 0.1));
+    private final SliderSetting labelMode = add(new SliderSetting(display, "ESP", 0, new String[] {"Number", "Text"}));
+    private final SliderSetting font = add(FontManager.createFontSetting("Font"));
+    private final SliderSetting effect = add(new SliderSetting(
+            display, "Text Effect", 0, new String[] {"All Around", "Drop Shadow", "Depressed", "Raised", "None"}));
+    private final ColorSetting edgeColor = add(new ColorSetting(display, "Character Edge Color", 0, 0, 0, 255));
+    private final ButtonSetting background = add(new ButtonSetting(display, "Label Background", true));
+    private final ColorSetting backgroundColor = add(new ColorSetting(display, "Label Background Color", 0, 0, 0, 140));
+    private final SliderSetting backgroundRounding =
+            add(new SliderSetting(display, "Label Background Rounding", 2, 0, 5, 0.5));
+    private final GroupSetting filters = add(new GroupSetting("Item Filters"));
+    private final ButtonSetting oresOnly = add(new ButtonSetting(filters, "Ores Only", false));
+    private final ItemListSetting blacklist = add(new ItemListSetting(filters, "Blacklisted Items"));
 
     private final Map<Long, Group> byBlock = new HashMap<>();
-    private final List<Group> groups = new ArrayList<>();
-    private final List<Group> labels = new ArrayList<>();
+    private final List<Group> pool = new ArrayList<>(), groups = new ArrayList<>();
+    private final List<Group> labels = new ArrayList<>(), rows = new ArrayList<>();
     private final Map<Item, Map<Long, DropType>> types = new IdentityHashMap<>();
-    private final Map<String, Integer> widths = new HashMap<>();
     private final BlockPos.Mutable block = new BlockPos.Mutable();
     private final double[] projected = new double[3];
-    private final float[] projectedCorners = new float[16];
-    private final FloatBuffer savedColor = BufferUtils.createFloatBuffer(16);
     private RenderUtils.ProjectionContext projection;
+    private Shader panel;
+    private int separatorWidth;
 
     public ItemESP() {
         super("ItemESP", Module.category.render);
-        this.liteModule = true;
-        GroupSetting display = new GroupSetting("Display");
-        this.registerSetting(display);
-        this.registerSetting(this.boxOpacity = new SliderSetting(display, "Box Opacity", "%", "Off", 25, 0, 100, 1));
-        this.registerSetting(this.outline = new ButtonSetting(display, "Outline", false));
-        this.registerSetting(this.autoScale = new ButtonSetting(display, "Auto Scale", true));
-        this.registerSetting(this.itemCount = new ButtonSetting(display, "Item Count", true));
-        this.registerSetting(this.scale = new SliderSetting(display, "Scale", 1, 0.1, 2, 0.1));
-        this.registerSetting(this.labelMode = new SliderSetting(display, "ESP", 0, new String[] {"Number", "Text"}));
-        this.registerSetting(
-                this.effect = new SliderSetting(display, "Text Effect", 0, new String[] {
-                    "All Around", "Drop Shadow", "Depressed", "Raised", "None"
-                }));
-        this.registerSetting(this.edgeColor = new ColorSetting(display, "Character Edge Color", 0, 0, 0, 255));
-        this.registerSetting(this.background = new ButtonSetting(display, "Label Background", true));
-        this.registerSetting(this.backgroundColor = new ColorSetting(display, "Label Background Color", 0, 0, 0, 140));
-        this.registerSetting(
-                this.backgroundRounding = new SliderSetting(display, "Label Background Rounding", 2, 0, 5, 0.5));
-        GroupSetting filters = new GroupSetting("Item Filters");
-        this.registerSetting(filters);
-        this.registerSetting(this.oresOnly = new ButtonSetting(filters, "Ores Only", false));
-        this.registerSetting(this.blacklist = new ItemListSetting(filters, "Blacklisted Items"));
-        for (String id : DEFAULT_BLACKLIST) {
-            this.blacklist.addItem(id);
+        liteModule = true;
+        font.groupSetting = display;
+        font.setSelectedOption("Minecraft");
+        for (String id : new String[] {"stone_sword", "ladder", "arrow", "wool:*", "end_stone", "planks:*", "log2:*"}) {
+            blacklist.addItem("minecraft:" + id);
         }
+    }
+
+    private <T extends Setting> T add(T setting) {
+        registerSetting(setting);
+        return setting;
+    }
+
+    @Override
+    public void onDisable() {
+        pool.clear();
+    }
+
+    @ForgeEvents.SubscribeEvent
+    public void onWorldUnload(ForgeEvents.WorldEvent.Unload event) {
+        pool.clear();
     }
 
     @Override
     public void guiUpdate() {
-        boolean labels = this.itemCount.isToggled();
-        boolean edge = labels && this.effect.getInput() != NO_EFFECT;
-        boolean bg = labels && this.background.isToggled();
-        if (this.labelMode.visible != labels || this.edgeColor.visible != edge || this.backgroundColor.visible != bg) {
-            this.labelMode.visible = this.scale.visible = this.effect.visible = this.background.visible = labels;
-            this.edgeColor.visible = edge;
-            this.backgroundColor.visible = this.backgroundRounding.visible = bg;
+        boolean show = itemCount.isToggled();
+        boolean edge = show && effect.getInput() != NO_EFFECT;
+        boolean bg = show && background.isToggled();
+        if (labelMode.visible != show || edgeColor.visible != edge || backgroundColor.visible != bg) {
+            labelMode.visible = scale.visible = effect.visible = background.visible = font.visible = show;
+            edgeColor.visible = edge;
+            backgroundColor.visible = backgroundRounding.visible = bg;
             Setting.reloadModuleRows(this);
         }
     }
 
     public boolean hasVisibleOverlay() {
-        return this.boxOpacity.getInput() > 0 || this.outline.isToggled() || this.itemCount.isToggled();
+        return boxOpacity.getInput() > 0 || outline.isToggled() || itemCount.isToggled();
     }
 
     @ForgeEvents.SubscribeEvent
     public void onRenderWorldLast(ForgeEvents.RenderWorldLastEvent event) {
-        if (mc.world == null || mc.player == null || !this.hasVisibleOverlay()) {
-            return;
-        }
-        float alpha = (float) this.boxOpacity.getInput() / 100.0F;
-        boolean edges = this.outline.isToggled();
-        boolean showLabels = this.itemCount.isToggled();
-        boolean names = this.labelMode.getInput() == 1;
-        boolean autosize = this.autoScale.isToggled();
-        float maxScale = (float) this.scale.getInput();
-        Entity camera = mc.getCamera();
-        Culler culler = RenderUtils.frustum;
-        if (camera != null) {
-            culler.prepare(camera.x, camera.y, camera.z);
-        }
+        if (mc.world == null || mc.player == null || !hasVisibleOverlay()) return;
+        boolean show = itemCount.isToggled(), names = show && labelMode.getInput() == 1;
         try {
-            this.collect(event, camera == null ? null : culler, showLabels, names);
-            if (this.groups.isEmpty()) {
-                return;
-            }
-            this.groups.sort(Comparator.comparingDouble(group -> group.y));
+            collect(event, show, names);
+            if (groups.isEmpty()) return;
+            if (groups.size() > 1) groups.sort(BY_HEIGHT);
             Window window = new Window(mc);
-            this.projection = RenderUtils.captureProjectionContext(this.projection, window.getScale());
+            projection = RenderUtils.captureProjectionContext(projection, window.getScale());
             EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
-            boolean drawBoxes = false;
-            TextRenderer font = mc.textRenderer;
-            for (Group group : this.groups) {
-                if (this.project(group, dispatcher, autosize, alpha > 0 || edges)) {
-                    drawBoxes |= group.corners != null;
-                    if (showLabels) {
-                        this.addLabel(group, font, names, maxScale, autosize);
-                    }
-                }
+            boolean edges = outline.isToggled(), auto = autoScale.isToggled(), boxes = false;
+            float alpha = (float) boxOpacity.getInput() / 100, maxScale = (float) scale.getInput();
+            FeralFontRenderer renderer = show
+                    ? FontManager.getRendererForPixelHeight(
+                            FontManager.getSelectedFont(font), mc.textRenderer.fontHeight)
+                    : null;
+            int bg = show && background.isToggled() ? backgroundColor.getColor() : 0;
+            separatorWidth = show && !names ? renderer.getStringWidth("-") : 0;
+            for (Group g : groups) {
+                if (!project(g, dispatcher, auto, alpha > 0 || edges)) continue;
+                boxes |= g.box;
+                if (show) addLabel(g, renderer, names, maxScale, auto, bg >>> 24 != 0);
             }
-            if (drawBoxes || !this.labels.isEmpty()) {
-                this.draw(window, font, drawBoxes, edges, alpha, names);
-            }
+            if (boxes || !labels.isEmpty()) draw(window, renderer, boxes, edges, alpha, names, bg);
         } finally {
-            this.byBlock.clear();
-            this.groups.clear();
-            this.labels.clear();
-            this.types.clear();
-            this.widths.clear();
+            byBlock.clear();
+            groups.clear();
+            labels.clear();
+            rows.clear();
+            types.clear();
         }
     }
 
-    private void collect(ForgeEvents.RenderWorldLastEvent event, Culler culler, boolean showLabels, boolean names) {
+    private void collect(ForgeEvents.RenderWorldLastEvent event, boolean show, boolean names) {
+        Entity camera = mc.getCamera();
+        Culler culler = RenderUtils.frustum;
+        if (camera != null) culler.prepare(camera.x, camera.y, camera.z);
         float partial = event.partialTicks;
-        boolean ores = this.oresOnly.isToggled();
+        boolean ores = oresOnly.isToggled();
         for (Entity entity : OverlayEntityScans.render(event, mc, Kind.ITEMS)) {
-            if (!(entity instanceof ItemEntity) || entity.ticks < 3) {
+            if (!(entity instanceof ItemEntity) || entity.ticks < 3) continue;
+            Box bounds = entity.getShape();
+            if (!entity.ignoreCameraFrustum && (bounds == null || camera != null && !culler.isVisible(bounds)))
                 continue;
-            }
             ItemStack stack = ((ItemEntity) entity).getItem();
             Item item = stack == null ? null : stack.getItem();
-            if (item == null || stack.size <= 0) {
-                continue;
-            }
+            if (item == null || stack.size <= 0) continue;
             int dye = isLeatherArmor(item) ? item.getColorTint(stack, 0) & 0xFFFFFF : 0;
-            long variant = ((long) stack.getMetadata() << 24) | dye;
-            DropType type = this.types
-                    .computeIfAbsent(item, ignored -> new HashMap<>())
-                    .computeIfAbsent(variant, ignored -> new DropType(stack, dye, this.blacklist, ores));
-            if (type.filtered) {
-                continue;
+            Long variant = ((long) stack.getMetadata() << 24) | dye;
+            Map<Long, DropType> variants = types.computeIfAbsent(item, ignored -> new HashMap<>());
+            DropType type = variants.get(variant);
+            if (type == null) {
+                type = new DropType(stack, dye, blacklist, ores);
+                variants.put(variant, type);
             }
-            Box bounds = entity.getShape();
-            if (!entity.ignoreCameraFrustum && (bounds == null || culler != null && !culler.isVisible(bounds))) {
-                continue;
-            }
-            if (type.color == 0) {
-                type.color = type.itemColor(stack);
-            }
-            if (showLabels && names && (type.name == null || stack.hasCustomHoverName())) {
+            if (type.color == 0) continue;
+            if (names && (type.name == null || stack.hasCustomHoverName())) {
                 type.name = StringUtils.stripFormatting(stack.getHoverName());
             }
             double x = RenderUtils.lerpX(entity, partial);
             double y = RenderUtils.lerpY(entity, partial);
             double z = RenderUtils.lerpZ(entity, partial);
-            long key = this.block
-                    .set(MathHelper.floor(x), MathHelper.floor(y), MathHelper.floor(z))
+            Long key = block.set(MathHelper.floor(x), MathHelper.floor(y), MathHelper.floor(z))
                     .toLong();
-            Group group = this.byBlock.get(key);
+            Group group = byBlock.get(key);
             if (group == null) {
-                group = new Group(x, y, z, showLabels);
-                this.byBlock.put(key, group);
-                this.groups.add(group);
+                int index = groups.size();
+                group = index < pool.size() ? pool.get(index) : new Group();
+                if (index == pool.size() && index < 256) pool.add(group);
+                group.reset(x, y, z);
+                byBlock.put(key, group);
+                groups.add(group);
             }
-            if (group.first == null || ITEM_ORDER.compare(type, group.first) < 0) {
-                group.first = type;
-            }
-            if (showLabels) {
-                group.counts.merge(type, stack.size, Integer::sum);
-            }
+            if (group.first == null || ITEM_ORDER.compare(type, group.first) < 0) group.first = type;
+            if (show) group.add(type, stack.size);
         }
     }
 
@@ -248,105 +231,80 @@ public class ItemESP extends Module {
         return item instanceof ArmorItem && ((ArmorItem) item).getTier() == ArmorItem.Tier.CLOTH;
     }
 
-    private boolean project(Group group, EntityRenderDispatcher camera, boolean autosize, boolean boxes) {
-        double x = group.x - camera.cameraX;
-        double y = group.y - camera.cameraY;
-        double z = group.z - camera.cameraZ;
+    private boolean project(Group g, EntityRenderDispatcher camera, boolean autosize, boolean boxes) {
+        double x = g.x - camera.cameraX, y = g.y - camera.cameraY, z = g.z - camera.cameraZ;
         double size = autosize ? 0.5 + 0.375 * (Math.max(6, Math.sqrt(x * x + y * y + z * z)) - 6) / 28 : 0.5;
         double half = size / 2;
         int visible = 0;
         for (int i = 0; i < 8; i++) {
-            if (!RenderUtils.projectTo2D(
-                            this.projection,
-                            x + ((i & 2) == 0 ? -half : half),
-                            y + ((i & 4) == 0 ? 0 : size),
-                            z + ((i & 1) == 0 ? -half : half),
-                            this.projected)
-                    || !Double.isFinite(this.projected[0])
-                    || !Double.isFinite(this.projected[1])
-                    || !(this.projected[2] >= 0 && this.projected[2] < 1.0003684)) {
+            double cx = (i & 2) == 0 ? x - half : x + half, cz = (i & 1) == 0 ? z - half : z + half;
+            if (!RenderUtils.projectTo2D(projection, cx, (i & 4) == 0 ? y : y + size, cz, projected)) continue;
+            float px = (float) projected[0], py = (float) projected[1];
+            if (!Float.isFinite(px) || !Float.isFinite(py) || !(projected[2] >= 0 && projected[2] < 1.0003684))
                 continue;
-            }
-            float px = (float) this.projected[0];
-            float py = (float) this.projected[1];
-            group.left = Math.min(group.left, px);
-            group.right = Math.max(group.right, px);
-            group.top = Math.min(group.top, py);
-            group.bottom = Math.max(group.bottom, py);
+            g.left = Math.min(g.left, px);
+            g.right = Math.max(g.right, px);
+            g.top = Math.min(g.top, py);
+            g.bottom = Math.max(g.bottom, py);
             if (boxes) {
-                this.projectedCorners[i * 2] = px;
-                this.projectedCorners[i * 2 + 1] = py;
+                g.corners[i * 2] = px;
+                g.corners[i * 2 + 1] = py;
             }
             visible++;
         }
-        if (visible < 2 || group.left >= group.right || group.top >= group.bottom) {
-            return false;
-        }
-        if (visible == 8 && boxes) {
-            group.corners = this.projectedCorners.clone();
-        }
-        return true;
+        boolean valid = visible >= 2 && g.left < g.right && g.top < g.bottom;
+        g.box = boxes && visible == 8 && valid;
+        return valid;
     }
 
-    private void addLabel(Group group, TextRenderer font, boolean names, float maxScale, boolean autosize) {
-        this.measure(group, font, names, maxScale, autosize);
-        if (!names) {
-            for (int i = 0; i < this.labels.size(); ) {
-                Group other = this.labels.get(i);
-                if (!group.near(other) || !group.overlaps(other)) {
-                    i++;
-                    continue;
-                }
-                other.counts.forEach((type, count) -> group.counts.merge(type, count, Integer::sum));
-                group.x = (group.x + other.x) / 2;
-                group.y = (group.y + other.y) / 2;
-                group.z = (group.z + other.z) / 2;
-                group.left = Math.min(group.left, other.left);
-                group.right = Math.max(group.right, other.right);
-                group.top = Math.min(group.top, other.top);
-                group.bottom = Math.max(group.bottom, other.bottom);
-                this.labels.remove(i);
-                this.measure(group, font, false, maxScale, autosize);
-                i = 0;
-            }
-        }
-        this.labels.add(group);
-    }
-
-    private void measure(Group group, TextRenderer font, boolean names, float maxScale, boolean autosize) {
-        group.parts.clear();
-        int width = 0;
-        for (Map.Entry<DropType, Integer> entry : group.counts.entrySet()) {
-            DropType type = entry.getKey();
-            if (!names && !group.parts.isEmpty()) {
-                width += this.addPart(group, font, "-", WHITE);
-            }
-            String count = Integer.toString(entry.getValue());
-            String text = names ? count + "x " + type.displayName() : count;
-            int partWidth = this.addPart(group, font, text, type.color);
-            width = names ? Math.max(width, partWidth) : width + partWidth;
-        }
-        float ceiling = Math.max(0.2F, maxScale);
-        group.textScale = autosize
-                ? Math.max(0.2F, Math.min(ceiling, ceiling * (group.bottom - group.top) / (font.fontHeight * 1.5F)))
-                : maxScale;
-        group.width = width * group.textScale;
-        group.height = font.fontHeight * group.textScale * (names ? group.parts.size() : 1);
-        group.labelX = (group.left + group.right - group.width) / 2;
-        group.labelY = names ? group.top - group.height - 2 : (group.top + group.bottom - group.height) / 2;
-    }
-
-    private int addPart(Group group, TextRenderer font, String text, int color) {
-        int width = this.widths.computeIfAbsent(text, font::getWidth);
-        group.parts.add(new Part(text, color, width));
-        return width;
-    }
-
-    private void draw(Window window, TextRenderer font, boolean boxes, boolean edges, float alpha, boolean names) {
-        // Number labels already merge every overlapping neighbor in addLabel.
+    private void addLabel(Group g, FeralFontRenderer font, boolean names, float scale, boolean auto, boolean bg) {
+        measure(g, font, names, scale, auto, bg);
         if (names) {
-            this.layoutLabels();
+            // Descending screen bottom: as a label moves up it can only encounter later rows.
+            int i = 0;
+            for (; i < rows.size(); i++) {
+                Group row = rows.get(i);
+                if (row.labelY + row.height <= g.labelY) break;
+                if (g.overlaps(row) && g.near(row)) g.labelY = row.labelY - g.height - (bg ? 1 : 2);
+            }
+            while (i > 0 && rows.get(i - 1).labelY + rows.get(i - 1).height < g.labelY + g.height) i--;
+            rows.add(i, g);
+            if (g.labelY + g.height < 0) return;
+        } else {
+            for (int i = 0; i < labels.size(); ) {
+                Group other = labels.get(i);
+                if (g.overlaps(other) && g.near(other)) {
+                    g.merge(labels.remove(i));
+                    measure(g, font, false, scale, auto, bg);
+                    i = 0;
+                } else i++;
+            }
         }
+        labels.add(g);
+    }
+
+    private void measure(Group g, FeralFontRenderer font, boolean names, float scale, boolean auto, boolean bg) {
+        int width = names ? 0 : (g.size - 1) * separatorWidth;
+        for (int i = 0; i < g.size; i++) {
+            Part part = g.parts.get(i);
+            part.measure(font, names);
+            width = names ? Math.max(width, part.width) : width + part.width;
+        }
+        float s = auto ? Math.max(.2F, scale * Math.min(1, (g.bottom - g.top) / (font.getFontHeight() * 1.5F))) : scale;
+        int height = names
+                ? font.getTextBottomOffset() - font.getTextTopOffset() + (g.size - 1) * font.getLineHeight()
+                : font.getFontHeight();
+        g.textScale = s;
+        g.textWidth = width;
+        // Stack full name panels. Number merging must stay independent of the background setting.
+        g.width = (width + (names && bg ? 5 : 0)) * s;
+        g.height = (height + (names && bg ? 3 : 0)) * s;
+        g.labelX = (g.left + g.right - g.width) / 2;
+        g.labelY = names ? g.top - g.height - 2 : (g.top + g.bottom - g.height) / 2;
+    }
+
+    private void draw(
+            Window window, FeralFontRenderer font, boolean boxes, boolean edges, float alpha, boolean names, int bg) {
         int matrix = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
         int active = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         GlStateManager.activeTexture(GLX.GL_TEXTURE0);
@@ -364,7 +322,6 @@ public class ItemESP extends Module {
                 | GL11.GL_CURRENT_BIT
                 | GL11.GL_TEXTURE_BIT);
         try {
-            // Keep raw GL changes scoped; the vanilla font's cached changes are restored in drawLabels.
             GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glDepthMask(false);
             GL11.glDisable(GL11.GL_FOG);
@@ -375,12 +332,22 @@ public class ItemESP extends Module {
             GLX.activeTexture(GLX.GL_TEXTURE1);
             GL11.glDisable(GL11.GL_TEXTURE_2D);
             GLX.activeTexture(GLX.GL_TEXTURE0);
-            this.drawGeometry(boxes, edges, alpha);
-            if (!this.labels.isEmpty()) {
-                this.drawLabels(font, names);
+            GL11.glDisable(GL11.GL_ALPHA_TEST);
+            GL11.glDisable(GL11.GL_TEXTURE_2D);
+            if (boxes && alpha > 0) drawBoxes(GL11.GL_QUADS, FACES, alpha);
+            if (boxes && edges) {
+                GL11.glLineWidth(1.5F);
+                drawBoxes(GL11.GL_LINES, EDGES, 1);
             }
+            if (labels.isEmpty()) return;
+            if (bg >>> 24 != 0) drawBackgrounds(bg, names);
+            GL11.glEnable(GL11.GL_TEXTURE_2D);
+            GL11.glEnable(GL11.GL_ALPHA_TEST);
+            GlStateManager.clearColor();
+            drawLabels(font, names, names && bg >>> 24 != 0);
         } finally {
             GL11.glPopAttrib();
+            if (!labels.isEmpty()) restoreFontState(font);
             GlStateManager.activeTexture(active);
             GL11.glMatrixMode(GL11.GL_MODELVIEW);
             GL11.glPopMatrix();
@@ -390,334 +357,307 @@ public class ItemESP extends Module {
         }
     }
 
-    private void drawGeometry(boolean boxes, boolean edges, float alpha) {
-        int bg = this.background.isToggled() && !this.labels.isEmpty() ? this.backgroundColor.getColor() : 0;
-        if (!boxes && bg >>> 24 == 0) {
-            return;
+    private void drawBackgrounds(int bg, boolean names) {
+        float rounding = (float) backgroundRounding.getInput();
+        if (rounding > 0 && panel == null && GLContext.getCapabilities().OpenGL20) {
+            // Local coordinates and half extents in units of the corner radius, one quad per label.
+            panel = new Shader("#version 120\nuniform vec4 tint;\nvoid main() {\n"
+                    + "  vec4 p = gl_TexCoord[0];\n"
+                    + "  vec2 q = abs(p.xy) - p.zw + 1.0;\n"
+                    + "  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 1.0;\n"
+                    + "  gl_FragColor = vec4(tint.rgb, tint.a * clamp(0.5 - d / fwidth(p.x), 0.0, 1.0));\n}");
+            if (panel.program > 0 && GL20.glGetProgrami(panel.program, GL20.GL_LINK_STATUS) == 0) {
+                GL20.glDeleteProgram(panel.program);
+                panel.program = -1;
+            }
         }
-        GL11.glPushAttrib(GL11.GL_ENABLE_BIT | GL11.GL_CURRENT_BIT);
+        boolean smooth = rounding > 0 && panel != null && panel.program > 0;
+        int previous = smooth ? GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM) : 0;
         try {
-            GL11.glDisable(GL11.GL_ALPHA_TEST);
-            GL11.glDisable(GL11.GL_TEXTURE_2D);
-            if (boxes && alpha > 0) {
-                this.drawBoxes(GL11.GL_QUADS, FACES, alpha);
+            if (smooth) {
+                panel.use();
+                panel.uniformf(
+                        "tint", (bg >> 16 & 255) / 255f, (bg >> 8 & 255) / 255f, (bg & 255) / 255f, (bg >>> 24) / 255f);
+            } else RenderUtils.glColor(bg, (bg >>> 24) / 255f);
+            GL11.glBegin(GL11.GL_QUADS);
+            for (Group g : labels) {
+                float pad = names ? 0 : g.textScale;
+                float x = g.labelX - 2.5f * pad, y = g.labelY - pad, w = g.width + 5 * pad, h = g.height + 2 * pad;
+                float r = Math.min(rounding * g.textScale, Math.min(w, h) / 2);
+                if (!smooth) {
+                    roundedStrip(x, y, x + w, y + h, r);
+                    continue;
+                }
+                float a = w / (2 * r), b = h / (2 * r), u = a + .5f / r, v = b + .5f / r;
+                panelCorner(x - .5f, y - .5f, -u, -v, a, b);
+                panelCorner(x - .5f, y + h + .5f, -u, v, a, b);
+                panelCorner(x + w + .5f, y + h + .5f, u, v, a, b);
+                panelCorner(x + w + .5f, y - .5f, u, -v, a, b);
             }
-            if (boxes && edges) {
-                GL11.glLineWidth(1.5F);
-                this.drawBoxes(GL11.GL_LINES, EDGES, 1);
-            }
-            if (bg >>> 24 != 0) {
-                this.drawBackgrounds(bg);
-            }
+            GL11.glEnd();
         } finally {
-            GL11.glPopAttrib();
+            if (smooth) GL20.glUseProgram(previous);
         }
     }
 
-    private void drawBackgrounds(int bg) {
-        float rounding = (float) this.backgroundRounding.getInput();
-        color(bg, (bg >>> 24) / 255.0F);
-        GL11.glBegin(GL11.GL_TRIANGLE_STRIP);
-        for (Group label : this.labels) {
-            float pad = Math.min(1, label.textScale);
-            float left = label.labelX - pad, right = label.labelX + label.width + pad;
-            float top = label.labelY - pad, bottom = label.labelY + label.height + pad;
-            float radius = Math.min(rounding * label.textScale, Math.min(right - left, bottom - top) / 2);
-            int steps = radius > 0 ? 5 : 0;
-            // Duplicate the ends so neighboring panels share a batch, not a visible triangle.
-            GL11.glVertex2f(left, top + radius);
-            for (int i = 0; i <= 2 * steps + 1; i++) {
-                boolean rightSide = i > steps;
-                int angle = 6 * (rightSide ? 2 * steps + 1 - i : i);
-                float dx = radius * (1 - (float) RenderUtils.COS_0_90[angle]);
-                float dy = radius * (1 - (float) RenderUtils.SIN_0_90[angle]);
-                float x = rightSide ? right - dx : left + dx;
-                GL11.glVertex2f(x, top + dy);
-                GL11.glVertex2f(x, bottom - dy);
-            }
-            GL11.glVertex2f(right, bottom - radius);
+    private static void panelCorner(float x, float y, float u, float v, float a, float b) {
+        GL11.glTexCoord4f(u, v, a, b);
+        GL11.glVertex2f(x, y);
+    }
+
+    private static void roundedStrip(float left, float top, float right, float bottom, float r) {
+        float x = left, inset = r;
+        int steps = r == 0 ? 0 : 3;
+        for (int i = 4 - steps; i <= 4 + steps; i++) {
+            int angle = 10 * Math.min(i, 7 - i);
+            float dx = r * (1 - (float) RenderUtils.COS_0_90[angle]);
+            float dy = r * (1 - (float) RenderUtils.SIN_0_90[angle]);
+            float next = i <= 3 ? left + dx : right - dx;
+            GL11.glVertex2f(x, top + inset);
+            GL11.glVertex2f(x, bottom - inset);
+            GL11.glVertex2f(next, bottom - dy);
+            GL11.glVertex2f(next, top + dy);
+            x = next;
+            inset = dy;
         }
-        GL11.glEnd();
     }
 
     private void drawBoxes(int primitive, int[] vertices, float alpha) {
         GL11.glBegin(primitive);
-        for (Group group : this.groups) {
-            if (group.corners != null) {
-                color(group.first.color, alpha);
-                for (int corner : vertices) {
-                    GL11.glVertex2f(group.corners[corner * 2], group.corners[corner * 2 + 1]);
-                }
-            }
+        for (Group g : groups) {
+            if (!g.box) continue;
+            RenderUtils.glColor(g.first.color, alpha);
+            for (int i : vertices) GL11.glVertex2f(g.corners[i * 2], g.corners[i * 2 + 1]);
         }
         GL11.glEnd();
     }
 
-    private void layoutLabels() {
-        // Name labels retain the world-Y sort order. Moving text only changes screen Y.
-        int first = 0;
-        for (int i = 0; i < this.labels.size(); i++) {
-            Group label = this.labels.get(i);
-            while (first < i && label.y - this.labels.get(first).y > 1.5) {
-                first++;
-            }
-            for (int j = first; j < i; ) {
-                Group prior = this.labels.get(j++);
-                if (label.near(prior) && label.overlaps(prior)) {
-                    label.labelY = prior.labelY - label.height - 2;
-                    j = first;
+    // glPopAttrib restores the driver. Match the caches touched by the selected font.
+    private static void restoreFontState(FeralFontRenderer font) {
+        GlStateManager.clearColor();
+        GlStateManager.bindTexture(GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+        if (GL11.glIsEnabled(GL11.GL_ALPHA_TEST)) GlStateManager.enableAlphaTest();
+        else GlStateManager.disableAlphaTest();
+        if (!(font instanceof MinecraftFontAdapter)) {
+            if (GL11.glIsEnabled(GL11.GL_TEXTURE_2D)) GlStateManager.enableTexture();
+            else GlStateManager.disableTexture();
+            if (GL11.glIsEnabled(GL11.GL_BLEND)) GlStateManager.enableBlend();
+            else GlStateManager.disableBlend();
+            GlStateManager.blendFuncSeparate(
+                    GL11.glGetInteger(GL14.GL_BLEND_SRC_RGB), GL11.glGetInteger(GL14.GL_BLEND_DST_RGB),
+                    GL11.glGetInteger(GL14.GL_BLEND_SRC_ALPHA), GL11.glGetInteger(GL14.GL_BLEND_DST_ALPHA));
+        }
+    }
+
+    private void drawLabels(FeralFontRenderer font, boolean names, boolean bg) {
+        boolean vanilla = font instanceof MinecraftFontAdapter;
+        boolean batch = vanilla
+                && !names
+                && !mc.textRenderer.getUnicode()
+                && !mc.textRenderer.isBidirectional()
+                && ((MinecraftFontAdapter) font).getScale() == 1;
+        int style = (int) effect.getInput();
+        int edge = style == NO_EFFECT ? 0 : edgeColor.getColor();
+        if (edge >>> 24 == 0) style = NO_EFFECT;
+        else if (edge >>> 24 < 255) {
+            GL11.glAlphaFunc(GL11.GL_GREATER, 0);
+            if (vanilla) edge = RenderUtils.withAlpha(edge, Math.max(4, edge >>> 24));
+        }
+        float[] offsets = OFFSETS[style];
+        float left = (bg ? 2.5f : 0) + (vanilla ? .5f : 0);
+        float top = (bg ? 1.5f : 0) + (vanilla && !names ? 1 : 0) - font.getTextTopOffset();
+        if (batch) {
+            mc.getTextureManager().bind(ASCII);
+            GL11.glBegin(GL11.GL_QUADS);
+        }
+        try {
+            for (Group g : labels) {
+                if (!batch) {
+                    GL11.glLoadIdentity();
+                    GL11.glTranslatef(g.labelX, g.labelY, 0);
+                    GL11.glScalef(g.textScale, g.textScale, 1);
                 }
-            }
-        }
-    }
-
-    private void drawLabels(TextRenderer font, boolean names) {
-        int texture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        boolean alphaTest = GL11.glIsEnabled(GL11.GL_ALPHA_TEST);
-        boolean textureOn = GL11.glIsEnabled(GL11.GL_TEXTURE_2D);
-        this.savedColor.clear();
-        GL11.glGetFloat(GL11.GL_CURRENT_COLOR, this.savedColor);
-        GlStateManager.enableTexture();
-        int style = (int) this.effect.getInput();
-        int edge = style == NO_EFFECT ? 0 : this.edgeColor.getColor();
-        int opacity = edge >>> 24;
-        boolean translucent = opacity > 0 && opacity < 255;
-        int alphaFunc = translucent ? GL11.glGetInteger(GL11.GL_ALPHA_TEST_FUNC) : 0;
-        float alphaRef = translucent ? GL11.glGetFloat(GL11.GL_ALPHA_TEST_REF) : 0;
-        if (translucent) {
-            GlStateManager.alphaFunc(GL11.GL_GREATER, 0);
-            // Vanilla treats alpha 0–3 as an unspecified (fully opaque) text color.
-            edge = RenderUtils.withAlpha(edge, Math.max(4, opacity));
-        }
-        try {
-            for (Group label : this.labels) {
-                this.drawText(font, label, names, style, edge);
-            }
-        } finally {
-            if (translucent) {
-                GlStateManager.alphaFunc(alphaFunc, alphaRef);
-            }
-            if (alphaTest) {
-                GlStateManager.enableAlphaTest();
-            } else {
-                GlStateManager.disableAlphaTest();
-            }
-            if (textureOn) {
-                GlStateManager.enableTexture();
-            } else {
-                GlStateManager.disableTexture();
-            }
-            GlStateManager.bindTexture(texture);
-            GlStateManager.color4f(
-                    this.savedColor.get(0), this.savedColor.get(1), this.savedColor.get(2), this.savedColor.get(3));
-        }
-    }
-
-    private void drawText(TextRenderer font, Group label, boolean names, int style, int edge) {
-        GL11.glPushMatrix();
-        try {
-            GL11.glTranslatef(label.labelX, label.labelY, 0);
-            GL11.glScalef(label.textScale, label.textScale, 1);
-            float foregroundOffset = style == 2 ? -0.5F : style == 3 ? 0.5F : 0;
-            boolean drawEdge = edge >>> 24 != 0;
-            // Vanilla measures the advance, including a trailing pixel, and draws above the line box's center.
-            float shift = drawEdge ? (style == 1 ? -0.25F : 0) : -foregroundOffset;
-            float insetX = 0.5F + shift;
-            float insetY = (names ? 0.5F : 1.0F) + shift;
-            float unscaledWidth = names ? label.width / label.textScale : 0;
-            // Draw every edge before its row's foreground. TNT's embedded colors only affect the foreground.
-            for (int pass = drawEdge ? 0 : 1; pass < 2; pass++) {
-                float x = insetX;
-                float y = insetY;
-                for (Part part : label.parts) {
-                    if (names) {
-                        x = insetX + (unscaledWidth - part.width) / 2;
-                    }
-                    if (pass == 0) {
-                        drawEdge(font, part.text, x, y, style, edge);
-                    } else {
-                        font.draw(part.text, x + foregroundOffset, y + foregroundOffset, part.color, false);
-                    }
-                    if (names) {
-                        y += font.fontHeight;
-                    } else {
-                        x += part.width;
+                for (int pass = 0; pass < offsets.length; pass += 2) {
+                    boolean face = pass == offsets.length - 2;
+                    float x = left + offsets[pass], y = top + offsets[pass + 1];
+                    for (int i = 0; i < g.size; i++) {
+                        Part p = g.parts.get(i);
+                        if (!names && i > 0) {
+                            write(batch ? null : font, g, "-", x, y, face ? WHITE : edge);
+                            x += separatorWidth;
+                        }
+                        float px = names ? x + (g.textWidth - p.width) * .5f : x;
+                        write(batch ? null : font, g, face ? p.text : p.plain, px, y, face ? p.type.color : edge);
+                        if (names) y += font.getLineHeight();
+                        else x += p.width;
                     }
                 }
             }
         } finally {
-            GL11.glPopMatrix();
+            if (batch) GL11.glEnd();
         }
     }
 
-    private static void drawEdge(TextRenderer font, String text, float x, float y, int style, int edge) {
-        if (text.indexOf('\u00a7') >= 0) {
-            text = StringUtils.stripFormatting(text);
+    private static void write(FeralFontRenderer font, Group g, String text, float x, float y, int rgb) {
+        if (font != null) {
+            font.drawString(text, x, y, rgb);
+            return;
         }
-        float offset = 0.5F;
-        if (style == 0) {
-            font.draw(text, x - offset, y, edge, false);
-            font.draw(text, x + offset, y, edge, false);
-            font.draw(text, x, y - offset, edge, false);
-            font.draw(text, x, y + offset, edge, false);
-        } else {
-            float diagonal = style == 3 ? -offset : offset;
-            font.draw(text, x + diagonal, y + diagonal, edge, false);
+        // Only digits and '-' use this batch. Match drawBasicGlyph's atlas insets and pack widths.
+        RenderUtils.glColor(rgb, (rgb >>> 24) / 255f);
+        float s = g.textScale, top = g.labelY + y * s, bottom = top + 7.99f * s;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            int advance = mc.textRenderer.getWidth(c);
+            float u = (c % 16) * 8, v = (c / 16) * 8, w = advance - 1.01f;
+            float left = g.labelX + x * s, right = left + w * s;
+            glyphCorner(left, top, u, v);
+            glyphCorner(left, bottom, u, v + 7.99f);
+            glyphCorner(right, bottom, u + w, v + 7.99f);
+            glyphCorner(right, top, u + w, v);
+            x += advance;
         }
     }
 
-    private static void color(int rgb, float alpha) {
-        GL11.glColor4f((rgb >> 16 & 255) / 255.0F, (rgb >> 8 & 255) / 255.0F, (rgb & 255) / 255.0F, alpha);
+    private static void glyphCorner(float x, float y, float u, float v) {
+        GL11.glTexCoord2f(u / 128, v / 128);
+        GL11.glVertex2f(x, y);
     }
 
     private static final class Group {
-        private double x;
-        private double y;
-        private double z;
-        private final Map<DropType, Integer> counts;
-        private final List<Part> parts;
+        private double x, y, z;
+        private final List<Part> parts = new ArrayList<>(1);
+        private final float[] corners = new float[16];
+        private int size, textWidth;
         private DropType first;
-        private float left = Float.POSITIVE_INFINITY;
-        private float top = Float.POSITIVE_INFINITY;
-        private float right = Float.NEGATIVE_INFINITY;
-        private float bottom = Float.NEGATIVE_INFINITY;
-        private float[] corners;
-        private float textScale;
-        private float labelX;
-        private float labelY;
-        private float width;
-        private float height;
+        private boolean box;
+        private float left, right, top, bottom;
+        private float textScale, labelX, labelY, width, height;
 
-        private Group(double x, double y, double z, boolean labels) {
+        private void reset(double x, double y, double z) {
             this.x = x;
             this.y = y;
             this.z = z;
-            this.counts = labels ? new TreeMap<>(ITEM_ORDER) : null;
-            this.parts = labels ? new ArrayList<>() : null;
+            left = top = Float.POSITIVE_INFINITY;
+            right = bottom = Float.NEGATIVE_INFINITY;
+            first = null;
+            size = 0;
+        }
+
+        private void add(DropType type, int count) {
+            int i = 0;
+            while (i < size && ITEM_ORDER.compare(parts.get(i).type, type) < 0) i++;
+            if (i < size && ITEM_ORDER.compare(parts.get(i).type, type) == 0) {
+                parts.get(i).count += count;
+                return;
+            }
+            if (size == parts.size()) parts.add(new Part());
+            Part part = parts.get(size);
+            for (int j = size++; j > i; j--) parts.set(j, parts.get(j - 1));
+            parts.set(i, part);
+            part.type = type;
+            part.count = count;
+        }
+
+        private void merge(Group other) {
+            for (int i = 0; i < other.size; i++) {
+                Part part = other.parts.get(i);
+                add(part.type, part.count);
+            }
+            x = (x + other.x) / 2;
+            y = (y + other.y) / 2;
+            z = (z + other.z) / 2;
+            left = Math.min(left, other.left);
+            right = Math.max(right, other.right);
+            top = Math.min(top, other.top);
+            bottom = Math.max(bottom, other.bottom);
         }
 
         private boolean near(Group other) {
-            double dx = this.x - other.x;
-            double dy = this.y - other.y;
-            double dz = this.z - other.z;
+            double dx = x - other.x, dy = y - other.y, dz = z - other.z;
             return dx * dx + dy * dy + dz * dz <= 2.25;
         }
 
         private boolean overlaps(Group other) {
-            return this.labelX < other.labelX + other.width
-                    && this.labelX + this.width > other.labelX
-                    && this.labelY < other.labelY + other.height
-                    && this.labelY + this.height > other.labelY;
+            return labelX < other.labelX + other.width
+                    && labelX + width > other.labelX
+                    && labelY < other.labelY + other.height
+                    && labelY + height > other.labelY;
         }
     }
 
     private static final class Part {
-        private final String text;
-        private final int color;
-        private final int width;
+        private DropType type;
+        private int count, lastCount, width;
+        private String name, text, plain;
 
-        private Part(String text, int color, int width) {
-            this.text = text;
-            this.color = color;
-            this.width = width;
+        private void measure(FeralFontRenderer font, boolean names) {
+            String next = names ? type.displayName() : "";
+            if (lastCount != count || !next.equals(name)) {
+                name = next;
+                lastCount = count;
+                text = names ? count + "x " + name : Integer.toString(count);
+                plain = text.indexOf('\u00a7') < 0 ? text : StringUtils.stripFormatting(text);
+            }
+            width = font.getStringWidth(text);
         }
     }
 
     private static final class DropType {
-        private final String id;
-        private final String key;
-        private final int oreOrder;
-        private final int dye;
-        private final boolean filtered;
-        private int color;
+        private final String id, key;
+        private final int oreOrder, dye, color;
         private String name;
 
         private DropType(ItemStack stack, int dye, ItemListSetting blacklist, boolean oresOnly) {
             Identifier registry = (Identifier) Item.REGISTRY.getKey(stack.getItem());
-            this.id = registry == null ? "" : registry.getPath();
+            id = registry == null ? "" : registry.getPath();
             int meta = stack.getMetadata();
-            String base =
-                    registry == null || "minecraft".equals(registry.getNamespace()) ? this.id : registry.toString();
-            this.key = meta == 0 ? base : base + ':' + meta;
-            this.oreOrder = oreOrder(this.id);
+            String base = registry == null || "minecraft".equals(registry.getNamespace()) ? id : registry.toString();
+            key = meta == 0 ? base : base + ':' + meta;
+            oreOrder = oreOrder(id);
             this.dye = dye;
-            this.filtered =
-                    registry == null || oresOnly && this.oreOrder >= RESOURCE_COLORS.length || blacklist.matches(stack);
+            boolean skip =
+                    registry == null || oresOnly && oreOrder >= RESOURCE_COLORS.length || blacklist.matches(stack);
+            color = skip ? 0 : itemColor(stack);
         }
 
         private String displayName() {
-            if ("tnt".equals(this.id)) {
-                return "T\u00a7fN\u00a7cT";
-            }
-            return this.name == null || this.name.isEmpty() ? this.id.replace('_', ' ') : this.name;
+            if ("tnt".equals(id)) return "T\u00a7fN\u00a7cT";
+            return name == null || name.isEmpty() ? id.replace('_', ' ') : name;
         }
 
         private static int oreOrder(String id) {
-            switch (id) {
-                case "emerald":
-                case "emerald_block":
-                case "emerald_ore":
-                    return 0;
-                case "diamond":
-                case "diamond_block":
-                case "diamond_ore":
-                    return 1;
-                case "gold_ingot":
-                case "gold_block":
-                case "gold_ore":
-                    return 2;
-                case "iron_ingot":
-                case "iron_block":
-                case "iron_ore":
-                    return 3;
-                default:
-                    return 4;
-            }
+            if (id.equals("emerald") || id.equals("emerald_block") || id.equals("emerald_ore")) return 0;
+            if (id.equals("diamond") || id.equals("diamond_block") || id.equals("diamond_ore")) return 1;
+            if (id.equals("gold_ingot") || id.equals("gold_block") || id.equals("gold_ore")) return 2;
+            if (id.equals("iron_ingot") || id.equals("iron_block") || id.equals("iron_ore")) return 3;
+            return RESOURCE_COLORS.length;
         }
 
         private int itemColor(ItemStack stack) {
-            if (this.oreOrder < RESOURCE_COLORS.length) {
-                return RESOURCE_COLORS[this.oreOrder];
-            }
+            if (oreOrder < RESOURCE_COLORS.length) return RESOURCE_COLORS[oreOrder];
             Item item = stack.getItem();
-            if (item instanceof PotionItem || item instanceof SpawnEggItem) {
+            if (item instanceof PotionItem || item instanceof SpawnEggItem)
                 return 0xFF000000 | item.getColorTint(stack, 0);
-            }
-            if (isLeatherArmor(item)) {
-                return 0xFF000000 | this.dye;
-            }
-            switch (this.id) {
-                case "tnt":
-                case "tnt_minecart":
-                    return TNT_RED;
-                // These use a special renderer instead of an ordinary item sprite.
-                case "chest":
-                case "trapped_chest":
-                    return 0xFFAA793E;
-                case "ender_chest":
-                    return 0xFF397772;
-                default:
-                    break;
-            }
+            if (isLeatherArmor(item)) return 0xFF000000 | dye;
+            if (id.equals("tnt") || id.equals("tnt_minecart")) return 0xFFFF5555;
+            if (id.equals("chest") || id.equals("trapped_chest")) return 0xFFAA793E;
+            if (id.equals("ender_chest")) return 0xFF397772;
             ItemModelShaper shaper = mc.getItemRenderer().getModelShaper();
             BakedModel model = shaper.getModel(stack);
             TextureAtlasSprite sprite = model == shaper.getManager().getMissingModel() ? null : model.getParticleIcon();
             if (sprite != null && sprite != shaper.getManager().getBlocksAtlas().getMissingSprite()) {
                 int color = TEXTURE_COLORS.computeIfAbsent(sprite, DropType::spriteColor);
-                if (color != 0) {
-                    return color;
-                }
+                if (color != 0) return color;
             }
-            int hue = (this.key.hashCode() & Integer.MAX_VALUE) % 360;
+            int hue = (key.hashCode() & Integer.MAX_VALUE) % 360;
             return Color.HSBtoRGB(hue / 360.0F, 0.62F, 1);
         }
 
         private static int spriteColor(TextureAtlasSprite sprite) {
             for (int i = 0; i < sprite.getFrameCount(); i++) {
                 int[][] frame = sprite.getFrame(i);
-                if (frame != null && frame.length > 0 && frame[0] != null) {
-                    return textureColor(frame[0]);
-                }
+                if (frame != null && frame.length > 0 && frame[0] != null) return textureColor(frame[0]);
             }
             // Vanilla clears static frames after baking. Read the active pack's original image once.
             Identifier name = new Identifier(sprite.getName());

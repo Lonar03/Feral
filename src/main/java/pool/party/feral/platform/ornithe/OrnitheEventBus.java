@@ -6,20 +6,21 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 import pool.party.feral.module.ModuleManager;
 
 public final class OrnitheEventBus {
-    private volatile List<OrnitheEventBus.Listener> listeners = Collections.emptyList();
+    private volatile DispatchTable table = new DispatchTable(Collections.emptyList());
 
     public synchronized void register(Object target) {
-        for (OrnitheEventBus.Listener listener : this.listeners) {
+        for (Listener listener : this.table.all) {
             if (listener.target == target) {
                 return;
             }
         }
 
-        List<OrnitheEventBus.Listener> updated = new ArrayList<>(this.listeners);
+        List<Listener> updated = new ArrayList<>(this.table.all);
 
         for (Method method : target.getClass().getMethods()) {
             ForgeEvents.SubscribeEvent subscription = method.getAnnotation(ForgeEvents.SubscribeEvent.class);
@@ -35,25 +36,50 @@ public final class OrnitheEventBus {
         }
 
         updated.sort(Comparator.comparing(listenerx -> listenerx.subscription.priority()));
-        this.listeners = updated;
+        this.table = new DispatchTable(updated);
     }
 
     public synchronized void unregister(Object target) {
-        List<OrnitheEventBus.Listener> updated = new ArrayList<>(this.listeners);
+        List<Listener> updated = new ArrayList<>(this.table.all);
         if (updated.removeIf(listener -> listener.target == target)) {
-            this.listeners = updated;
+            this.table = new DispatchTable(updated);
         }
     }
 
     public boolean post(ForgeEvents.Event event) {
-        for (OrnitheEventBus.Listener listener : this.listeners) {
-            if (listener.eventType.isInstance(event)
-                    && (!event.isCanceled() || listener.subscription.receiveCanceled())) {
+        for (Listener listener : this.table.listenersFor(event.getClass())) {
+            if (!event.isCanceled() || listener.subscription.receiveCanceled()) {
                 listener.invoke(event);
             }
         }
 
         return event.isCanceled();
+    }
+
+    // Keep the cache with its registration snapshot. A concurrent post can finish on the
+    // old snapshot without publishing stale listeners into the new one.
+    private static final class DispatchTable {
+        private final List<Listener> all;
+        private final ConcurrentHashMap<Class<?>, Listener[]> byEvent = new ConcurrentHashMap<>();
+
+        private DispatchTable(List<Listener> all) {
+            this.all = all;
+        }
+
+        private Listener[] listenersFor(Class<?> type) {
+            Listener[] cached = this.byEvent.get(type);
+            return cached != null ? cached : this.byEvent.computeIfAbsent(type, this::matchingListeners);
+        }
+
+        private Listener[] matchingListeners(Class<?> type) {
+            List<Listener> matches = new ArrayList<>();
+            for (Listener listener : this.all) {
+                if (listener.eventType.isAssignableFrom(type)) {
+                    matches.add(listener);
+                }
+            }
+            return matches.toArray(new Listener[matches.size()]);
+        }
     }
 
     private static final class Listener {

@@ -532,6 +532,7 @@ Sscale [1.0]: Arrow size (spelled like this in the GUI)
 Tilt arrow [off]: Tilts the arrow circle with your camera",
 Render,ItemESP,"Highlights dropped items: screen-space boxes, count or name labels (tnop's Better Item ESP settings)",OK,Client-side,"Display > Box Opacity [25%] / Outline [off] / Auto Scale [on] (shrinks with distance) / Scale [1.0]
 Display > Item Count [on] / ESP [Number]: Stack size (Number) or item name (Text)
+Display > Font [Minecraft]: Minecraft, Crafty Girls, Sf-Bold, Sf-Regular, Sf-Ui or a custom font
 Display > Text Effect [All Around] + Character Edge Color: Drop Shadow / Depressed / Raised / None
 Display > Label Background [on] + Label Background Color / Label Background Rounding [2]
 Item Filters > Ores Only [off]: Only ores/ingots/gems
