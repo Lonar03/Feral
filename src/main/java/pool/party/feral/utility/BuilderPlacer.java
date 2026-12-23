@@ -37,18 +37,26 @@ import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 public final class BuilderPlacer {
     private static final Minecraft mc = Minecraft.getInstance();
     private static final Random RANDOM = new Random();
+    private static final Direction[] SIDES = Direction.values();
+    private static final double[] SAMPLES = {.5, .2, .8, .03, .97};
 
     public static final class Placement {
         public final BlockPos pos;
         public final Direction facing;
         public final float yaw;
         public final float pitch;
+        public final double score;
 
         Placement(BlockPos pos, Direction facing, float yaw, float pitch) {
+            this(pos, facing, yaw, pitch, 0);
+        }
+
+        private Placement(BlockPos pos, Direction facing, float yaw, float pitch, double score) {
             this.pos = pos;
             this.facing = facing;
             this.yaw = yaw;
             this.pitch = pitch;
+            this.score = score;
         }
     }
 
@@ -60,6 +68,7 @@ public final class BuilderPlacer {
     private int waitTicks;
     private final boolean continuousBuild;
     private int originalSlot = -1;
+    private int repairSlot = -1;
     private boolean rotating;
     private double speed = 60.0;
     private double smoothingScale = 1;
@@ -122,7 +131,64 @@ public final class BuilderPlacer {
         float[] next = step(server, hit.yaw, hit.pitch, this.turnSpeed(target));
         this.send(next);
         if (cooling && waitToPlace >= 1) return false;
-        HitResult traced = rayTrace(mc.player.getEyePosition(1.0F), next[0], next[1]);
+        HitResult traced = rayTrace(mc.player.getEyePosition(1), next[0], next[1]);
+        return this.place(target, hit, traced, slot, waitToPlace, clear);
+    }
+
+    /** Re-evaluate the visible faces as we move. Only sneak onto a bed if no ordinary support works. */
+    public boolean flick(BlockPos target, double smoothing) {
+        if (this.repairSlot >= 0 && mc.player.inventory.selectedSlot != this.repairSlot) return false;
+        int slot = Utils.bestHotbarSlot(
+                BuilderPlacer::isFullBlock,
+                stack -> ((BlockItem) stack.getItem()).getBlock().getMiningTime(mc.world, BlockPos.ORIGIN));
+        if (slot < 0 || this.keepsAim()) return false;
+        float[] server = RotationUtils.serverRotations;
+        ItemStack stack = mc.player.inventory.getItem(slot);
+        Vec3d eyes = mc.player.getEyePosition(1);
+        double reach = mc.interactionManager.getReach();
+        Placement hit = null;
+        Direction bedSide = null;
+        for (Direction side : SIDES) {
+            BlockPos support = target.offset(side);
+            Block block = BlockUtils.getBlock(support);
+            if (block == Blocks.BED) {
+                bedSide = side;
+                continue;
+            }
+            if (!block.getMaterial().blocksMovement() || block == Blocks.SNOW_LAYER || BlockUtils.isInteractable(block))
+                continue;
+            Direction face = side.getOpposite();
+            if (!BlockUtils.canPlaceBlockOnSide(stack, support, face)) continue;
+            Placement candidate = findFace(support, face, eyes, reach, server, null);
+            if (candidate != null && (hit == null || candidate.score < hit.score)) hit = candidate;
+        }
+        if (hit == null && bedSide != null) {
+            BlockPos bed = target.offset(bedSide);
+            Direction face = bedSide.getOpposite();
+            if (BlockUtils.canPlaceBlockOnSide(stack, bed, face)) hit = findFace(bed, face, eyes, reach, server, null);
+            if (hit != null) this.holdSneak();
+        } else {
+            this.releaseSneak();
+        }
+        if (hit == null) return false;
+        this.speed = 91 - smoothing * .8;
+        this.smoothingScale = 1;
+        this.current = hit;
+        // PreUpdate precedes movement. Only click with the last published look, never the next turn.
+        HitResult traced = ghostHandRay(eyes, reach, server[0], server[1]);
+        if (hitsFace(traced, hit.pos, hit.facing)) {
+            this.send(server);
+            this.repairSlot = slot;
+            this.place(target, hit, traced, slot, 0, null);
+            if (stack.size == 0 && mc.player.inventory.getItem(slot) == stack) mc.player.inventory.setItem(slot, null);
+        } else {
+            this.send(step(server, hit.yaw, hit.pitch, this.speed));
+        }
+        return true;
+    }
+
+    private boolean place(
+            BlockPos target, Placement hit, HitResult traced, int slot, int waitToPlace, BooleanSupplier clear) {
         if (!hitsFace(traced, hit.pos, hit.facing)) return false;
         Box targetBox = blockBox(target);
         if (!mc.world.isUnobstructed(targetBox, null)) return false;
@@ -150,7 +216,7 @@ public final class BuilderPlacer {
         if (clear != null && player.getShape().intersects(targetBox)) return false;
         boolean placed = usePlacement(player, held, traced, this.swing);
         if (placed) {
-            if (!this.swing && !this.continuousBuild) {
+            if (!this.swing && (!this.continuousBuild || this.repairSlot >= 0)) {
                 mc.getNetworkHandler().sendPacket(new ArmSwingC2SPacket());
             }
             this.lastPlaced = target;
@@ -282,10 +348,13 @@ public final class BuilderPlacer {
     }
 
     private void restoreSlot() {
-        if (this.originalSlot != -1 && mc.player != null) {
+        if (this.originalSlot != -1
+                && mc.player != null
+                && (this.repairSlot < 0 || mc.player.inventory.selectedSlot == this.repairSlot)) {
             mc.player.inventory.selectedSlot = this.originalSlot;
         }
         this.originalSlot = -1;
+        this.repairSlot = -1;
     }
 
     public boolean isRotating() {
@@ -425,7 +494,7 @@ public final class BuilderPlacer {
             return new Placement(initial.getPos(), initial.face, rotation[0], rotation[1]);
         }
         List<float[]> candidates = new ArrayList<>(); // yaw, pitch, score
-        for (Direction facing : Direction.values()) {
+        for (Direction facing : SIDES) {
             BlockPos neighbor = target.offset(facing);
             BlockState state = mc.world.getBlockState(neighbor);
             Box nbox = state.getBlock().getCollisionShape(mc.world, neighbor, state);
@@ -442,6 +511,47 @@ public final class BuilderPlacer {
             }
         }
         return null;
+    }
+
+    public static HitResult ghostHandRay(Vec3d eyes, double reach, float yaw, float pitch) {
+        Vec3d look = Utils.getLookVec(yaw, pitch);
+        return BlockUtils.traverseBlocksAlongRay(
+                eyes, eyes.add(look.x * reach, look.y * reach, look.z * reach), false, false);
+    }
+
+    /** Cobweb projects its target onto the face. For repairs prefer a central hit, then try the edges. */
+    public static Placement findFace(
+            BlockPos support, Direction face, Vec3d eyes, double reach, float[] from, Vec3d center) {
+        Box shape = BlockUtils.getBlockSelectionBox(support);
+        int dx = face.getOffsetX(), dy = face.getOffsetY(), dz = face.getOffsetZ();
+        Placement best = null;
+        int width = center == null ? SAMPLES.length : 3;
+        for (int i = center == null ? 0 : -1; i < width * width; i++) {
+            double u = i < 0 ? 0 : SAMPLES[i / width], v = i < 0 ? 0 : SAMPLES[i % width];
+            double x = facePoint(shape.minX, shape.maxX, dx, i < 0 ? center.x : Double.NaN, u);
+            double y = facePoint(shape.minY, shape.maxY, dy, i < 0 ? center.y : Double.NaN, dx != 0 ? u : v);
+            double z = facePoint(shape.minZ, shape.maxZ, dz, i < 0 ? center.z : Double.NaN, v);
+            if ((eyes.x - x) * dx + (eyes.y - y) * dy + (eyes.z - z) * dz <= 0) break;
+            Vec3d point = new Vec3d(x, y, z);
+            if (eyes.squaredDistanceTo(point) > reach * reach) continue;
+            float[] aim = RotationUtils.getRotationsFromEye(eyes, x, y, z);
+            aim = RotationUtils.fixRotation(aim[0], aim[1], from[0], from[1]);
+            HitResult hit = ghostHandRay(eyes, reach, aim[0], aim[1]);
+            if (!hitsFace(hit, support, face)) continue;
+            double yaw = MathHelper.wrapDegrees(aim[0] - from[0]), pitch = aim[1] - from[1];
+            double score = center == null ? yaw * yaw + pitch * pitch : hit.facePos.squaredDistanceTo(center);
+            if (best == null || score < best.score) best = new Placement(support, face, aim[0], aim[1], score);
+            if (center == null || i < 0 && point.squaredDistanceTo(hit.facePos) < 1.0E-4) break;
+        }
+        return best;
+    }
+
+    private static double facePoint(double min, double max, int normal, double center, double sample) {
+        if (normal != 0) return normal > 0 ? max : min;
+        double span = max - min;
+        return Double.isNaN(center)
+                ? min + span * sample
+                : MathHelper.clamp(center, min + span * .02, max - span * .02);
     }
 
     public static boolean hitsFace(HitResult hit, BlockPos support, Direction face) {

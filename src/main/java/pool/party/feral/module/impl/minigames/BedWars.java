@@ -1261,6 +1261,11 @@ public class BedWars extends Module {
         }
     }
 
+    public Vec3d getOwnBedCenter() {
+        if (this.ownBedDestroyed || this.bedTracker.match.destroyed()) return null;
+        return this.bedTracker.bedLoaded ? this.bedTracker.match.bed : this.ownBedCenter;
+    }
+
     public boolean isOwnBed(BlockPos[] pair) {
         return this.ownBedCenter != null
                 && Utils.getBedwarsStatus() == 2

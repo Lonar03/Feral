@@ -34,6 +34,7 @@ import net.minecraft.block.state.BlockState;
 import net.minecraft.client.gui.screen.game.inventory.ChestScreen;
 import net.minecraft.client.gui.screen.game.inventory.SurvivalInventoryScreen;
 import net.minecraft.client.render.Window;
+import net.minecraft.client.render.world.BlockMiningProgress;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.living.ArmorStandEntity;
@@ -52,6 +53,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.world.HitResult;
 import net.minecraft.world.World;
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
@@ -63,6 +65,7 @@ import pool.party.feral.event.KeyEvent;
 import pool.party.feral.event.PreUpdateEvent;
 import pool.party.feral.event.ReceivePacketEvent;
 import pool.party.feral.helper.LocrawHelper;
+import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.mixin.impl.accessor.IAccessorMinecraft;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
@@ -85,7 +88,9 @@ import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.RenderTickEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.WorldEvent;
 import pool.party.feral.utility.BedDefenseMovement;
+import pool.party.feral.utility.BlockUtils;
 import pool.party.feral.utility.BuilderPlacer;
+import pool.party.feral.utility.CombatTargeting;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.RotationUtils;
 import pool.party.feral.utility.SharedBlockHighlightCache;
@@ -149,13 +154,6 @@ public class BedDefense extends Module implements PresetOwner {
             return this.type == BlockType.OTHER ? Block.getId(block) == this.blockId : this.type.blocks.contains(block);
         }
 
-        private boolean matches(ItemStack stack) {
-            return stack != null
-                    && stack.size > 0
-                    && stack.getItem() instanceof BlockItem
-                    && this.matches(((BlockItem) stack.getItem()).getBlock());
-        }
-
         public String materialName() {
             if (this.type == BlockType.OTHER) {
                 Block block = Block.byId(this.blockId);
@@ -208,6 +206,7 @@ public class BedDefense extends Module implements PresetOwner {
     private static final class Pending {
         final BlockPos pos;
         final Placement placement;
+        Block material;
         // Packet thread: 0 = unconfirmed, -1 = confirmed, positive = time broken.
         volatile long brokenAt;
 
@@ -226,10 +225,18 @@ public class BedDefense extends Module implements PresetOwner {
         }
 
         int materialSlot() {
+            if (this.material == null) return -1; // Unfunded wool; don't spend a stale stack twice.
             int current = mc.player.inventory.selectedSlot;
-            return this.placement.matches(mc.player.inventory.getItem(current))
+            return this.usableMaterial(mc.player.inventory.getItem(current))
                     ? current
-                    : Utils.findHotbarSlot(this.placement::matches);
+                    : Utils.findHotbarSlot(this::usableMaterial);
+        }
+
+        private boolean usableMaterial(ItemStack stack) {
+            return stack != null
+                    && stack.size > 0
+                    && stack.getItem() instanceof BlockItem
+                    && ((BlockItem) stack.getItem()).getBlock() == this.material;
         }
     }
 
@@ -275,6 +282,12 @@ public class BedDefense extends Module implements PresetOwner {
     };
     private AutoStart opening;
     private long countdownUntil;
+    private final ButtonSetting breakSave, toolGaps, exposedBed;
+    private final SliderSetting saveFov, saveSmoothing;
+    private BedSaver saver;
+    private Vec3d spawnBed;
+    private int captureBed;
+    private boolean saving;
     private final GroupSetting defenses = new GroupSetting("Defenses");
     private final StringListSetting priority = new StringListSetting("Defense priority", "", Integer.MAX_VALUE) {
         @Override
@@ -315,6 +328,13 @@ public class BedDefense extends Module implements PresetOwner {
         this.registerSetting(this.buildBind);
         this.registerSetting(this.hold);
         this.registerSetting(this.autoStart);
+        GroupSetting saves = new GroupSetting("Bed Saver");
+        this.registerSetting(saves);
+        this.registerSetting(this.breakSave = new ButtonSetting(saves, "Break save", false));
+        this.registerSetting(this.saveFov = new SliderSetting(saves, "FOV", "", 180, 30, 360, 1));
+        this.registerSetting(this.saveSmoothing = new SliderSetting(saves, "Smoothing", "%", 25, 0, 100, 1));
+        this.registerSetting(this.toolGaps = new ButtonSetting(saves, "Tool gaps", true));
+        this.registerSetting(this.exposedBed = new ButtonSetting(saves, "Exposed bed", true));
         this.registerSetting(this.waitToPlace = new SliderSetting("Wait to place", " ticks", 0.0, 0.0, 3.0, 1.0));
         this.registerSetting(
                 this.smoothing = new SliderSetting("Smoothing", "%", 25.0, 0.0, 95.0, 1.0) {
@@ -354,6 +374,10 @@ public class BedDefense extends Module implements PresetOwner {
     }
 
     public void onGameStart(boolean countdown) {
+        if (!countdown && this.isEnabled() && this.breakSave.isToggled()) {
+            this.clearSaver();
+            this.captureBed = 20;
+        }
         if (!this.isEnabled() || this.autoStart.is(0)) return;
         // The game announcement confirms the countdown. Never restart a manually cancelled opening.
         long now = System.currentTimeMillis();
@@ -435,6 +459,7 @@ public class BedDefense extends Module implements PresetOwner {
     public void onDisable() {
         this.resetBuild(false, true);
         this.buildWorld = null;
+        this.clearSaver();
     }
 
     @SubscribeEvent
@@ -442,6 +467,7 @@ public class BedDefense extends Module implements PresetOwner {
         this.countdownUntil = 0;
         this.buildWorld = null;
         this.resetBuild(false);
+        this.clearSaver();
     }
 
     private void resetBuild(boolean active) {
@@ -457,6 +483,7 @@ public class BedDefense extends Module implements PresetOwner {
             this.placer.current = null;
         }
         this.buildActive = active;
+        this.saving = false;
         this.clearOpening();
         this.watched = null;
         this.pending = null;
@@ -472,7 +499,7 @@ public class BedDefense extends Module implements PresetOwner {
     }
 
     private void stopBuild() {
-        if (this.opening == null && this.buildBind.getKey() == 0) {
+        if (this.opening == null && this.buildBind.getKey() == 0 && !this.breakSave.isToggled()) {
             this.disable();
         } else {
             this.resetBuild(false, true);
@@ -530,6 +557,14 @@ public class BedDefense extends Module implements PresetOwner {
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void onPreUpdate(PreUpdateEvent e) {
+        // If Bed Wars isn't tracking, only search at spawn, never around a roaming player.
+        if (this.captureBed > 0
+                && --this.captureBed == 0
+                && this.breakSave.isToggled()
+                && ModuleManager.bedwars.getOwnBedCenter() == null
+                && LocrawHelper.canPlay()) {
+            this.spawnBed = BedWars.findOwnBedCenter(new BlockPos(mc.player));
+        }
         if (this.opening != null) {
             if (this.buildWorld != mc.world || !this.opening.canContinue()) {
                 this.resetBuild(false);
@@ -547,6 +582,7 @@ public class BedDefense extends Module implements PresetOwner {
         }
         if (!Utils.nullCheck()) return;
         boolean running = this.opening != null || this.finishing || this.updateBuildBind();
+        if ((this.breakSave.isToggled() || this.saver != null || this.saving) && this.saveBed()) return;
         if (!this.buildActive) return;
         boolean manual = this.manualInteraction;
         this.manualInteraction = false;
@@ -597,6 +633,13 @@ public class BedDefense extends Module implements PresetOwner {
             this.stopBuild();
             return;
         }
+        int slot = next.materialSlot();
+        if (slot < 0) {
+            Utils.sendMessage("&7[Bed Defense] &b" + this.presetName + " &7needs &b" + next.placement.materialName()
+                    + " &7in the hotbar (" + this.pending.size() + " blocks left). Restock and build again to resume.");
+            this.stopBuild();
+            return;
+        }
         long broken = next.brokenAt;
         if (broken > 0 && System.currentTimeMillis() - broken < BROKEN_RETRY_MS) {
             this.navigator.reset();
@@ -620,7 +663,7 @@ public class BedDefense extends Module implements PresetOwner {
         boolean placed = false;
         if (!this.waitForClearance) {
             this.placer.swing = this.swing.isToggled();
-            placed = this.placer.tick(next.pos, delay, next::materialSlot, 4.0F, null, () -> {
+            placed = this.placer.tick(next.pos, delay, () -> slot, 4.0F, null, () -> {
                 this.movementKeys = this.plannedKeys(motion);
                 this.waitForClearance = motion.overlapsPlayer(next.pos, this.nextStep, this.movementKeys);
                 return !this.waitForClearance;
@@ -639,6 +682,12 @@ public class BedDefense extends Module implements PresetOwner {
     }
 
     public void refreshManualPick() {
+        if (this.saving) {
+            this.placer.yieldToManualInput();
+            this.saving = false;
+            this.manualInteraction = true;
+            return;
+        }
         if (this.isEnabled()
                 && this.buildActive
                 && !this.finishing
@@ -676,6 +725,231 @@ public class BedDefense extends Module implements PresetOwner {
         if (this.future.length != count) this.future = new BlockPos[count];
         for (int i = 0; i < count; i++) this.future[i] = this.pending.get(i + 1).pos;
         return this.future;
+    }
+
+    // ---------------------------------------------------------------- bed saver
+
+    @Override
+    public void guiUpdate() {
+        this.saveFov.setVisible(this.breakSave.isToggled(), this);
+        this.saveSmoothing.setVisible(this.breakSave.isToggled(), this);
+        this.toolGaps.setVisible(this.breakSave.isToggled(), this);
+        this.exposedBed.setVisible(this.breakSave.isToggled(), this);
+    }
+
+    private void clearSaver() {
+        this.saver = null;
+        this.spawnBed = null;
+        this.captureBed = 0;
+    }
+
+    // Remember only holes that were between an opponent and our bed when the block broke.
+    public void onBlockRemoved(World world, BlockPos pos) {
+        if (this.saver == null
+                || world != mc.world
+                || !this.saver.inside(pos)
+                || this.saver.isBed(pos)
+                || mc.player == null
+                || mc.options.attackKey.isPressed()
+                || mc.interactionManager.isMiningBlock()) return;
+        Box hole = BuilderPlacer.blockBox(pos);
+        for (PlayerEntity enemy : mc.world.players) {
+            Vec3d eyes = this.saver.attackerEyes(enemy);
+            if (eyes != null && this.saver.between(hole, eyes)) {
+                this.saver.repairs.put(new BlockPos(pos), mc.player.ticks);
+                return;
+            }
+        }
+    }
+
+    private boolean saveBed() {
+        Vec3d center = ModuleManager.bedwars.getOwnBedCenter();
+        if (center != null) this.spawnBed = null;
+        else center = this.spawnBed;
+        if (!this.breakSave.isToggled()) this.clearSaver();
+        else if (center == null || mc.player.squaredDistanceTo(center.x, center.y, center.z) > 100) this.saver = null;
+        else if (this.saver == null || !this.saver.cells.contains(center)) {
+            BedFrame bed = bedFrame(new BlockPos(center.x, center.y, center.z));
+            this.saver = bed == null ? null : new BedSaver(center, bed);
+        }
+
+        boolean manual = this.manualInteraction;
+        if (!this.buildActive) this.manualInteraction = false;
+        if (this.saver == null && !this.saving) return false;
+        if (this.opening != null
+                || this.finishing
+                || this.recording != null
+                || !LocrawHelper.canPlay()
+                || !Utils.tabbedIn()
+                || mc.player.hasItemInUse()
+                || mc.player.vehicle != null
+                || mc.interactionManager.isMiningBlock()
+                || manual
+                || mc.options.attackKey.isPressed()
+                || mc.options.useKey.isPressed()
+                || RotationHelper.get().isActive()
+                || Scaffold.ownsPlacement()
+                || Feral.lagHandler != null && Feral.lagHandler.isBuffering()) {
+            if (this.saving) this.placer.yieldToManualInput();
+            this.saving = false;
+            return false;
+        }
+        BlockPos gap =
+                this.saver == null ? null : this.saver.target(this.toolGaps.isToggled(), this.exposedBed.isToggled());
+        if (gap != null) {
+            this.placer.swing = this.swing.isToggled();
+            if (this.placer.flick(gap, this.saveSmoothing.getInput())) {
+                this.movementKeys = 0;
+                this.saving = true;
+                return true;
+            }
+        }
+        if (this.saving) {
+            this.placer.idle();
+            this.saving = this.placer.isRotating();
+        }
+        return this.saving;
+    }
+
+    private final class BedSaver {
+        final Vec3d center, foot, head;
+        final BedFrame bed;
+        final Box cells, bounds;
+        final Map<BlockPos, Integer> repairs = new LinkedHashMap<>();
+        final Map<Integer, Integer> looking = new HashMap<>();
+
+        BedSaver(Vec3d center, BedFrame bed) {
+            this.center = center;
+            this.bed = bed;
+            this.foot = bedCenter(bed.foot);
+            this.head = bedCenter(bed.head);
+            this.cells = BuilderPlacer.blockBox(bed.foot).union(BuilderPlacer.blockBox(bed.head));
+            this.bounds = new Box(cells.minX, cells.minY, cells.minZ, cells.maxX, cells.minY + .5625, cells.maxZ);
+        }
+
+        boolean inside(BlockPos pos) {
+            return pos.getY() >= bounds.minY
+                    && pos.getY() <= bounds.minY + 2
+                    && pos.getX() >= bounds.minX - 2
+                    && pos.getX() < bounds.maxX + 2
+                    && pos.getZ() >= bounds.minZ - 2
+                    && pos.getZ() < bounds.maxZ + 2;
+        }
+
+        private Vec3d bedCenter(BlockPos pos) {
+            return new Vec3d(pos.getX() + .5, pos.getY() + .28125, pos.getZ() + .5);
+        }
+
+        private boolean between(Box box, Vec3d attacker) {
+            return box.clip(attacker, foot) != null || box.clip(attacker, head) != null;
+        }
+
+        private boolean open(BlockPos pos, Vec3d attacker, Vec3d bedHit) {
+            if (!inside(pos) || !mc.world.isAir(pos)) return false;
+            // Only interrupt a path to the bed. Never patch the back or sides of a block-in.
+            Box box = BuilderPlacer.blockBox(pos);
+            if (bedHit == null ? !between(box, attacker) : box.clip(attacker, bedHit) == null) return false;
+            Vec3d eyes = mc.player.getEyePosition(1);
+            double reach = mc.interactionManager.getReach();
+            if (BlockUtils.dist2PointAABB(eyes, pos) > reach * reach) return false;
+            double fov = saveFov.getInput();
+            if (fov < 360) {
+                Vec3d point = new Vec3d(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5);
+                if (!Utils.inFov(eyes, mc.player.getRotationVector(1), point, fov)) return false;
+            }
+            if (!mc.world.isUnobstructed(box, null)) return false;
+            // A remote player can already occupy the gap before their rendered body catches up.
+            for (PlayerEntity player : mc.world.players) {
+                if (!player.isAlive() || player.isSpectator()) continue;
+                Box body = player.getShape();
+                if (body.intersects(box)) return false;
+                if (player != mc.player
+                        && body.moved(
+                                        player.lastKnownX / 32.0 - player.x,
+                                        player.lastKnownY / 32.0 - player.y,
+                                        player.lastKnownZ / 32.0 - player.z)
+                                .intersects(box)) return false;
+            }
+            return true;
+        }
+
+        private boolean isBed(BlockPos pos) {
+            return pos.equals(bed.foot) || pos.equals(bed.head);
+        }
+
+        private Vec3d attackerEyes(PlayerEntity enemy) {
+            if (enemy == mc.player
+                    || enemy.squaredDistanceTo(center.x, center.y, center.z) > 64
+                    || !enemy.isAlive()
+                    || enemy.isSpectator()
+                    || enemy.squaredDistanceTo(
+                                    enemy.lastKnownX / 32.0, enemy.lastKnownY / 32.0, enemy.lastKnownZ / 32.0)
+                            > 2.25) return null;
+            Vec3d eyes = enemy.getEyePosition(1);
+            return eyes.squaredDistanceTo(RotationUtils.closestPointOnAabb(bounds, eyes)) <= 4.5 * 4.5
+                            && eyes.squaredDistanceTo(enemy.getEyePosition(0)) <= 1
+                            && CombatTargeting.isTrackablePlayer(enemy)
+                    ? eyes
+                    : null;
+        }
+
+        BlockPos target(boolean tools, boolean exposed) {
+            int now = mc.player.ticks;
+            if (!looking.isEmpty()) looking.values().removeIf(t -> t != now - 1);
+            if (!repairs.isEmpty())
+                repairs.entrySet()
+                        .removeIf(e -> now < e.getValue() || now - e.getValue() > 20 || !mc.world.isAir(e.getKey()));
+            Map<Integer, BlockMiningProgress> mining = mc.worldRenderer.miningProgress;
+            if (!exposed && repairs.isEmpty() && (!tools || mining.isEmpty())) return null;
+            if (!bed.isValid(mc.world)) return null;
+            BlockPos repair = null, cover = null, gap = null;
+            for (PlayerEntity enemy : mc.world.players) {
+                Vec3d eyes = attackerEyes(enemy);
+                if (eyes == null) continue;
+                if (repair == null && !repairs.isEmpty()) {
+                    for (BlockPos hole : repairs.keySet()) {
+                        if (open(hole, eyes, null)) {
+                            repair = hole;
+                            break;
+                        }
+                    }
+                }
+                int id = enemy.getNetworkId();
+                BlockMiningProgress crack = mining.isEmpty() ? null : mining.get(id);
+                int age = crack == null ? -1 : mc.worldRenderer.ticks - crack.getLastUpdateTick();
+                boolean digging = age >= 0 && age <= 5;
+                if (!exposed && (repair != null || !tools || !digging)) continue;
+                HitResult hit = enemy.rayTrace(4.5, 1);
+                if (hit == null || hit.type != HitResult.Type.BLOCK) continue;
+                BlockPos pos = hit.getPos();
+                if (exposed && isBed(pos)) {
+                    // Both halves count, but looks from different players or nonconsecutive ticks don't.
+                    Integer last = looking.put(id, now);
+                    if (cover != null || repair != null) continue;
+                    if ((last == null || last != now - 1) && !(digging && isBed(crack.getPos()))) continue;
+                    // A shallow ray can hit the top of a low bed without passing through the block above it.
+                    HitResult contact = cells.clip(eyes, hit.facePos);
+                    if (contact == null) continue;
+                    Vec3d p = contact.facePos;
+                    BlockPos next = new BlockPos(
+                            p.x + (eyes.x - p.x) * .001, p.y + (eyes.y - p.y) * .001, p.z + (eyes.z - p.z) * .001);
+                    if (open(next, eyes, hit.facePos)) cover = next;
+                    continue;
+                }
+                if (gap != null
+                        || !tools
+                        || !digging
+                        || !pos.equals(crack.getPos())
+                        || !inside(pos)
+                        || isBed(pos)
+                        || !between(BuilderPlacer.blockBox(pos), eyes)) continue;
+                ItemStack held = enemy.getDisplayItemInHand();
+                if (held == null || held.getMiningSpeed(BlockUtils.getBlock(pos)) <= 1) continue;
+                BlockPos next = pos.offset(hit.face);
+                if (open(next, eyes, null)) gap = next;
+            }
+            return repair != null ? repair : cover != null ? cover : gap;
+        }
     }
 
     // ---------------------------------------------------------------- bed + plan
@@ -794,23 +1068,38 @@ public class BedDefense extends Module implements PresetOwner {
             if (materialCount < 0) materialCount = this.countMaterials();
             System.arraycopy(this.available, 0, this.remaining, 0, materialCount);
             positions.clear();
-            boolean complete = true;
+            boolean complete = true, core = false;
             for (Placement p : preset.placements) {
                 BlockPos pos = origin.add(p.z * fx - p.x * fz, p.y, p.z * fz + p.x * fx);
                 Block block = mc.world.getBlockState(pos).getBlock();
                 if (p.matches(block)) continue;
                 complete = false;
-                if (block.canBeReplaced(mc.world, pos)) {
+                if (!block.canBeReplaced(mc.world, pos)) {
+                    positions.clear();
+                    break;
+                }
+                positions.add(new Pending(pos, p));
+                if (p.type != BlockType.WOOL) core = true;
+            }
+            // Reserve exact block IDs before interchangeable material categories.
+            boolean shortWool = false;
+            for (int pass = 0; pass < 2; pass++) {
+                for (Pending target : positions) {
+                    Placement p = target.placement;
+                    if ((p.type == BlockType.OTHER) != (pass == 0)) continue;
                     int slot = 0;
                     while (slot < materialCount && (this.remaining[slot] < 1 || !p.matches(this.materials[slot]))) {
                         slot++;
                     }
-                    if (slot == materialCount) continue presets;
+                    // A shortage in the outer wool must not downgrade an affordable core to pure wool.
+                    if (slot == materialCount && core && p.type == BlockType.WOOL && this.opening == null) {
+                        shortWool = true;
+                        continue;
+                    }
+                    if (slot == materialCount || shortWool) continue presets;
+                    target.material = this.materials[slot];
                     this.remaining[slot]--;
-                } else if (positions.isEmpty()) {
-                    break;
                 }
-                positions.add(new Pending(pos, p));
             }
             if (complete || !positions.isEmpty()) return new BuildPlan(preset.name, positions, complete);
             if (obstructed == null) obstructed = new BuildPlan(preset.name, Collections.emptyList(), false);

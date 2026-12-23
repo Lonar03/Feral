@@ -43,7 +43,6 @@ import pool.party.feral.utility.Utils;
 
 public final class Cobweb extends Module {
     private static final Direction[] SIDES = Direction.values();
-    private static final double[] SAMPLES = {.5, .2, .8};
     private final ButtonSetting teammates, enemy, invisible;
     private final SliderSetting smoothing, predict, fov;
     private final PlayerLeadTracker leads = new PlayerLeadTracker();
@@ -122,7 +121,7 @@ public final class Cobweb extends Module {
         this.aimPlayer = player;
         // As in Clutch, only queue a click once the stepped aim hits the planned face.
         if (plan != null && Clutch.withinPlacementTolerance(this.aim, Clutch.DEFAULT_ROTATION_TOLERANCE)) {
-            HitResult hit = ghostHandRay(
+            HitResult hit = BuilderPlacer.ghostHandRay(
                     player.getEyePosition(1.0F), mc.interactionManager.getReach(), this.aim[0], this.aim[1]);
             if (plan.hits(hit)) this.pending = plan;
         }
@@ -224,7 +223,7 @@ public final class Cobweb extends Module {
                 || inWeb(plan.predictedCenter)
                 || !validDestination(plan.support.offset(plan.face), eyes, reachSq)
                 || !canPlace(plan.support, plan.face, held)) return;
-        HitResult hit = ghostHandRay(eyes, reach, yaw, pitch);
+        HitResult hit = BuilderPlacer.ghostHandRay(eyes, reach, yaw, pitch);
         if (!plan.hits(hit)) return;
 
         this.returning = BuilderPlacer.usePlacement(player, held, hit, true);
@@ -348,12 +347,6 @@ public final class Cobweb extends Module {
                 && BlockUtils.canPlaceBlockOnSide(web, support, face);
     }
 
-    private static HitResult ghostHandRay(Vec3d eyes, double reach, float yaw, float pitch) {
-        Vec3d look = Utils.getLookVec(yaw, pitch);
-        Vec3d end = eyes.add(look.x * reach, look.y * reach, look.z * reach);
-        return BlockUtils.traverseBlocksAlongRay(eyes, end, false, false);
-    }
-
     private static Placement findPlacement(
             PlayerEntity target, Box box, Vec3d center, Vec3d eyes, double reach, float[] from, ItemStack web) {
         Placement best = null;
@@ -366,39 +359,14 @@ public final class Cobweb extends Module {
                 BlockPos support = destination.offset(side);
                 Direction face = side.getOpposite();
                 if (!canPlace(support, face, web)) continue;
-                Box shape = BlockUtils.getBlockSelectionBox(support);
-                int dx = face.getOffsetX(), dy = face.getOffsetY(), dz = face.getOffsetZ();
-                for (int i = -1; i < SAMPLES.length * SAMPLES.length; i++) {
-                    // First project the center onto the face; then try a small grid for partial blocks/occlusion.
-                    boolean projected = i < 0;
-                    double u = projected ? 0 : SAMPLES[i / SAMPLES.length];
-                    double v = projected ? 0 : SAMPLES[i % SAMPLES.length];
-                    double x = facePoint(shape.minX, shape.maxX, dx, center.x, projected, u);
-                    double y = facePoint(shape.minY, shape.maxY, dy, center.y, projected, dx != 0 ? u : v);
-                    double z = facePoint(shape.minZ, shape.maxZ, dz, center.z, projected, v);
-                    if ((eyes.x - x) * dx + (eyes.y - y) * dy + (eyes.z - z) * dz <= 0) break;
-                    Vec3d point = new Vec3d(x, y, z);
-                    if (eyes.squaredDistanceTo(point) > reachSq) continue;
-                    float[] aim = RotationUtils.getRotationsFromEye(eyes, x, y, z);
-                    aim = RotationUtils.fixRotation(aim[0], aim[1], from[0], from[1]);
-                    HitResult hit = ghostHandRay(eyes, reach, aim[0], aim[1]);
-                    if (!BuilderPlacer.hitsFace(hit, support, face)) continue;
-                    double score = hit.facePos.squaredDistanceTo(center);
-                    if (score < bestScore) {
-                        bestScore = score;
-                        best = new Placement(target, support, face, center, aim);
-                    }
-                    if (projected && point.squaredDistanceTo(hit.facePos) < 1.0E-4) break;
+                BuilderPlacer.Placement hit = BuilderPlacer.findFace(support, face, eyes, reach, from, center);
+                if (hit != null && hit.score < bestScore) {
+                    bestScore = hit.score;
+                    best = new Placement(target, support, face, center, new float[] {hit.yaw, hit.pitch});
                 }
             }
         }
         return best;
-    }
-
-    private static double facePoint(double min, double max, int normal, double center, boolean closest, double sample) {
-        if (normal != 0) return normal > 0 ? max : min;
-        double span = max - min;
-        return closest ? MathHelper.clamp(center, min + span * .02, max - span * .02) : min + span * sample;
     }
 
     private static final class Placement {

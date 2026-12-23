@@ -900,6 +900,14 @@ public class Utils implements IMinecraftInstance {
         return min + (max - min) * rand.nextDouble();
     }
 
+    public static boolean inFov(Vec3d eyes, Vec3d look, Vec3d point, double fov) {
+        if (fov >= 360) return true;
+        Vec3d to = point.subtract(eyes);
+        double length = to.length();
+        return length < 1.0E-6
+                || Math.toDegrees(Math.acos(MathHelper.clamp(look.dot(to) / length, -1.0, 1.0))) <= fov * .5;
+    }
+
     public static boolean inFov(float fov, BlockPos blockPos) {
         return inFov(fov, blockPos.getX(), blockPos.getZ());
     }

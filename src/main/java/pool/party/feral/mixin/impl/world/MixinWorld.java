@@ -1,5 +1,6 @@
 package pool.party.feral.mixin.impl.world;
 
+import net.minecraft.block.Blocks;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.util.math.BlockPos;
@@ -54,7 +55,11 @@ public class MixinWorld implements MembershipVersion {
             BlockPos pos, BlockState state, int flags, CallbackInfoReturnable<Boolean> info) {
         if (info.getReturnValueZ()) {
             World world = (World) (Object) this;
-            if (world.isClient) SharedBlockHighlightCache.get().onBlockChanged(world, pos);
+            if (world.isClient) {
+                SharedBlockHighlightCache.get().onBlockChanged(world, pos);
+                if (state.getBlock() == Blocks.AIR && ModuleManager.bedDefense != null)
+                    ModuleManager.bedDefense.onBlockRemoved(world, pos);
+            }
             this.feral$invalidateVoidTerrain(pos.getX(), pos.getY(), pos.getZ(), pos.getX(), pos.getY(), pos.getZ());
         }
     }

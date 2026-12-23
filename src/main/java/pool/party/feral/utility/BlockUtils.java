@@ -655,6 +655,7 @@ public class BlockUtils implements IMinecraftInstance {
     }
 
     private static boolean isBedOrAdjacentMatch(BlockPos pos, boolean wantBed, boolean wantAdjacent) {
+        if (!wantBed && !wantAdjacent) return true;
         Block block = getBlock(pos);
         boolean isBed = block instanceof BedBlock;
         return wantBed && isBed ? true : wantAdjacent && !isBed && isAdjacentToBed(pos);

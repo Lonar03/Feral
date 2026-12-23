@@ -568,7 +568,7 @@ public class BedAura extends Module {
                     new Vec3d((box.minX + box.maxX) * 0.5, (box.minY + box.maxY) * 0.5, (box.minZ + box.maxZ) * 0.5);
             if ((eye.squaredDistanceTo(RotationUtils.closestPointOnAabb(box, eye)) <= searchRangeSq
                             || eye.squaredDistanceTo(center) <= searchRangeSq)
-                    && this.inFov(eye, look, center, fovDeg)) {
+                    && Utils.inFov(eye, look, center, fovDeg)) {
                 this.bedPairsCache.add(pair);
             }
         }
@@ -604,21 +604,6 @@ public class BedAura extends Module {
                 }
             }
         }
-    }
-
-    private boolean inFov(Vec3d eyes, Vec3d look, Vec3d worldPoint, float fovDeg) {
-        if (fovDeg >= 360.0F) {
-            return true;
-        }
-        Vec3d to = worldPoint.subtract(eyes);
-        double len = to.length();
-        if (len < 1.0E-6) {
-            return true;
-        }
-        to = new Vec3d(to.x / len, to.y / len, to.z / len);
-        double dot = look.dot(to);
-        double ang = Math.acos(MathHelper.clamp(dot, -1.0, 1.0)) * 57.29577951308232;
-        return ang <= fovDeg * 0.5;
     }
 
     private double interpolate(double min, double max, double amount) {
