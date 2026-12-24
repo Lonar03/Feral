@@ -69,6 +69,16 @@ final class RavenProfileCompat {
     /** Rewrites {@code info} in place where needed and returns the Feral module name for it. */
     static String apply(String moduleName, JsonObject info) {
         switch (moduleName) {
+            case "WTap":
+                return "Sprint Reset";
+            case "Sprint Reset":
+                String mode = info.has("Mode") && info.get("Mode").isJsonPrimitive()
+                        ? info.get("Mode").getAsString()
+                        : "WTap";
+                rename(info, mode + " delay", "Delay");
+                rename(info, mode + " duration", "Stop duration");
+                rename(info, "Randomize " + mode, "Randomize");
+                return moduleName;
             case "Auto Drain":
                 return "Water Drain";
             case "Anti Shuffle":

@@ -129,10 +129,10 @@ Combat,Raw Input,"Reads mouse movement raw, without OS mouse acceleration",OK,"N
 Combat,Reach,Lets you hit from further than 3 blocks (random distance between Min and Max per hit),Dead,Grim Reach check with lag compensation (3.0 + tiny margin). Anything over ~3.0 flags on Grim/Hypixel,"Min / Max [3.1 / 3.3]: Reach range picked randomly each hit
 Weapon only [off] / Moving only [off] / Sprint only [off]: Only extends reach in those cases
 Hit through blocks [off]: Lets the extended ray go through blocks",
-Combat,WTap,Stops your sprint for a moment after hitting someone (sprint reset) for extra knockback,OK,"Legit technique, done by hand by most players","Chance [100%]: How often a hit gets a W-tap
-Delay between reset [300 ms]: Minimum time between two W-taps
-Delay until reset [150 ms]: How long after the hit the sprint reset happens
-Players only [on]: Only on hits against players",
+Combat,Sprint Reset,Briefly stops sprinting after hitting a player to restore sprint knockback,OK,Uses normal movement input and sprint state,"Mode [WTap]: Release forward (WTap), briefly crouch (Sneak), or walk forward without sprinting (NoStop)
+Delay [200 ms] / Stop duration [100 ms]: All three modes share the delay after a hit and the time spent resetting sprint
+Randomize [on]: Vary the delay and duration
+Damaged [off] / Holding weapon [off]: Start the delay when all selected conditions are met",
 Movement,45 Jump,"While you sprint in the air holding W without A/D, turns your server yaw 45 degrees so you move diagonally (faster air strafe)",Low,Rotation checks: your server yaw turns 45 degrees every jump and snaps back on landing. Skipped while another module rotates,Disable while > Flying [off] / Holding blocks [on] / Holding bow [on] / Holding throwable [on] / Holding rod [on] / In liquid [off] / Targeting [on]: Doesn't turn in those cases,
 Movement,Auto Stairs,Adds a jump while sprinting uphill on stairs if it predicts that you'll reach the next tread and gain ground over ordinary sprinting,OK,Only normal jump inputs; very consistent timing,No settings,"Added by Tnop, from Meowtils. Not with jump boost."
 Movement,Instant Stop,"Presses the opposite direction for one tick when you let go of the movement keys, so you stop faster",OK,"Only normal movement inputs, so prediction accepts it; the perfect one-tick counter-press every time is the only pattern","Only on ground [on]: Doesn't stop you mid-air

@@ -31,7 +31,6 @@ import pool.party.feral.event.PreMotionEvent;
 import pool.party.feral.event.PreUpdateEvent;
 import pool.party.feral.helper.RotationHelper;
 import pool.party.feral.module.ModuleManager;
-import pool.party.feral.module.impl.combat.WTap;
 import pool.party.feral.module.impl.movement.NoSlow;
 import pool.party.feral.module.impl.movement.Sprint;
 import pool.party.feral.module.impl.player.BedDefense;
@@ -314,10 +313,12 @@ public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
                 && scaffold.isAlwaysSprinting()
                 && !this.input.sneaking
                 && (this.input.movementForward != 0.0F || this.input.movementSideways != 0.0F);
-        boolean scaffoldAllowsSprint = scaffold == null || scaffold.canSprint();
-        boolean sprintDirectionAllowed = scaffoldAllowsSprint && (this.input.movementForward >= f || scaffoldSprint);
-        boolean effectiveSprintKeyDown = this.minecraft.options.sprintKey.isPressed() || scaffoldSprint;
-        if (scaffoldAllowsSprint
+        boolean sprintAllowed = !ModuleManager.sprintReset.isStopping() && (scaffold == null || scaffold.canSprint());
+        boolean sprintDirectionAllowed = sprintAllowed && (this.input.movementForward >= f || scaffoldSprint);
+        boolean effectiveSprintKeyDown = this.minecraft.options.sprintKey.isPressed()
+                || scaffoldSprint
+                || ModuleManager.sprintReset.resumeSprint();
+        if (sprintAllowed
                 && this.onGround
                 && !flag1
                 && !flag2
@@ -350,14 +351,12 @@ public abstract class MixinEntityPlayerSP extends ClientPlayerEntity {
                         || this.collidingHorizontally
                         || ModuleUtils.setSlow
                         || this.input.movementForward == 0.0F && this.input.movementSideways == 0.0F
-                        || sneakHeld
-                        || ModuleManager.wTap.isEnabled() && WTap.stopSprint)) {
+                        || sneakHeld)) {
             this.setSprinting(false);
-            WTap.stopSprint = false;
         }
 
         Sprint sprintMod = ModuleManager.sprint;
-        if (scaffoldAllowsSprint
+        if (sprintAllowed
                 && !RotationHelper.get().ownsServerRelativeMovement()
                 && !this.isSprinting()
                 && sprintMod != null
