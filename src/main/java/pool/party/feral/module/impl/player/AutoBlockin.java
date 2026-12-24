@@ -226,10 +226,10 @@ public class AutoBlockin extends Module {
 
     private float[] turn(float yaw, float pitch) {
         float[] from = RotationUtils.serverRotations;
-        double speed = this.speed.getInput() / 100.0;
+        double speed = 0.5 + this.speed.getInput() / 200.0;
         double distance = Math.sqrt(turnCost(yaw, pitch));
         // Cap the whole arc, then ease into the face without stalling on a mouse step.
-        double limit = Math.max(3 + 15 * speed, 180 * speed * speed);
+        double limit = 180 * speed * speed;
         double step = Math.min(limit, Math.max(3, distance * (0.5 + 0.5 * speed)));
         float[] next = BuilderPlacer.stepTowards(from, yaw, pitch, step);
         return RotationUtils.fixRotation(next[0], next[1], from[0], from[1]);
