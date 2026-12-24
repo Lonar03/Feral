@@ -30,7 +30,8 @@ public final class BedDefenseMovement {
     private static final Comparator<Node> CHEAPEST =
             Comparator.<Node>comparingDouble(n -> n.cost).thenComparingInt(n -> n.order);
     public static final int BACK = 2;
-    private static final int FORWARD = 1, LEFT = 4, RIGHT = 8, JUMP = 16, SPRINT = 32;
+    public static final int JUMP = 16;
+    private static final int FORWARD = 1, LEFT = 4, RIGHT = 8, SPRINT = 32;
     private static final int[][] DIRECTIONS = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {-1, 1}, {-1, -1}, {1, -1}};
     private static final int[] KEY_CHOICES = {
         0, FORWARD, BACK, LEFT, RIGHT, FORWARD | LEFT, FORWARD | RIGHT, BACK | LEFT, BACK | RIGHT

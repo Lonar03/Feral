@@ -19,6 +19,7 @@ import net.minecraft.client.options.KeyBinding;
 import net.minecraft.entity.Entity;
 import net.minecraft.item.BlockItem;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.network.packet.c2s.play.ArmSwingC2SPacket;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -135,15 +136,36 @@ public final class BuilderPlacer {
         return this.place(target, hit, traced, slot, waitToPlace, clear);
     }
 
+    public static double flickSpeed(double smoothing) {
+        return 91 - smoothing * .8;
+    }
+
+    /** Start a long turn before the jump or bucket click window. */
+    public double lineUp(BlockPos target, double smoothing, int lead) {
+        float[] look = RotationUtils.getRotationsFromEye(
+                mc.player.getEyePosition(1), target.getX() + .5, target.getY(), target.getZ() + .5);
+        double speed = flickSpeed(smoothing);
+        if (lead > 0
+                && Math.hypot(MathHelper.wrapDegrees(look[0] - mc.player.yaw), look[1] - mc.player.pitch)
+                        < lead * speed) return -1;
+        this.speed = speed;
+        this.smoothingScale = 1;
+        float[] from = RotationUtils.serverRotations;
+        this.turn(look[0], look[1]);
+        return Math.abs(MathHelper.wrapDegrees(look[0] - from[0])) / speed;
+    }
+
     /** Re-evaluate the visible faces as we move. Only sneak onto a bed if no ordinary support works. */
-    public boolean flick(BlockPos target, double smoothing) {
+    public boolean flick(BlockPos target, double smoothing, int slot) {
         if (this.repairSlot >= 0 && mc.player.inventory.selectedSlot != this.repairSlot) return false;
-        int slot = Utils.bestHotbarSlot(
-                BuilderPlacer::isFullBlock,
-                stack -> ((BlockItem) stack.getItem()).getBlock().getMiningTime(mc.world, BlockPos.ORIGIN));
+        if (slot < 0)
+            slot = Utils.bestHotbarSlot(
+                    BuilderPlacer::isFullBlock,
+                    stack -> ((BlockItem) stack.getItem()).getBlock().getMiningTime(mc.world, BlockPos.ORIGIN));
         if (slot < 0 || this.keepsAim()) return false;
         float[] server = RotationUtils.serverRotations;
         ItemStack stack = mc.player.inventory.getItem(slot);
+        boolean water = stack.getItem() == Items.WATER_BUCKET;
         Vec3d eyes = mc.player.getEyePosition(1);
         double reach = mc.interactionManager.getReach();
         Placement hit = null;
@@ -158,33 +180,60 @@ public final class BuilderPlacer {
             if (!block.getMaterial().blocksMovement() || block == Blocks.SNOW_LAYER || BlockUtils.isInteractable(block))
                 continue;
             Direction face = side.getOpposite();
-            if (!BlockUtils.canPlaceBlockOnSide(stack, support, face)) continue;
+            if (!water && !BlockUtils.canPlaceBlockOnSide(stack, support, face)) continue;
             Placement candidate = findFace(support, face, eyes, reach, server, null);
             if (candidate != null && (hit == null || candidate.score < hit.score)) hit = candidate;
+            if (water && side == Direction.DOWN && hit != null) break;
         }
         if (hit == null && bedSide != null) {
             BlockPos bed = target.offset(bedSide);
             Direction face = bedSide.getOpposite();
-            if (BlockUtils.canPlaceBlockOnSide(stack, bed, face)) hit = findFace(bed, face, eyes, reach, server, null);
+            if (water || BlockUtils.canPlaceBlockOnSide(stack, bed, face))
+                hit = findFace(bed, face, eyes, reach, server, null);
             if (hit != null) this.holdSneak();
         } else {
             this.releaseSneak();
         }
         if (hit == null) return false;
-        this.speed = 91 - smoothing * .8;
+        this.speed = flickSpeed(smoothing);
         this.smoothingScale = 1;
         this.current = hit;
         // PreUpdate precedes movement. Only click with the last published look, never the next turn.
-        HitResult traced = ghostHandRay(eyes, reach, server[0], server[1]);
+        HitResult traced =
+                water ? rayTrace(eyes, server[0], server[1]) : ghostHandRay(eyes, reach, server[0], server[1]);
         if (hitsFace(traced, hit.pos, hit.facing)) {
             this.send(server);
+            if (water && this.pressedSneak && !mc.player.isSneaking()) return true;
             this.repairSlot = slot;
+            if (water) {
+                this.selectSlot(slot);
+                pourWater(stack, traced);
+                return true;
+            }
             this.place(target, hit, traced, slot, 0, null);
             if (stack.size == 0 && mc.player.inventory.getItem(slot) == stack) mc.player.inventory.setItem(slot, null);
         } else {
             this.send(step(server, hit.yaw, hit.pitch, this.speed));
         }
         return true;
+    }
+
+    /** Buckets ray trace again in useItem, using the player's actual angles. */
+    public static void pourWater(ItemStack held, HitResult hit) {
+        RotationHelper helper = RotationHelper.get();
+        helper.beginSwap(mc.player, RotationUtils.serverRotations[0], RotationUtils.serverRotations[1], true);
+        try {
+            if (!mc.interactionManager.useBlock(mc.player, mc.world, held, hit.getPos(), hit.face, hit.facePos)
+                    && mc.interactionManager.useItem(mc.player, mc.world, held)) mc.player.swingArm();
+        } finally {
+            helper.endSwap(mc.player);
+        }
+    }
+
+    private void selectSlot(int slot) {
+        if (mc.player.inventory.selectedSlot == slot) return;
+        if (this.originalSlot == -1) this.originalSlot = mc.player.inventory.selectedSlot;
+        mc.player.inventory.selectedSlot = slot;
     }
 
     private boolean place(
@@ -202,12 +251,7 @@ public final class BuilderPlacer {
             this.releaseSneak();
         }
         if (clear != null && !clear.getAsBoolean()) return false;
-        if (player.inventory.selectedSlot != slot) {
-            if (this.originalSlot == -1) {
-                this.originalSlot = player.inventory.selectedSlot;
-            }
-            player.inventory.selectedSlot = slot;
-        }
+        this.selectSlot(slot);
         ItemStack held = player.getDisplayItemInHand();
         if (held == null || !(held.getItem() instanceof BlockItem)) {
             return false;

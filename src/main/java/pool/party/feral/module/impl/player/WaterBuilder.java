@@ -19,7 +19,6 @@ import net.minecraft.block.state.BlockState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.living.player.Input;
 import net.minecraft.item.BlockItem;
-import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
@@ -409,15 +408,7 @@ final class WaterBuilder {
         // A bucket uses the rotation the server already has, unlike a block.
         if (this.steadyTicks < 20 || this.waterCooldown > 0 || !mc.player.onGround) return true;
         this.waterCooldown = 12;
-        ItemStack held = mc.player.inventory.getItem(slot);
-        RotationHelper helper = RotationHelper.get();
-        helper.beginSwap(mc.player, RotationUtils.serverRotations[0], RotationUtils.serverRotations[1], true);
-        try {
-            if (!mc.interactionManager.useBlock(mc.player, mc.world, held, floor, face, hit.facePos)
-                    && mc.interactionManager.useItem(mc.player, mc.world, held)) mc.player.swingArm();
-        } finally {
-            helper.endSwap(mc.player);
-        }
+        BuilderPlacer.pourWater(mc.player.inventory.getItem(slot), hit);
         return true;
     }
 

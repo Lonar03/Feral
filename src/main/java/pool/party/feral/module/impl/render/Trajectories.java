@@ -124,10 +124,6 @@ public class Trajectories extends Module {
     private final ExplosionPredictor explosionPredictor = new ExplosionPredictor();
     private static final int RULES_AUTO = 0;
     private static final int RULES_BED_WARS = 1;
-    /** Hypixel's TNT explodes 49 ticks after it shows up with a fuse of 79: 30 ticks before the fuse runs out. */
-    private static final int BEDWARS_TNT_FUSE_OFFSET = 30;
-
-    private static final int MAX_TNT_FUSE = 81;
     /**
      * Hypixel removes a bridge egg after it has flown about this far (path length from your hand; 28 ticks thrown
      * flat, 32 thrown 45 degrees up). The wool keeps being placed up to where it vanished.
@@ -634,9 +630,8 @@ public class Trajectories extends Module {
                     PrimedTntEntity tnt = (PrimedTntEntity) entity;
                     Vec3d center = tntCenters.get(tnt);
                     if (center == null) {
-                        int fuse = bedWarsRules ? tnt.fuseTimer - BEDWARS_TNT_FUSE_OFFSET : tnt.fuseTimer + 1;
-                        if (fuse <= 0) continue;
-                        center = tntCenter(tnt, tnt.getShape(), tnt.velocityX, tnt.velocityY, tnt.velocityZ, fuse);
+                        center = ExplosionPredictor.tntCenter(tnt, tnt.getShape(), bedWarsRules);
+                        if (center == null) continue;
                         tntCenters.put(tnt, center);
                     }
                     explosions.add(this.explosionPredictor.predict(
@@ -718,52 +713,10 @@ public class Trajectories extends Module {
             double x = place.getX() + 0.5, y = place.getY(), z = place.getZ() + 0.5;
             double half = 0.98F * 0.5;
             Box box = new Box(x - half, y, z - half, x + half, y + 0.98F, z + half);
-            heldCenter = tntCenter(null, box, 0, 0.2F, 0, tntBedWars ? 80 - BEDWARS_TNT_FUSE_OFFSET : MAX_TNT_FUSE);
+            heldCenter = ExplosionPredictor.tntCenter(null, box, tntBedWars);
             heldPlace = place;
         }
         return heldCenter;
-    }
-
-    /** Vanilla moves before testing fuseTimer--. The Bed Wars offset uses observed server timing. */
-    private Vec3d tntCenter(PrimedTntEntity tnt, Box box, double motionX, double motionY, double motionZ, int fuse) {
-        for (int tick = 0; tick < Math.min(fuse, MAX_TNT_FUSE); tick++) {
-            motionY -= 0.04F;
-            Box sweep = box.expanded(motionX, motionY, motionZ);
-            List<Box> collisions =
-                    tnt == null ? mc.world.getBlockCollisions(sweep) : mc.world.getCollisions(tnt, sweep);
-            double moveY = motionY;
-            for (Box collision : collisions) {
-                moveY = collision.intersectY(box, moveY);
-            }
-
-            if (moveY != 0) box = box.moved(0.0, moveY, 0.0);
-            double moveX = motionX;
-            for (Box collision : collisions) {
-                moveX = collision.intersectX(box, moveX);
-            }
-
-            if (moveX != 0) box = box.moved(moveX, 0.0, 0.0);
-            double moveZ = motionZ;
-            for (Box collision : collisions) {
-                moveZ = collision.intersectZ(box, moveZ);
-            }
-
-            if (moveZ != 0) box = box.moved(0.0, 0.0, moveZ);
-            boolean onGround = moveY != motionY && motionY < 0.0;
-            motionX = moveX != motionX ? 0.0 : motionX * 0.98F;
-            motionY = moveY != motionY ? 0.0 : motionY * 0.98F;
-            motionZ = moveZ != motionZ ? 0.0 : motionZ * 0.98F;
-            if (onGround) {
-                motionX *= 0.7F;
-                motionZ *= 0.7F;
-                if (motionX == 0 && motionZ == 0) break;
-            }
-        }
-
-        return new Vec3d(
-                (box.minX + box.maxX) * 0.5,
-                box.minY + (tntBedWars ? 0 : (tnt == null ? 0.98F : tnt.height) / 16F),
-                (box.minZ + box.maxZ) * 0.5);
     }
 
     private void renderLandingIndicator(

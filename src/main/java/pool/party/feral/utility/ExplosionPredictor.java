@@ -10,11 +10,13 @@ import net.minecraft.block.Blocks;
 import net.minecraft.block.material.Material;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.client.Minecraft;
+import net.minecraft.entity.PrimedTntEntity;
 import net.minecraft.network.packet.Packet;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.BlocksUpdateS2CPacket;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.BlockPos.Mutable;
+import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.World;
@@ -108,6 +110,58 @@ public final class ExplosionPredictor {
         } else {
             this.placedBlocks.add(pos.toLong());
         }
+    }
+
+    /** Vanilla moves before testing fuseTimer--. Bed Wars detonates about 30 ticks before the displayed fuse ends. */
+    public static int ticksToBlast(PrimedTntEntity tnt, boolean bedWars) {
+        return (tnt == null ? 80 : tnt.fuseTimer) + (bedWars ? -30 : 1);
+    }
+
+    public static Vec3d tntCenter(PrimedTntEntity tnt, Box box, boolean bedWars) {
+        int fuse = ticksToBlast(tnt, bedWars);
+        if (fuse <= 0) return null;
+        box = simulateTnt(tnt, box, fuse, false);
+        return new Vec3d(
+                (box.minX + box.maxX) * .5,
+                box.minY + (bedWars ? 0 : (tnt == null ? .98F : tnt.height) / 16F),
+                (box.minZ + box.maxZ) * .5);
+    }
+
+    public static Box tntLanding(PrimedTntEntity tnt, int fuse) {
+        return simulateTnt(tnt, tnt.getShape(), fuse, true);
+    }
+
+    private static Box simulateTnt(PrimedTntEntity tnt, Box box, int fuse, boolean stopOnLanding) {
+        double motionX = tnt == null ? 0 : tnt.velocityX;
+        double motionY = tnt == null ? .2F : tnt.velocityY;
+        double motionZ = tnt == null ? 0 : tnt.velocityZ;
+        for (int tick = 0; tick < Math.min(fuse, 81); tick++) {
+            motionY -= 0.04F;
+            Box sweep = box.expanded(motionX, motionY, motionZ);
+            List<Box> collisions =
+                    tnt == null ? mc.world.getBlockCollisions(sweep) : mc.world.getCollisions(tnt, sweep);
+            double moveY = motionY;
+            for (Box collision : collisions) moveY = collision.intersectY(box, moveY);
+            if (moveY != 0) box = box.moved(0, moveY, 0);
+            // Vertical collision is resolved before sideways drift can carry a corner off a ledge.
+            boolean onGround = moveY != motionY && motionY < 0;
+            if (stopOnLanding && onGround) return box;
+            double moveX = motionX;
+            for (Box collision : collisions) moveX = collision.intersectX(box, moveX);
+            if (moveX != 0) box = box.moved(moveX, 0, 0);
+            double moveZ = motionZ;
+            for (Box collision : collisions) moveZ = collision.intersectZ(box, moveZ);
+            if (moveZ != 0) box = box.moved(0, 0, moveZ);
+            motionX = moveX != motionX ? 0 : motionX * 0.98F;
+            motionY = moveY != motionY ? 0 : motionY * 0.98F;
+            motionZ = moveZ != motionZ ? 0 : motionZ * 0.98F;
+            if (onGround) {
+                motionX *= 0.7F;
+                motionZ *= 0.7F;
+                if (motionX == 0 && motionZ == 0) break;
+            }
+        }
+        return stopOnLanding ? null : box;
     }
 
     public Result predict(Vec3d center, float power, Source source, boolean bedWarsRules, boolean placedOnly) {

@@ -30,6 +30,7 @@ import net.minecraft.block.BedBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.SlabBlock;
+import net.minecraft.block.material.Material;
 import net.minecraft.block.state.BlockState;
 import net.minecraft.client.gui.screen.game.inventory.ChestScreen;
 import net.minecraft.client.gui.screen.game.inventory.SurvivalInventoryScreen;
@@ -37,6 +38,7 @@ import net.minecraft.client.render.Window;
 import net.minecraft.client.render.world.BlockMiningProgress;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.ItemEntity;
+import net.minecraft.entity.PrimedTntEntity;
 import net.minecraft.entity.living.ArmorStandEntity;
 import net.minecraft.entity.living.mob.passive.VillagerEntity;
 import net.minecraft.entity.living.player.PlayerEntity;
@@ -91,10 +93,12 @@ import pool.party.feral.utility.BedDefenseMovement;
 import pool.party.feral.utility.BlockUtils;
 import pool.party.feral.utility.BuilderPlacer;
 import pool.party.feral.utility.CombatTargeting;
+import pool.party.feral.utility.ExplosionPredictor;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.RotationUtils;
 import pool.party.feral.utility.SharedBlockHighlightCache;
 import pool.party.feral.utility.Utils;
+import pool.party.feral.utility.WorldEntityScan;
 
 public class BedDefense extends Module implements PresetOwner {
     private static final int PRESET_LIMIT = 64, RECORD_LIMIT = 256;
@@ -282,7 +286,7 @@ public class BedDefense extends Module implements PresetOwner {
     };
     private AutoStart opening;
     private long countdownUntil;
-    private final ButtonSetting breakSave, toolGaps, exposedBed;
+    private final ButtonSetting breakSave, tntSaver, toolGaps, exposedBed;
     private final SliderSetting saveFov, saveSmoothing;
     private BedSaver saver;
     private Vec3d spawnBed;
@@ -331,6 +335,7 @@ public class BedDefense extends Module implements PresetOwner {
         GroupSetting saves = new GroupSetting("Bed Saver");
         this.registerSetting(saves);
         this.registerSetting(this.breakSave = new ButtonSetting(saves, "Break save", false));
+        this.registerSetting(this.tntSaver = new ButtonSetting(saves, "TNT Saver", false));
         this.registerSetting(this.saveFov = new SliderSetting(saves, "FOV", "", 180, 30, 360, 1));
         this.registerSetting(this.saveSmoothing = new SliderSetting(saves, "Smoothing", "%", 25, 0, 100, 1));
         this.registerSetting(this.toolGaps = new ButtonSetting(saves, "Tool gaps", true));
@@ -374,7 +379,7 @@ public class BedDefense extends Module implements PresetOwner {
     }
 
     public void onGameStart(boolean countdown) {
-        if (!countdown && this.isEnabled() && this.breakSave.isToggled()) {
+        if (!countdown && this.isEnabled() && this.saverEnabled()) {
             this.clearSaver();
             this.captureBed = 20;
         }
@@ -499,7 +504,7 @@ public class BedDefense extends Module implements PresetOwner {
     }
 
     private void stopBuild() {
-        if (this.opening == null && this.buildBind.getKey() == 0 && !this.breakSave.isToggled()) {
+        if (this.opening == null && this.buildBind.getKey() == 0 && !this.saverEnabled()) {
             this.disable();
         } else {
             this.resetBuild(false, true);
@@ -560,7 +565,7 @@ public class BedDefense extends Module implements PresetOwner {
         // If Bed Wars isn't tracking, only search at spawn, never around a roaming player.
         if (this.captureBed > 0
                 && --this.captureBed == 0
-                && this.breakSave.isToggled()
+                && this.saverEnabled()
                 && ModuleManager.bedwars.getOwnBedCenter() == null
                 && LocrawHelper.canPlay()) {
             this.spawnBed = BedWars.findOwnBedCenter(new BlockPos(mc.player));
@@ -582,7 +587,7 @@ public class BedDefense extends Module implements PresetOwner {
         }
         if (!Utils.nullCheck()) return;
         boolean running = this.opening != null || this.finishing || this.updateBuildBind();
-        if ((this.breakSave.isToggled() || this.saver != null || this.saving) && this.saveBed()) return;
+        if ((this.saverEnabled() || this.saver != null || this.saving) && this.saveBed()) return;
         if (!this.buildActive) return;
         boolean manual = this.manualInteraction;
         this.manualInteraction = false;
@@ -729,10 +734,14 @@ public class BedDefense extends Module implements PresetOwner {
 
     // ---------------------------------------------------------------- bed saver
 
+    private boolean saverEnabled() {
+        return this.breakSave.isToggled() || this.tntSaver.isToggled();
+    }
+
     @Override
     public void guiUpdate() {
-        this.saveFov.setVisible(this.breakSave.isToggled(), this);
-        this.saveSmoothing.setVisible(this.breakSave.isToggled(), this);
+        this.saveFov.setVisible(this.saverEnabled(), this);
+        this.saveSmoothing.setVisible(this.saverEnabled(), this);
         this.toolGaps.setVisible(this.breakSave.isToggled(), this);
         this.exposedBed.setVisible(this.breakSave.isToggled(), this);
     }
@@ -746,6 +755,7 @@ public class BedDefense extends Module implements PresetOwner {
     // Remember only holes that were between an opponent and our bed when the block broke.
     public void onBlockRemoved(World world, BlockPos pos) {
         if (this.saver == null
+                || !this.breakSave.isToggled()
                 || world != mc.world
                 || !this.saver.inside(pos)
                 || this.saver.isBed(pos)
@@ -766,7 +776,7 @@ public class BedDefense extends Module implements PresetOwner {
         Vec3d center = ModuleManager.bedwars.getOwnBedCenter();
         if (center != null) this.spawnBed = null;
         else center = this.spawnBed;
-        if (!this.breakSave.isToggled()) this.clearSaver();
+        if (!this.saverEnabled()) this.clearSaver();
         else if (center == null || mc.player.squaredDistanceTo(center.x, center.y, center.z) > 100) this.saver = null;
         else if (this.saver == null || !this.saver.cells.contains(center)) {
             BedFrame bed = bedFrame(new BlockPos(center.x, center.y, center.z));
@@ -794,11 +804,15 @@ public class BedDefense extends Module implements PresetOwner {
             this.saving = false;
             return false;
         }
-        BlockPos gap =
-                this.saver == null ? null : this.saver.target(this.toolGaps.isToggled(), this.exposedBed.isToggled());
-        if (gap != null) {
+        if (this.saver != null) {
             this.placer.swing = this.swing.isToggled();
-            if (this.placer.flick(gap, this.saveSmoothing.getInput())) {
+            double smoothing = this.saveSmoothing.getInput();
+            boolean acted = this.tntSaver.isToggled() && this.saver.stopTnt(smoothing);
+            if (!acted && this.breakSave.isToggled()) {
+                BlockPos gap = this.saver.target(this.toolGaps.isToggled(), this.exposedBed.isToggled());
+                acted = gap != null && this.placer.flick(gap, smoothing, -1);
+            }
+            if (acted) {
                 this.movementKeys = 0;
                 this.saving = true;
                 return true;
@@ -817,6 +831,10 @@ public class BedDefense extends Module implements PresetOwner {
         final Box cells, bounds;
         final Map<BlockPos, Integer> repairs = new LinkedHashMap<>();
         final Map<Integer, Integer> looking = new HashMap<>();
+        WorldEntityScan scan;
+        ExplosionPredictor blasts;
+        int jumpTick = -16, pouredAt = -10, wateredTnt = -1, towerTnt = -1, extendedTnt = -1;
+        BlockPos tower;
 
         BedSaver(Vec3d center, BedFrame bed) {
             this.center = center;
@@ -849,6 +867,10 @@ public class BedDefense extends Module implements PresetOwner {
             // Only interrupt a path to the bed. Never patch the back or sides of a block-in.
             Box box = BuilderPlacer.blockBox(pos);
             if (bedHit == null ? !between(box, attacker) : box.clip(attacker, bedHit) == null) return false;
+            return reachable(pos) && clear(box);
+        }
+
+        private boolean reachable(BlockPos pos) {
             Vec3d eyes = mc.player.getEyePosition(1);
             double reach = mc.interactionManager.getReach();
             if (BlockUtils.dist2PointAABB(eyes, pos) > reach * reach) return false;
@@ -857,6 +879,10 @@ public class BedDefense extends Module implements PresetOwner {
                 Vec3d point = new Vec3d(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5);
                 if (!Utils.inFov(eyes, mc.player.getRotationVector(1), point, fov)) return false;
             }
+            return true;
+        }
+
+        private boolean clear(Box box) {
             if (!mc.world.isUnobstructed(box, null)) return false;
             // A remote player can already occupy the gap before their rendered body catches up.
             for (PlayerEntity player : mc.world.players) {
@@ -870,6 +896,152 @@ public class BedDefense extends Module implements PresetOwner {
                                         player.lastKnownZ / 32.0 - player.z)
                                 .intersects(box)) return false;
             }
+            return true;
+        }
+
+        private boolean threatens(Vec3d blast, BlockPos cell) {
+            if (inside(cell)) return true;
+            // Outside the defense, only react if a blast ray can actually reach a breakable block in it.
+            if (blasts == null) blasts = new ExplosionPredictor();
+            ExplosionPredictor.Result result = blasts.predict(blast, 4, ExplosionPredictor.Source.TNT, true, false);
+            for (BlockPos pos : result.sure) if (inside(pos)) return true;
+            for (BlockPos pos : result.maybe) if (inside(pos)) return true;
+            return false;
+        }
+
+        // Even a sliver of the TNT's footprint can catch the higher step. Check only that contact plane.
+        private BlockPos landingTarget(BlockPos cell, Box shape) {
+            Block below = BlockUtils.getBlock(cell.offset(Direction.DOWN));
+            if (below == Blocks.BED || below.getMaterial().blocksMovement() && below.isCube()) return cell;
+            double best = 0;
+            BlockPos target = null;
+            double y = shape.minY;
+            Box feet = new Box(shape.minX, y - .001, shape.minZ, shape.maxX, y, shape.maxZ);
+            for (Box support : mc.world.getBlockCollisions(feet)) {
+                if (Math.abs(support.maxY - y) > 1e-6) continue;
+                double dx = Math.min(feet.maxX, support.maxX) - Math.max(feet.minX, support.minX);
+                double dz = Math.min(feet.maxZ, support.maxZ) - Math.max(feet.minZ, support.minZ);
+                if (dx * dz <= best) continue;
+                best = dx * dz;
+                target = new BlockPos(
+                        (support.minX + support.maxX) * .5, cell.getY(), (support.minZ + support.maxZ) * .5);
+            }
+            return target;
+        }
+
+        // Water spills down both sides of an outside corner, leaving the diagonal cell dry.
+        // If TNT overlaps too far to slide off, extend one side level with the step for the pour.
+        private boolean extendCorner(BlockPos landing, BlockPos cell, double smoothing, int id) {
+            int wool = Utils.findHotbarSlot(stack -> stack != null && stack.getItem() == Item.byBlock(Blocks.WOOL));
+            if (wool < 0) return false;
+            for (int side = 0; side < 2; side++) {
+                BlockPos edge = new BlockPos(
+                        side == 0 ? cell.getX() : landing.getX(),
+                        landing.getY() - 1,
+                        side == 0 ? landing.getZ() : cell.getZ());
+                BlockPos pour = edge.offset(Direction.UP);
+                if (!mc.world.isAir(edge)
+                        || !mc.world.isAir(pour)
+                        || !reachable(edge)
+                        || !reachable(pour)
+                        || !clear(BuilderPlacer.blockBox(edge))
+                        || !placer.flick(edge, smoothing, wool)) continue;
+                if (!mc.world.isAir(edge)) extendedTnt = id;
+                return true;
+            }
+            return false;
+        }
+
+        private boolean stopTnt(double smoothing) {
+            scan = WorldEntityScan.refresh(scan, mc.world, WorldEntityScan.Kind.PRIMED_TNT.bit());
+            List<Entity> candidates =
+                    scan == null ? mc.world.entities : scan.candidates(WorldEntityScan.Kind.PRIMED_TNT);
+            if (candidates.isEmpty()) {
+                blasts = null;
+                tower = null;
+                return false;
+            }
+            if (!bed.isValid(mc.world) || mc.player.ticks - pouredAt < 5) return false;
+            if (blasts != null) blasts.tick();
+            int water = Utils.findHotbarSlot(stack -> stack != null && stack.getItem() == Items.WATER_BUCKET);
+            if (water < 0 && !Utils.hotbarContains(BuilderPlacer::isFullBlock)) return false;
+            BlockPos target = null, corner = null;
+            int fuse = Integer.MAX_VALUE, spread = 0, id = -1;
+            boolean bedWars = Utils.sidebarTitleContainsBedWars();
+            int lead = 10 + (int) Math.ceil(250 / BuilderPlacer.flickSpeed(smoothing));
+            for (Entity entity : candidates) {
+                if (!(entity instanceof PrimedTntEntity) || entity.removed) continue;
+                PrimedTntEntity tnt = (PrimedTntEntity) entity;
+                int remaining = ExplosionPredictor.ticksToBlast(tnt, bedWars);
+                // Early water can carry primed TNT out of its own stream before it detonates.
+                if (remaining <= 0
+                        || remaining >= fuse
+                        || tnt.getNetworkId() == wateredTnt
+                        || water >= 0 && remaining > lead + 20
+                        || tnt.y < bounds.minY - 1
+                        || water < 0 && tnt.onGround
+                        || Math.abs(tnt.x - center.x) > 10 + Math.abs(tnt.velocityX) * 41
+                        || Math.abs(tnt.z - center.z) > 10 + Math.abs(tnt.velocityZ) * 41) continue;
+                Box feet = ExplosionPredictor.tntLanding(tnt, remaining);
+                if (feet == null || feet.minY < bounds.minY || feet.minY > bounds.minY + 10) continue;
+                Vec3d blast = new Vec3d((feet.minX + feet.maxX) * .5, feet.minY, (feet.minZ + feet.maxZ) * .5);
+                BlockPos cell = new BlockPos(blast.x, blast.y, blast.z);
+                if (BlockUtils.getBlock(cell).getMaterial() == Material.WATER) continue;
+                if (!mc.world.isAir(cell)) cell = cell.offset(Direction.UP);
+                BlockPos landing = landingTarget(cell, feet);
+                if (landing == null) continue;
+                int flow = 0;
+                boolean extend = false;
+                if (water >= 0) {
+                    // A straight spill needs one water update. Diagonal drops need a cascade.
+                    if (!landing.equals(cell)) {
+                        boolean diagonal = landing.getX() != cell.getX() && landing.getZ() != cell.getZ();
+                        double overhang = Math.max(
+                                Math.abs(blast.x - landing.getX() - .5), Math.abs(blast.z - landing.getZ() - .5));
+                        extend = diagonal && overhang < .71 && remaining > 18 && extendedTnt != tnt.getNetworkId();
+                        flow = diagonal ? (overhang > .85 ? 20 : 13) : 3;
+                    }
+                    if (!extend && remaining > lead + flow) continue;
+                } else {
+                    // A tiny drift after clipping an edge must not start a second, lower column.
+                    if (tower != null
+                            && towerTnt == tnt.getNetworkId()
+                            && landing.getY() <= tower.getY()
+                            && !mc.world.isAir(tower)) continue;
+                    if (landing.getY() + 1 > tnt.getShape().minY || !clear(BuilderPlacer.blockBox(landing))) continue;
+                }
+                if (!mc.world.isAir(landing) || !reachable(landing) || !threatens(blast, cell)) continue;
+                target = landing;
+                corner = extend ? cell : null;
+                id = tnt.getNetworkId();
+                spread = flow;
+                fuse = remaining;
+            }
+            if (target == null) return false;
+            if (corner != null && extendCorner(target, corner, smoothing, id)) return true;
+            if (water >= 0 && fuse > 13 + spread) return placer.lineUp(target, smoothing, fuse - 10 - spread) >= 0;
+            if (placer.flick(target, smoothing, water)) {
+                if (water >= 0 && BlockUtils.getBlock(target).getMaterial() == Material.WATER) {
+                    wateredTnt = id;
+                    pouredAt = mc.player.ticks;
+                } else if (water < 0 && !mc.world.isAir(target)) {
+                    towerTnt = id;
+                    tower = target;
+                }
+                return true;
+            }
+            // A top face above eye level needs a normal jump. Never move a walking player or jump repeatedly.
+            double rise = target.getY() - mc.player.getEyePosition(1).y;
+            if (rise < -1
+                    || rise > 1.15
+                    || !mc.player.onGround
+                    || isMovementKeyDown()
+                    || mc.player.isSneaking()
+                    || mc.player.isInWater()
+                    || mc.player.abilities.flying
+                    || mc.player.ticks - jumpTick < 16
+                    || mc.world.isAir(target.offset(Direction.DOWN))) return false;
+            if (placer.lineUp(target, smoothing, 0) <= 5) jumpTick = mc.player.ticks;
             return true;
         }
 
@@ -1108,6 +1280,11 @@ public class BedDefense extends Module implements PresetOwner {
     }
 
     public int movementKeys() {
+        if (this.saving
+                && this.saver != null
+                && mc.player != null
+                && mc.screen == null
+                && this.saver.jumpTick == mc.player.ticks) return BedDefenseMovement.JUMP;
         if (this.opening != null && !this.buildActive && !Utils.isLocalPlayerSubUpdate()) this.opening.applyTurn();
         if (this.movementKeys != 0
                 && this.isEnabled()
