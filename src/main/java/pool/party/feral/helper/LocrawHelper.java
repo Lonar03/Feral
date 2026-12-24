@@ -152,7 +152,9 @@ public class LocrawHelper {
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.FIRST)
     public void onPlayerTick(PreUpdateEvent event) {
         boolean notify = trackingFalls();
-        if (!notify && (ModuleManager.bedwars == null || !ModuleManager.bedwars.isEnabled())) return;
+        if (!notify
+                && (ModuleManager.bedwars == null || !ModuleManager.bedwars.isEnabled())
+                && (ModuleManager.waterHelper == null || !ModuleManager.waterHelper.isEnabled())) return;
         String current =
                 hypixel && !isLobby() && !isLimbo() && (gameType == null || isGameType("BEDWARS")) ? getMap() : null;
         if (!Objects.equals(buildMap, current)) {

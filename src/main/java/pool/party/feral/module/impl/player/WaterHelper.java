@@ -52,7 +52,6 @@ import pool.party.feral.platform.ornithe.ForgeEvents.RenderWorldLastEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.Phase;
 import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent.RenderTickEvent;
-import pool.party.feral.utility.HypixelMaps;
 import pool.party.feral.utility.RenderUtils;
 import pool.party.feral.utility.SharedBlockHighlightCache;
 import pool.party.feral.utility.Utils;
@@ -145,6 +144,7 @@ public final class WaterHelper extends Module {
     private ClientWorld world;
     private BlockPos[] bed;
     private int defenseTop;
+    private int buildCap;
     private Plan plan;
     private BlockPos activeSource;
     private boolean removing;
@@ -279,7 +279,8 @@ public final class WaterHelper extends Module {
         this.prompt = "";
         this.holdSneak();
         if (!Utils.nullCheck()) return;
-        if (this.layouts.isRecording()) {
+        if (this.layouts.isRecording()
+                || LocrawHelper.isHypixel() && LocrawHelper.isPending() && LocrawHelper.getMaxBuild() == 0) {
             this.stopBuilding();
             this.clearPlan();
             return;
@@ -305,6 +306,7 @@ public final class WaterHelper extends Module {
             this.forced = false;
             return;
         }
+        if (this.bed != null && this.buildCap != this.heightLimit()) this.scanIn = 0;
         if (--this.scanIn <= 0) {
             this.scanIn = SCAN_TICKS;
             this.scan(buckets > 0);
@@ -565,6 +567,16 @@ public final class WaterHelper extends Module {
         }
 
         int cap = this.heightLimit();
+        // A late map response or a changed limit overrides even a locked, partially built plan.
+        if (cap != this.buildCap) {
+            this.buildCap = cap;
+            if (this.plan != null && this.plan.top() > cap) {
+                this.stopBuilding();
+                this.setPlan(null);
+                this.activeSource = null;
+                force = true;
+            } else if (!this.started()) force = true;
+        }
         if (this.claimBridge() && !this.started()) force = true;
         this.readBlocks(cap);
         BlockPos source = this.pickSource();
@@ -715,9 +727,7 @@ public final class WaterHelper extends Module {
      * where Hypixel refuses both.
      */
     private int heightLimit() {
-        String type = LocrawHelper.getGameType();
-        String map = type == null || type.equalsIgnoreCase("BEDWARS") ? LocrawHelper.getMap() : null;
-        int limit = map == null ? -1 : HypixelMaps.maxBuild(map, "BEDWARS");
+        int limit = LocrawHelper.getMaxBuild();
         return Math.min(250, limit > 0 ? limit - 1 : this.bed[0].getY() + (int) this.unknownHeight.getInput());
     }
 
@@ -760,7 +770,7 @@ public final class WaterHelper extends Module {
         Material material = state.getBlock().getMaterial();
         if (material == Material.AIR) return;
         if (material == Material.WATER) {
-            if (y >= this.defenseTop + MIN_RISE && SharedBlockHighlightCache.isWaterSource(state))
+            if (y <= this.buildCap && y >= this.defenseTop + MIN_RISE && SharedBlockHighlightCache.isWaterSource(state))
                 this.sources.add(new BlockPos(x, y, z));
             return;
         }
@@ -914,6 +924,7 @@ public final class WaterHelper extends Module {
     /** A recorded layout, as high as possible. It can be turned around or mirrored, the bed is the same either way. */
     private Plan bestCustom(WaterLayout layout, BlockPos source, int cap) {
         int low = layout.lowest(), high = layout.highest();
+        if (source != null && source.getY() - layout.water().y + high > cap) return null;
         Plan best = null;
         for (int y = source != null ? source.getY() - layout.water().y : cap - high;
                 source != null || y + low > this.defenseTop + 1;
@@ -1752,6 +1763,7 @@ public final class WaterHelper extends Module {
         int top() {
             int top = this.source.getY();
             for (BlockPos pos : this.floors.keySet()) top = Math.max(top, pos.getY());
+            for (BlockPos pos : this.waters) top = Math.max(top, pos.getY());
             return top;
         }
 
