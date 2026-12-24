@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import pool.party.feral.mixin.interfaces.IMixinItemRenderer;
+import pool.party.feral.module.ModuleManager;
 import pool.party.feral.utility.Utils;
 
 @Mixin(ItemInHandRenderer.class)
@@ -50,7 +51,7 @@ public class MixinItemRenderer implements IMixinItemRenderer {
                                     "Lnet/minecraft/client/entity/living/player/ClientPlayerEntity;getItemUseTimer()I"))
     private int getItemInUseCountForRender(ClientPlayerEntity player) {
         int actualCount = player.getItemUseTimer();
-        if (actualCount <= 0 && this.renderItemInUse && this.itemInHand != null) {
+        if (actualCount <= 0 && this.itemInHand != null && this.isRenderItemInUse()) {
             return this.itemInHand.getUseAction() == UseAction.BLOCK ? 1 : actualCount;
         } else {
             return actualCount;
@@ -99,7 +100,8 @@ public class MixinItemRenderer implements IMixinItemRenderer {
 
     @Override
     public boolean isRenderItemInUse() {
-        return this.renderItemInUse;
+        return this.renderItemInUse
+                || ModuleManager.autoBlockAdjust != null && ModuleManager.autoBlockAdjust.showFakeBlock();
     }
 
     @Override

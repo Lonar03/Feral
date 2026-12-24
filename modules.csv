@@ -45,12 +45,12 @@ Ignore teammates [on]: Teammates don't count as targets
 Send interact at [off] (Post): Also sends an interact packet on the target before blocking
 Work with NoSlow [off] (Post): NoSlow also applies to these blocks","Lag mode is a lag trick, patched on Hypixel (see no-lag rule); Auto Block (Adjust) is the better version. Works with KillAura (counts as holding left mouse when KillAura doesn't require it)."
 Combat,Auto Block (Adjust),Adjust's autoblock without its Lag part. Predictive blocks for one tick right before the enemy's next hit can land (from hurt times + ping); Full holds block whenever an enemy or dangerous projectile is near,Med,Block/unblock packet timing; attacking while blocking if the hold time is long. Full mode = blocking nonstop while attacking,"Mode [Predictive]: Predictive = short block timed to the enemy's next possible hit. Full = keeps blocking whenever a threat is in range
-Range [6 blocks]: How close an enemy/projectile has to be
+Range [6 blocks]: Search distance. Predictive checks if a player's aim intersects your hitbox within 3 blocks now or in the next 1–3 ticks
 Targets > Players [on] / Hostile [off] / Teammates [off] / Invisibles [on]: What counts as a threat (bots and friends never count)
 Projectiles > Fireballs / Arrows / Ender pearls [all on]: Also block for these when they're headed at you (fireballs aimed within 3 blocks, pearls landing in range)
-Ping > Mode [Automatic]: Uses your measured ping to time the block; Static uses the Ping slider [50 ms]
+Ping > Mode [Automatic]: Uses PingHelper's /... round trip. The Ping slider [50 ms] is the fallback and the fixed value in Static mode
 Max hold time [50 ms] (Predictive): How long each block lasts. 50 ms = one tick; longer catches late hits but you attack while blocking more
-Fake block visual [off] (Predictive): Shows the block animation the whole time, packets stay the same
+Fake block visual [off] (Predictive): Shows a sword block while the required buttons are held, even between real blocks. With neither button required it follows threats
 Block again immediately [off] (Predictive): Re-blocks right away instead of waiting for the next predicted hit
 Hold attack [on] / Hold block [on] (Predictive): Only works while you hold left / right mouse
 Only when hurt [off] (Predictive): Only blocks after you've taken a hit","Ported from Adjust; Lag (outbound packet hold) left out on purpose, patched on Hypixel. Better than Auto Block, behind manual blockhitting. Max hold time 100 ms blocks late hits too but attacks while blocking. Skips shops, chests, mining and attacking blocks."

@@ -3,10 +3,7 @@
 // The outbound "Lag" part is left out (patched on Hypixel, flags/bans).
 package pool.party.feral.module.impl.combat;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
-import net.minecraft.client.network.PlayerInfo;
 import net.minecraft.client.options.KeyBinding;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.living.ArmorStandEntity;
@@ -21,7 +18,6 @@ import net.minecraft.entity.projectile.EnderPearlEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.SwordItem;
-import net.minecraft.network.packet.c2s.play.PlayerInteractEntityC2SPacket;
 import net.minecraft.network.packet.s2c.play.EntityEventS2CPacket;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.MathHelper;
@@ -30,7 +26,7 @@ import net.minecraft.world.HitResult;
 import org.lwjgl.input.Mouse;
 import pool.party.feral.event.PrePlayerInteractEvent;
 import pool.party.feral.event.ReceivePacketEvent;
-import pool.party.feral.event.SendPacketEvent;
+import pool.party.feral.helper.PingHelper;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.world.AntiBot;
@@ -40,9 +36,8 @@ import pool.party.feral.module.setting.impl.GroupSetting;
 import pool.party.feral.module.setting.impl.SliderSetting;
 import pool.party.feral.platform.ornithe.ForgeEvents.EventPriority;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
-import pool.party.feral.platform.ornithe.ForgeEvents.TickEvent;
+import pool.party.feral.platform.ornithe.ForgeEvents.WorldEvent;
 import pool.party.feral.utility.BlockUtils;
-import pool.party.feral.utility.ReflectionUtils;
 import pool.party.feral.utility.Utils;
 
 public class AutoBlockAdjust extends Module {
@@ -67,20 +62,17 @@ public class AutoBlockAdjust extends Module {
     private final ButtonSetting holdBlock;
     private final ButtonSetting onlyWhenHurt;
 
-    // entity id -> last hurt (S19 opcode 2) / last time we attacked it, in ms. Written from the netty thread.
-    private final Map<Integer, Long> lastHurt = new ConcurrentHashMap<>();
-    private final Map<Integer, Long> lastAttack = new ConcurrentHashMap<>();
+    private volatile long lastHurt;
 
     // Predictive
-    private boolean stateDefinition;
+    private boolean blocking;
+    private boolean threat;
     private long blockStart;
     private int nextBlockTick;
     // Full
-    private Integer fullHoldTicks;
+    private int fullHoldTicks;
     // true while this module owns the use key (and the physical right mouse button is ignored)
     private boolean controlling;
-    private boolean pressedUse;
-    private boolean fakeBlocking;
 
     public AutoBlockAdjust() {
         super("Auto Block (Adjust)", Module.category.combat);
@@ -131,17 +123,27 @@ public class AutoBlockAdjust extends Module {
     @Override
     public void onEnable() {
         this.reset();
-        this.lastHurt.clear();
-        this.lastAttack.clear();
     }
 
     @Override
     public void onDisable() {
         this.reset();
-        this.fakeBlocking = false;
-        if (Utils.nullCheck()) {
-            ReflectionUtils.setItemInUse(false);
-        }
+    }
+
+    @SubscribeEvent
+    public void onUnload(WorldEvent.Unload event) {
+        this.reset();
+    }
+
+    public boolean showFakeBlock() {
+        return isEnabled()
+                && this.isPredictive()
+                && this.fakeBlockVisual.isToggled()
+                && (this.holdAttack.isToggled() || this.holdBlock.isToggled() || this.threat)
+                && mc.screen == null
+                && Utils.nullCheck()
+                && this.hasSword()
+                && this.hasRequiredButtons();
     }
 
     private boolean isPredictive() {
@@ -149,10 +151,11 @@ public class AutoBlockAdjust extends Module {
     }
 
     private void reset() {
-        this.stateDefinition = false;
-        this.blockStart = 0L;
+        this.threat = false;
+        this.blocking = false;
+        this.blockStart = this.lastHurt = 0L;
         this.nextBlockTick = 0;
-        this.fullHoldTicks = null;
+        this.fullHoldTicks = 0;
         this.releaseControl();
     }
 
@@ -162,24 +165,11 @@ public class AutoBlockAdjust extends Module {
     public void onReceivePacket(ReceivePacketEvent e) {
         if (e.getPacket() instanceof EntityEventS2CPacket) {
             EntityEventS2CPacket packet = (EntityEventS2CPacket) e.getPacket();
-            if (packet.getEvent() == 2) {
-                Entity entity = mc.world == null ? null : packet.getEntity(mc.world);
-                if (entity != null) {
-                    this.lastHurt.put(entity.getNetworkId(), System.currentTimeMillis());
-                }
-            }
-        }
-    }
-
-    @SubscribeEvent
-    public void onSendPacket(SendPacketEvent e) {
-        if (e.getPacket() instanceof PlayerInteractEntityC2SPacket) {
-            PlayerInteractEntityC2SPacket packet = (PlayerInteractEntityC2SPacket) e.getPacket();
-            if (packet.getAction() == PlayerInteractEntityC2SPacket.Action.ATTACK && mc.world != null) {
-                Entity target = packet.getInteractTarget(mc.world);
-                if (target != null && this.isHurtWindowReady(target.getNetworkId(), 0, this.getPing())) {
-                    this.lastAttack.put(target.getNetworkId(), System.currentTimeMillis());
-                }
+            if (packet.getEvent() == 2
+                    && mc.world != null
+                    && mc.player != null
+                    && packet.getEntity(mc.world) == mc.player) {
+                this.lastHurt = System.currentTimeMillis();
             }
         }
     }
@@ -188,10 +178,23 @@ public class AutoBlockAdjust extends Module {
 
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void onPreInteract(PrePlayerInteractEvent e) {
-        this.fakeBlocking = false;
-        if (!Utils.nullCheck() || mc.player.removed || mc.screen != null) {
+        this.threat = false;
+        if (!Utils.nullCheck()
+                || mc.player.removed
+                || !mc.player.isAlive()
+                || mc.player.isSpectator()
+                || mc.screen != null) {
             this.reset();
             return;
+        }
+        if (!this.hasSword()) {
+            this.blocking = false;
+            this.fullHoldTicks = 0;
+            this.releaseControl();
+            return;
+        }
+        if (this.pingMode.is(0) && mc.player.ticks >= 40 && PingHelper.canRefresh()) {
+            PingHelper.refreshIfNeeded();
         }
         if (this.isPredictive()) {
             this.tickPredictive();
@@ -201,91 +204,46 @@ public class AutoBlockAdjust extends Module {
     }
 
     private void tickPredictive() {
-        if (!this.hasRequiredButtons() || !this.hasSword()) {
-            this.stateDefinition = false;
+        this.fullHoldTicks = 0;
+        if (!this.hasRequiredButtons() || this.manualInteraction()) {
+            this.blocking = false;
             this.releaseControl();
             return;
         }
-        if (!this.shouldBlock()) {
-            this.stateDefinition = false;
-            this.releaseControl();
-            return;
-        }
-        // From here on the module decides; the physical right mouse button is ignored.
-        this.fakeBlocking = this.fakeBlockVisual.isToggled();
-        boolean wantUse = false;
         int ping = this.getPing();
-        int self = mc.player.getNetworkId();
+        this.threat = this.canBlock() && this.hasThreat(true, ping);
         long now = System.currentTimeMillis();
-        if (now - this.getLastHurt(self) < 500L && !this.isHurtWindowReady(self, 0, ping)) {
-            // We just got hit and are still invulnerable: don't block, swing.
-            this.nextBlockTick = 0;
-            this.stateDefinition = false;
+        long sinceHurt = now - this.lastHurt;
+        boolean invulnerable = sinceHurt < 450L - (int) (ping * 1.5F);
+        if (invulnerable) this.nextBlockTick = 0;
+        // Keep ownership while the combo is held. Restoring RMB here starts vanilla blocking again.
+        if (!this.threat || invulnerable || this.onlyWhenHurt.isToggled() && sinceHurt >= 500L) {
+            this.blocking = false;
             this.applyUse(false);
             return;
         }
-        if (this.shouldStartBlock(self, ping)) {
-            if (!this.stateDefinition
-                    && (this.blockAgainImmediately.isToggled() || mc.player.ticks >= this.nextBlockTick)) {
-                this.stateDefinition = true;
-                this.nextBlockTick = mc.player.ticks + 10;
-                this.blockStart = now;
-            }
-            if (this.stateDefinition) {
-                if (now - this.blockStart < (long) this.maxHoldTime.getInput()) {
-                    wantUse = true;
-                } else {
-                    this.stateDefinition = false;
-                    // Adjust's "Lag" (holding packets to block longer) is left out: patched on Hypixel
-                }
-            }
+        if (!this.blocking && (this.blockAgainImmediately.isToggled() || mc.player.ticks >= this.nextBlockTick)) {
+            this.blocking = true;
+            this.nextBlockTick = mc.player.ticks + 10;
+            this.blockStart = now;
         }
-        this.applyUse(wantUse);
+        if (now - this.blockStart >= (long) this.maxHoldTime.getInput()) this.blocking = false;
+        this.applyUse(this.blocking);
     }
 
     private void tickFull() {
-        if (!this.shouldBlock()) {
-            if (this.fullHoldTicks != null && this.controlling) {
-                // keep the block for a few random ticks after the threat is gone
-                if (--this.fullHoldTicks <= 0) {
-                    this.fullHoldTicks = null;
-                    this.releaseControl();
-                } else {
-                    this.applyUse(this.hasSword());
-                }
-            } else {
-                this.fullHoldTicks = null;
-                this.releaseControl();
+        this.blocking = false;
+        if (!this.manualInteraction() && this.canBlock()) {
+            if (this.hasThreat(false, 0)) {
+                if (this.fullHoldTicks == 0)
+                    this.fullHoldTicks = ThreadLocalRandom.current().nextInt(2, 4);
+                this.applyUse(true);
+                return;
             }
-            return;
+            if (this.fullHoldTicks > 0 && --this.fullHoldTicks > 0) return;
         }
-        this.fullHoldTicks = ThreadLocalRandom.current().nextInt(2, 4);
-        this.applyUse(true);
-    }
-
-    private boolean shouldStartBlock(int self, int ping) {
-        long sinceHurt = System.currentTimeMillis() - this.getLastHurt(self);
-        if (!this.onlyWhenHurt.isToggled()) {
-            return sinceHurt >= 500L || this.isHurtWindowReady(self, 0, ping);
-        }
-        return sinceHurt < 500L && this.isHurtWindowReady(self, 0, ping) && this.hasThreat(true);
-    }
-
-    private boolean isHurtWindowReady(int entityId, int ticks, int pingMs) {
-        int latency = (int) (pingMs * 1.5F);
-        long now = System.currentTimeMillis();
-        long hurtDelay = 50L * (9 - ticks) - latency;
-        if (entityId == (mc.player == null ? -1 : mc.player.getNetworkId())) {
-            return hurtDelay <= now - this.getLastHurt(entityId);
-        }
-        Long attack = this.lastAttack.get(entityId);
-        return 50L * (10 - ticks) <= now - (attack == null ? 0L : attack)
-                && hurtDelay <= now - this.getLastHurt(entityId);
-    }
-
-    private long getLastHurt(int entityId) {
-        Long hurt = this.lastHurt.get(entityId);
-        return hurt == null ? 0L : hurt;
+        this.fullHoldTicks = 0;
+        this.releaseControl();
     }
 
     // ---------------------------------------------------------------- use key
@@ -294,18 +252,9 @@ public class AutoBlockAdjust extends Module {
         KeyBinding use = mc.options.useKey;
         int keyCode = use.getKeyCode();
         this.controlling = true;
-        if (down) {
-            KeyBinding.set(keyCode, true);
-            if (!this.pressedUse && !mc.player.hasItemInUse()) {
-                KeyBinding.click(keyCode);
-            }
-            this.pressedUse = true;
-        } else {
-            KeyBinding.set(keyCode, false);
-            // swallow queued physical clicks so vanilla doesn't start blocking on its own
-            while (use.consumeClick()) {}
-            this.pressedUse = false;
-        }
+        KeyBinding.set(keyCode, down);
+        while (use.consumeClick()) {}
+        if (down && !mc.player.hasItemInUse()) KeyBinding.click(keyCode);
     }
 
     private void releaseControl() {
@@ -313,20 +262,9 @@ public class AutoBlockAdjust extends Module {
             return;
         }
         this.controlling = false;
-        this.pressedUse = false;
         int keyCode = mc.options.useKey.getKeyCode();
         boolean physical = mc.screen == null && Utils.isBindDown(mc.options.useKey);
         KeyBinding.set(keyCode, physical);
-    }
-
-    @SubscribeEvent
-    public void onRenderTick(TickEvent.RenderTickEvent e) {
-        if (e.phase != TickEvent.Phase.START || !Utils.nullCheck() || mc.screen != null) {
-            return;
-        }
-        if (this.fakeBlocking && this.hasSword() && !mc.player.hasItemInUse()) {
-            ReflectionUtils.setItemInUse(true);
-        }
     }
 
     // ---------------------------------------------------------------- checks
@@ -343,35 +281,27 @@ public class AutoBlockAdjust extends Module {
         return stack != null && stack.getItem() != null && stack.getItem().getClass() == SwordItem.class;
     }
 
-    private boolean shouldBlock() {
+    private boolean manualInteraction() {
         HitResult hit = mc.crosshairTarget;
-        if (hit != null) {
-            if (mc.interactionManager.isMiningBlock()) {
-                return false;
-            }
-            if (hit.type == HitResult.Type.ENTITY
-                    && (hit.entity instanceof VillagerEntity || hit.entity instanceof ArmorStandEntity)) {
-                return false;
-            }
-            if (hit.type == HitResult.Type.BLOCK && !mc.player.isSneaking() && BlockUtils.isInteractable(hit)) {
-                return false;
-            }
-        }
-        if (ModuleManager.bedAura != null && ModuleManager.bedAura.isActivelyMining()) {
-            return false;
-        }
-        // Adjust: WorldUtil.isLookingAtBlock, holding attack on a block means you want to break it
-        if (mc.options.attackKey.isPressed() && hit != null && hit.type == HitResult.Type.BLOCK) {
-            return false;
-        }
-        return this.hasSword() && this.hasThreat(false);
+        if (hit == null) return false;
+        if (hit.type == HitResult.Type.ENTITY)
+            return hit.entity instanceof VillagerEntity || hit.entity instanceof ArmorStandEntity;
+        return hit.type == HitResult.Type.BLOCK && !mc.player.isSneaking() && BlockUtils.isInteractable(hit);
+    }
+
+    private boolean canBlock() {
+        return !mc.interactionManager.isMiningBlock()
+                && !(ModuleManager.bedAura != null && ModuleManager.bedAura.isActivelyMining())
+                && !(mc.options.attackKey.isPressed()
+                        && mc.crosshairTarget != null
+                        && mc.crosshairTarget.type == HitResult.Type.BLOCK);
     }
 
     private boolean isValidTarget(LivingEntity entity) {
-        if (entity == mc.player || entity.removed || entity.deathTicks > 0 || entity.getHealth() <= 0.0F) {
+        if (entity.removed || entity.deathTicks > 0 || entity.getHealth() <= 0.0F) {
             return false;
         }
-        if (entity.ticks < 3 || entity instanceof ArmorStandEntity) {
+        if (entity instanceof ArmorStandEntity) {
             return false;
         }
         if (entity.isInvisible() && !this.targetInvisibles.isToggled()) {
@@ -389,51 +319,56 @@ public class AutoBlockAdjust extends Module {
         return hostile && this.targetHostile.isToggled();
     }
 
-    private static boolean isFacingPlayer(Entity target) {
-        double dx = mc.player.x - target.x;
-        double dz = mc.player.z - target.z;
-        float yawToPlayer = (float) (Math.toDegrees(Math.atan2(dz, dx)) - 90.0);
-        return Math.abs(MathHelper.wrapDegrees(target.getHeadYaw() - yawToPlayer)) <= 90.0F;
+    // Check the attacker's head ray against our hitbox now and over a short latency window.
+    private static boolean canHit(PlayerEntity enemy, Box body, int lead) {
+        Vec3d eye = enemy.getEyePosition(1);
+        Vec3d look = Utils.getLookVec(enemy.getHeadYaw(), enemy.pitch);
+        double dx = enemy.x - enemy.lastX, dy = enemy.y - enemy.lastY, dz = enemy.z - enemy.lastZ;
+        double vx = mc.player.x - mc.player.lastX,
+                vy = mc.player.y - mc.player.lastY,
+                vz = mc.player.z - mc.player.lastZ;
+        if (dx == 0 && dy == 0 && dz == 0 && vx == 0 && vy == 0 && vz == 0) lead = 0;
+        for (int i = 0; i <= lead; i++) {
+            Vec3d from = i == 0 ? eye : eye.add(dx * i, dy * i, dz * i);
+            Box box = i == 0 ? body : body.moved(vx * i, vy * i, vz * i);
+            if (distanceSq(from, box) > 9.00001) continue;
+            if (box.contains(from)) return true;
+            HitResult hit = box.clip(from, from.add(look.x * 3, look.y * 3, look.z * 3));
+            if (hit != null && mc.world.rayTrace(from, hit.facePos) == null) return true;
+        }
+        return false;
     }
 
-    private static Vec3d closestPoint(Vec3d point, Box box) {
-        return new Vec3d(
-                MathHelper.clamp(point.x, box.minX, box.maxX),
-                MathHelper.clamp(point.y, box.minY, box.maxY),
-                MathHelper.clamp(point.z, box.minZ, box.maxZ));
+    private static double distanceSq(Vec3d point, Box box) {
+        double x = point.x - MathHelper.clamp(point.x, box.minX, box.maxX);
+        double y = point.y - MathHelper.clamp(point.y, box.minY, box.maxY);
+        double z = point.z - MathHelper.clamp(point.z, box.minZ, box.maxZ);
+        return x * x + y * y + z * z;
     }
 
-    private boolean hasThreat(boolean requireFacing) {
+    private boolean hasThreat(boolean predictive, int ping) {
         Vec3d feet = mc.player.getCommandSourcePos();
-        double rangeSq = this.range.getInput() * this.range.getInput();
+        double range = this.range.getInput(), rangeSq = range * range;
+        int lead = Math.min(3, 1 + ping / 50);
+        boolean projectiles = !predictive || !this.onlyWhenHurt.isToggled();
+        Box body = null;
+        // Any attacker can trigger the same block. Never lock onto just the closest one.
         for (Entity entity : mc.world.entities) {
-            if (!(entity instanceof LivingEntity) || entity.ticks < 3 || !this.isValidTarget((LivingEntity) entity)) {
-                continue;
-            }
-            if (requireFacing && !isFacingPlayer(entity)) {
-                continue;
-            }
-            double distSq = feet.squaredDistanceTo(closestPoint(feet, entity.getShape()));
-            double allowed = mc.player.canSee(entity) ? rangeSq : rangeSq * 0.5;
-            if (distSq <= allowed) {
-                return true;
-            }
-        }
-        if (requireFacing) {
-            return false;
-        }
-        for (Entity entity : mc.world.entities) {
-            if (entity instanceof ProjectileEntity && this.projFireballs.isToggled()) {
-                if (this.isFireballDangerous((ProjectileEntity) entity)) {
-                    return true;
-                }
-            } else if (entity instanceof ArrowEntity && this.projArrows.isToggled()) {
-                if (this.isArrowDangerous((ArrowEntity) entity)) {
-                    return true;
-                }
-            } else if (entity instanceof EnderPearlEntity && this.projPearls.isToggled()) {
-                if (this.isPearlDangerous((EnderPearlEntity) entity, feet, rangeSq)) {
-                    return true;
+            if (entity instanceof LivingEntity) {
+                if (entity == mc.player || entity.ticks < 3) continue;
+                double distSq = distanceSq(feet, entity.getShape());
+                if (distSq > rangeSq || !this.isValidTarget((LivingEntity) entity)) continue;
+                if (predictive && entity instanceof PlayerEntity) {
+                    if (body == null) body = mc.player.getShape().grown(.1, .1, .1);
+                    if (canHit((PlayerEntity) entity, body, lead)) return true;
+                } else if (distSq <= rangeSq * 0.5 || mc.player.canSee(entity)) return true;
+            } else if (projectiles) {
+                if (entity instanceof ProjectileEntity && this.projFireballs.isToggled()) {
+                    if (this.isFireballDangerous((ProjectileEntity) entity)) return true;
+                } else if (entity instanceof ArrowEntity && this.projArrows.isToggled()) {
+                    if (this.isArrowDangerous((ArrowEntity) entity)) return true;
+                } else if (entity instanceof EnderPearlEntity && this.projPearls.isToggled()) {
+                    if (this.isPearlDangerous((EnderPearlEntity) entity, feet, rangeSq)) return true;
                 }
             }
         }
@@ -528,13 +463,7 @@ public class AutoBlockAdjust extends Module {
     }
 
     private int getPing() {
-        if (this.pingMode.getInput() == 1.0) {
-            return (int) this.staticPing.getInput();
-        }
-        if (mc.getNetworkHandler() == null || mc.player == null) {
-            return 0;
-        }
-        PlayerInfo info = mc.getNetworkHandler().getOnlinePlayer(mc.player.getUuid());
-        return info == null ? 0 : Math.max(0, info.getPing());
+        double fallback = this.staticPing.getInput();
+        return (int) (this.pingMode.is(0) ? PingHelper.recentPingOr(fallback) : fallback);
     }
 }

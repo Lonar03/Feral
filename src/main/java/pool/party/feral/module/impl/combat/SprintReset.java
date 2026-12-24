@@ -15,6 +15,7 @@ public final class SprintReset extends Module {
         IDLE,
         DELAY,
         STOP,
+        WAIT_FOR_UNBLOCK,
         RESUME
     }
 
@@ -74,9 +75,21 @@ public final class SprintReset extends Module {
             }
         }
 
+        // A real sword block already resets sprint. Only finish a NoStop we actually started.
+        if (player.isSwordBlocking()) {
+            pending = false;
+            ticksLeft = 0;
+            phase = (phase == Phase.STOP || phase == Phase.WAIT_FOR_UNBLOCK)
+                            && mode.is(2)
+                            && mc.options.forwardKey.isPressed()
+                    ? Phase.WAIT_FOR_UNBLOCK
+                    : Phase.IDLE;
+            return;
+        }
+
         // Carry fractional ticks across transitions so rounding doesn't lengthen every tap.
         if (ticksLeft > 0 && --ticksLeft > 0) return;
-        if (phase == Phase.STOP) {
+        if (phase == Phase.STOP || phase == Phase.WAIT_FOR_UNBLOCK) {
             phase = Phase.RESUME;
         } else if (phase == Phase.DELAY) {
             phase = Phase.STOP;

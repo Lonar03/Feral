@@ -236,6 +236,7 @@ public class ModuleManager {
     public static Timer timer;
     public static Fly fly;
     public static SprintReset sprintReset;
+    public static AutoBlockAdjust autoBlockAdjust;
     public static Velocity velocity;
     public static AntiDebuff antiDebuff;
     public static TargetHUD targetHUD;
@@ -286,7 +287,7 @@ public class ModuleManager {
         this.addModule(antiKnockback = new AntiKnockback());
         this.addModule(autoClicker = new AutoClicker());
         this.addModule(new Autoblock());
-        this.addModule(new AutoBlockAdjust());
+        this.addModule(autoBlockAdjust = new AutoBlockAdjust());
         this.addModule(autoBlockin = new AutoBlockin());
         this.addModule(new ClickAssist());
         this.addModule(displace = new Displace());
