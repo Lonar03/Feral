@@ -15,7 +15,7 @@ import net.minecraft.entity.living.mob.passive.VillagerEntity;
 import net.minecraft.entity.living.player.PlayerEntity;
 import net.minecraft.entity.projectile.ArrowEntity;
 import net.minecraft.entity.projectile.EnderPearlEntity;
-import net.minecraft.entity.projectile.ProjectileEntity;
+import net.minecraft.entity.projectile.FireballEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.SwordItem;
 import net.minecraft.network.packet.s2c.play.EntityEventS2CPacket;
@@ -27,6 +27,7 @@ import org.lwjgl.input.Mouse;
 import pool.party.feral.event.PrePlayerInteractEvent;
 import pool.party.feral.event.ReceivePacketEvent;
 import pool.party.feral.helper.PingHelper;
+import pool.party.feral.mixin.impl.accessor.IAccessorEntityArrow;
 import pool.party.feral.module.Module;
 import pool.party.feral.module.ModuleManager;
 import pool.party.feral.module.impl.world.AntiBot;
@@ -38,7 +39,9 @@ import pool.party.feral.platform.ornithe.ForgeEvents.EventPriority;
 import pool.party.feral.platform.ornithe.ForgeEvents.SubscribeEvent;
 import pool.party.feral.platform.ornithe.ForgeEvents.WorldEvent;
 import pool.party.feral.utility.BlockUtils;
+import pool.party.feral.utility.ProjectileTrajectoryRenderer;
 import pool.party.feral.utility.Utils;
+import pool.party.feral.utility.WorldEntityScan;
 
 public class AutoBlockAdjust extends Module {
     private static final String[] MODES = new String[] {"Full", "Predictive"};
@@ -135,8 +138,13 @@ public class AutoBlockAdjust extends Module {
         this.reset();
     }
 
+    private WorldEntityScan shots;
+    private boolean deflecting;
+    private int guardUntil;
+
     public boolean showFakeBlock() {
         return isEnabled()
+                && !this.deflecting
                 && this.isPredictive()
                 && this.fakeBlockVisual.isToggled()
                 && (this.holdAttack.isToggled() || this.holdBlock.isToggled() || this.threat)
@@ -151,6 +159,9 @@ public class AutoBlockAdjust extends Module {
     }
 
     private void reset() {
+        this.guardUntil = 0;
+        this.shots = null;
+        this.deflecting = false;
         this.threat = false;
         this.blocking = false;
         this.blockStart = this.lastHurt = 0L;
@@ -179,6 +190,7 @@ public class AutoBlockAdjust extends Module {
     @SubscribeEvent(priority = EventPriority.HIGH)
     public void onPreInteract(PrePlayerInteractEvent e) {
         this.threat = false;
+        this.deflecting = false;
         if (!Utils.nullCheck()
                 || mc.player.removed
                 || !mc.player.isAlive()
@@ -188,6 +200,8 @@ public class AutoBlockAdjust extends Module {
             return;
         }
         if (!this.hasSword()) {
+            this.guardUntil = 0;
+            this.shots = null;
             this.blocking = false;
             this.fullHoldTicks = 0;
             this.releaseControl();
@@ -195,6 +209,21 @@ public class AutoBlockAdjust extends Module {
         }
         if (this.pingMode.is(0) && mc.player.ticks >= 40 && PingHelper.canRefresh()) {
             PingHelper.refreshIfNeeded();
+        }
+        if (ModuleManager.antiFireball != null && ModuleManager.antiFireball.needsSwordReleased()) {
+            this.guardUntil = 0;
+            this.deflecting = true;
+            this.blocking = false;
+            this.fullHoldTicks = 0;
+            this.applyUse(false);
+            return;
+        }
+        if (!this.manualInteraction() && this.canBlock() && this.incomingHit()) {
+            this.threat = true;
+            this.blocking = false;
+            this.fullHoldTicks = 0;
+            this.applyUse(true);
+            return;
         }
         if (this.isPredictive()) {
             this.tickPredictive();
@@ -350,7 +379,6 @@ public class AutoBlockAdjust extends Module {
         Vec3d feet = mc.player.getCommandSourcePos();
         double range = this.range.getInput(), rangeSq = range * range;
         int lead = Math.min(3, 1 + ping / 50);
-        boolean projectiles = !predictive || !this.onlyWhenHurt.isToggled();
         Box body = null;
         // Any attacker can trigger the same block. Never lock onto just the closest one.
         for (Entity entity : mc.world.entities) {
@@ -359,75 +387,61 @@ public class AutoBlockAdjust extends Module {
                 double distSq = distanceSq(feet, entity.getShape());
                 if (distSq > rangeSq || !this.isValidTarget((LivingEntity) entity)) continue;
                 if (predictive && entity instanceof PlayerEntity) {
-                    if (body == null) body = mc.player.getShape().grown(.1, .1, .1);
+                    if (body == null) {
+                        Box pick = mc.player.getShape().grown(.1, .1, .1);
+                        // Add 7.5% on each side of the normal pick box, for prediction only.
+                        body = pick.grown(
+                                (pick.maxX - pick.minX) * .075,
+                                (pick.maxY - pick.minY) * .075,
+                                (pick.maxZ - pick.minZ) * .075);
+                    }
                     if (canHit((PlayerEntity) entity, body, lead)) return true;
                 } else if (distSq <= rangeSq * 0.5 || mc.player.canSee(entity)) return true;
-            } else if (projectiles) {
-                if (entity instanceof ProjectileEntity && this.projFireballs.isToggled()) {
-                    if (this.isFireballDangerous((ProjectileEntity) entity)) return true;
-                } else if (entity instanceof ArrowEntity && this.projArrows.isToggled()) {
-                    if (this.isArrowDangerous((ArrowEntity) entity)) return true;
-                } else if (entity instanceof EnderPearlEntity && this.projPearls.isToggled()) {
-                    if (this.isPearlDangerous((EnderPearlEntity) entity, feet, rangeSq)) return true;
-                }
+            } else if (entity instanceof EnderPearlEntity && this.projPearls.isToggled()) {
+                if (this.isPearlDangerous((EnderPearlEntity) entity, feet, rangeSq)) return true;
             }
         }
         return false;
     }
 
-    // Adjust: dangerous + impact distance factor <= 0.8. Here: heading at us and its path passes within ~3 blocks.
-    private boolean isFireballDangerous(ProjectileEntity fireball) {
-        if (fireball.shooter == mc.player) {
-            return false;
-        }
-        double mx = fireball.x - fireball.lastX;
-        double my = fireball.y - fireball.lastY;
-        double mz = fireball.z - fireball.lastZ;
-        double speed = Math.sqrt(mx * mx + my * my + mz * mz);
-        Vec3d eyes = mc.player.getEyePosition(1.0F);
-        double tx = eyes.x - fireball.x;
-        double ty = eyes.y - fireball.y;
-        double tz = eyes.z - fireball.z;
-        double dist = Math.sqrt(tx * tx + ty * ty + tz * tz);
-        if (dist > this.range.getInput() * 2.0) {
-            return false;
-        }
-        if (speed < 1.0E-3) {
-            return dist <= 3.0;
-        }
-        double along = (tx * mx + ty * my + tz * mz) / speed;
-        if (along <= 0.0) {
-            return dist <= 2.0;
-        }
-        double missSq = dist * dist - along * along;
-        return missSq <= 9.0 && along <= this.range.getInput() * 0.8 * 2.0;
-    }
-
-    private boolean isArrowDangerous(ArrowEntity arrow) {
-        if (arrow.shooter == mc.player || arrow.ticks < 1) {
-            return false;
-        }
-        double mx = arrow.x - arrow.lastX;
-        double my = arrow.y - arrow.lastY;
-        double mz = arrow.z - arrow.lastZ;
-        if (Math.abs(mx) + Math.abs(my) + Math.abs(mz) < 1.0E-3) {
-            return false; // in ground
-        }
-        double motionYaw = Math.toDegrees(Math.atan2(-mx, mz));
-        Vec3d eyes = mc.player.getEyePosition(1.0F);
-        double towardArrow = Math.toDegrees(Math.atan2(-(arrow.x - eyes.x), arrow.z - eyes.z));
-        // the arrow flies toward us when its heading is opposite to the direction from us to it
-        double delta = Math.abs(MathHelper.wrapDegrees(motionYaw - towardArrow - 180.0));
-        if (Math.hypot(mx, mz) > 0.2 || my >= 0.0) {
-            boolean still = Math.hypot(mc.player.velocityX, mc.player.velocityZ) <= 0.08;
-            if (delta > (still ? 25.0 : 55.0)) {
-                return false;
+    private boolean incomingHit() {
+        if (!this.projFireballs.isToggled() && !this.projArrows.isToggled()) return false;
+        WorldEntityScan.Kind kind = WorldEntityScan.Kind.THROWN_PROJECTILES;
+        this.shots = WorldEntityScan.refresh(this.shots, mc.world, kind.bit());
+        ProjectileTrajectoryRenderer.Incoming path = null;
+        int ticks = Math.min(6, 2 + (this.getPing() + 49) / 50);
+        for (Entity shot : this.shots == null ? mc.world.entities : this.shots.candidates(kind)) {
+            if (shot.removed) continue;
+            Entity shooter;
+            if (shot instanceof ArrowEntity && this.projArrows.isToggled()) {
+                if (((IAccessorEntityArrow) shot).getInGround()) continue;
+                shooter = ((ArrowEntity) shot).shooter;
+            } else if (shot instanceof FireballEntity && this.projFireballs.isToggled()) {
+                if (!ProjectileTrajectoryRenderer.validMotion((FireballEntity) shot)) continue;
+                shooter = ((FireballEntity) shot).shooter;
+            } else continue;
+            if (shooter == mc.player) continue;
+            double speed = Math.sqrt(shot.velocityX * shot.velocityX
+                    + shot.velocityY * shot.velocityY
+                    + shot.velocityZ * shot.velocityZ);
+            double limit = 2 + ticks * (speed + 1);
+            if (!Double.isFinite(speed) || mc.player.squaredDistanceTo(shot) > limit * limit) continue;
+            if (shot.ticks > 0
+                    && mc.world.rayTrace(
+                                    new Vec3d(shot.prevX, shot.prevY, shot.prevZ),
+                                    shot.getCommandSourcePos(),
+                                    false,
+                                    true,
+                                    false)
+                            != null) continue;
+            if (path == null) path = new ProjectileTrajectoryRenderer.Incoming(ticks);
+            if (path.hits(shot, shooter)) {
+                // Keep the sword up through the server damage tick even if the client despawns first.
+                this.guardUntil = mc.player.ticks + 3;
+                return true;
             }
-        } else if (Math.hypot(arrow.x - mc.player.x, arrow.z - mc.player.z) > 2.0) {
-            return false;
         }
-        double distance = this.getPing() >= 131 ? 20.5 : 18.5;
-        return mc.player.squaredDistanceTo(arrow) <= distance * distance;
+        return mc.player.ticks < this.guardUntil;
     }
 
     // Simulates the pearl until it hits a block and checks if it lands within range.

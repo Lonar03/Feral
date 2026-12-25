@@ -762,7 +762,7 @@ public final class AntiVoid extends Module {
 
     @SubscribeEvent(priority = EventPriority.FIRST)
     public void onAttack(PreAttackEvent event) {
-        if (usingItems() && !(event instanceof AntiFireball.Deflection)) event.setCanceled(true);
+        if (usingItems()) event.setCanceled(true);
     }
 
     @SubscribeEvent(priority = EventPriority.FIRST)

@@ -118,6 +118,17 @@ public class SimulatedPlayer {
         return forMovementPreview(input, true);
     }
 
+    public static SimulatedPlayer forWalkingPreview() {
+        Input input = new Input();
+        input.jumping = mc.options.jumpKey.isPressed();
+        input.sneaking = mc.options.sneakKey.isPressed();
+        float scale = input.sneaking ? .3F : 1F;
+        if (NoSlow.isUsingItemForMovement(mc.player)) scale *= NoSlow.getSlowed();
+        input.movementForward = Utils.forwardInput() * scale;
+        input.movementSideways = Utils.strafeInput() * scale;
+        return forWalkingPreview(input);
+    }
+
     private static SimulatedPlayer forMovementPreview(Input input, boolean dynamicSprint) {
         SimulatedPlayer simulation = fromClientPlayer(input, true);
         LocalClientPlayerEntity player = simulation.player;

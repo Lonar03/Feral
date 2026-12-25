@@ -473,7 +473,11 @@ public class RotationHelper {
     }
 
     public void setRotations(float yaw, float pitch) {
-        this.serverRelativeMovement = false;
+        setRotations(yaw, pitch, false);
+    }
+
+    public void setRotations(float yaw, float pitch, boolean serverRelativeMovement) {
+        this.serverRelativeMovement = serverRelativeMovement;
         this.serverYaw = yaw;
         this.serverPitch = pitch;
         this.setRotations = true;

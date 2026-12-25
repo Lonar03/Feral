@@ -19,6 +19,7 @@ import net.minecraft.entity.living.player.PlayerEntity;
 import net.minecraft.entity.projectile.ArrowEntity;
 import net.minecraft.entity.projectile.EnderPearlEntity;
 import net.minecraft.entity.projectile.FireballEntity;
+import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
@@ -442,13 +443,15 @@ public final class ProjectileTrajectoryRenderer {
                 projectile,
                 owner,
                 ticksInAir,
-                true);
+                true,
+                null);
         if (!preview) flying.put(projectile, path);
         return path;
     }
 
     public enum Motion {
         ARROW(0.05, 0.6),
+        FIREBALL(0, 0.8),
         PEARL(0.03, 0.8),
         THROWABLE(0.03, 0.8),
         EXPERIENCE(0.07, 0.8),
@@ -528,7 +531,65 @@ public final class ProjectileTrajectoryRenderer {
 
     public static Path predictHeld(
             Motion model, Vec3d start, double vx, double vy, double vz, int steps, double eggRange, boolean collect) {
-        return simulate(model, start, vx, vy, vz, steps, eggRange, null, null, 0, collect);
+        return simulate(model, start, vx, vy, vz, steps, eggRange, null, null, 0, collect, null);
+    }
+
+    // 1.8 normalizes a missing launch vector to NaN. Recover before it corrupts the next position.
+    public static boolean validMotion(ProjectileEntity shot) {
+        if (!Double.isFinite(shot.velocityX + shot.velocityY + shot.velocityZ)) return false;
+        if (!Double.isFinite(shot.accelerationX + shot.accelerationY + shot.accelerationZ)) {
+            Vec3d direction = new Vec3d(shot.velocityX, shot.velocityY, shot.velocityZ).normalize();
+            if (direction.dot(direction) == 0) return false;
+            shot.accelerationX = direction.x * .1;
+            shot.accelerationY = direction.y * .1;
+            shot.accelerationZ = direction.z * .1;
+        }
+        return true;
+    }
+
+    /** One short walking preview shared by all nearby incoming shots this tick. */
+    public static final class Incoming {
+        private final Box[] boxes;
+        private final SimulatedPlayer player = SimulatedPlayer.forWalkingPreview();
+
+        public Incoming(int ticks) {
+            boxes = new Box[ticks + 1];
+            boxes[0] = mc.player.getShape().grown(.3, .3, .3);
+        }
+
+        public boolean hits(Entity shot, Entity shooter) {
+            return simulate(
+                                    shot instanceof ArrowEntity ? Motion.ARROW : Motion.FIREBALL,
+                                    shot.getCommandSourcePos(),
+                                    shot.velocityX,
+                                    shot.velocityY,
+                                    shot.velocityZ,
+                                    boxes.length - 1,
+                                    0,
+                                    shot,
+                                    shooter,
+                                    shot.ticks,
+                                    false,
+                                    this)
+                            .hitEntity
+                    == mc.player;
+        }
+
+        private HitResult contact(int i, Vec3d from, Vec3d to) {
+            if (boxes[i + 1] == null) {
+                player.tick();
+                boxes[i + 1] = player.box.grown(.3, .3, .3);
+            }
+            Box a = boxes[i], b = boxes[i + 1];
+            if (a.contains(from)) return new HitResult(mc.player, from);
+            Vec3d relative = to.add(a.minX - b.minX, a.minY - b.minY, a.minZ - b.minZ);
+            HitResult hit = a.clip(from, relative);
+            if (hit == null) return null;
+            double fraction = from.distanceTo(hit.facePos) / from.distanceTo(relative);
+            return new HitResult(
+                    mc.player,
+                    from.add((to.x - from.x) * fraction, (to.y - from.y) * fraction, (to.z - from.z) * fraction));
+        }
     }
 
     // Held, spread-test and flying paths share the same world queries and collision ordering.
@@ -543,7 +604,8 @@ public final class ProjectileTrajectoryRenderer {
             Entity projectile,
             Entity owner,
             int age,
-            boolean collect) {
+            boolean collect,
+            Incoming incoming) {
         Path path = new Path(owner, collect);
         boolean held = projectile == null, arrow = model == Motion.ARROW;
         double width = held ? (arrow ? 0.5 : 0.25) : projectile.width;
@@ -565,11 +627,20 @@ public final class ProjectileTrajectoryRenderer {
             HitResult hit = block.hit;
             Vec3d clamped = hit == null ? end : hit.facePos;
             double best = block.distanceSq;
+            if (incoming != null) {
+                HitResult contact = incoming.contact(i, start, end);
+                if (contact != null && start.squaredDistanceTo(contact.facePos) < best) {
+                    best = start.squaredDistanceTo(contact.facePos);
+                    hit = contact;
+                    path.hitEntity = mc.player;
+                }
+            }
             Box broad = new Box(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius)
                     .expanded(vx, vy, vz)
                     .grown(1, 1, 1);
             for (Entity entity : mc.world.getEntities(excluded, broad)) {
                 if (!(entity instanceof LivingEntity)
+                        || incoming != null && entity == mc.player
                         || entity instanceof ArmorStandEntity
                         || !entity.hasCollision()
                         || ((LivingEntity) entity).deathTicks != 0
@@ -620,6 +691,13 @@ public final class ProjectileTrajectoryRenderer {
             if (collect) path.points.add(end);
             start = end;
             double drag = water.inWater ? model.waterDrag : PROJECTILE_DRAG;
+            if (model == Motion.FIREBALL) {
+                FireballEntity fireball = (FireballEntity) projectile;
+                vx += fireball.accelerationX;
+                vy += fireball.accelerationY;
+                vz += fireball.accelerationZ;
+                if (!water.inWater) drag = .95F;
+            }
             if (model == Motion.HOOK) {
                 double submerged = submersion(bounds(end, width, height));
                 vy += 0.04F * (submerged * 2 - 1);

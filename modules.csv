@@ -45,15 +45,15 @@ Ignore teammates [on]: Teammates don't count as targets
 Send interact at [off] (Post): Also sends an interact packet on the target before blocking
 Work with NoSlow [off] (Post): NoSlow also applies to these blocks","Lag mode is a lag trick, patched on Hypixel (see no-lag rule); Auto Block (Adjust) is the better version. Works with KillAura (counts as holding left mouse when KillAura doesn't require it)."
 Combat,Auto Block (Adjust),Adjust's autoblock without its Lag part. Predictive blocks for one tick right before the enemy's next hit can land (from hurt times + ping); Full holds block whenever an enemy or dangerous projectile is near,Med,Block/unblock packet timing; attacking while blocking if the hold time is long. Full mode = blocking nonstop while attacking,"Mode [Predictive]: Predictive = short block timed to the enemy's next possible hit. Full = keeps blocking whenever a threat is in range
-Range [6 blocks]: Search distance. Predictive checks if a player's aim intersects your hitbox within 3 blocks now or in the next 1–3 ticks
+Range [6 blocks]: Search distance for enemies and pearl landings. Predictive checks if a player's aim intersects your hitbox within 3 blocks now or in the next 1–3 ticks
 Targets > Players [on] / Hostile [off] / Teammates [off] / Invisibles [on]: What counts as a threat (bots and friends never count)
-Projectiles > Fireballs / Arrows / Ender pearls [all on]: Also block for these when they're headed at you (fireballs aimed within 3 blocks, pearls landing in range)
+Projectiles > Fireballs / Arrows / Ender pearls [all on]: Automatically guard against predicted direct arrow and fireball hits in the next 2–6 ticks. Anti Fireball takes priority. Pearls use landing distance
 Ping > Mode [Automatic]: Uses PingHelper's /... round trip. The Ping slider [50 ms] is the fallback and the fixed value in Static mode
 Max hold time [50 ms] (Predictive): How long each block lasts. 50 ms = one tick; longer catches late hits but you attack while blocking more
 Fake block visual [off] (Predictive): Shows a sword block while the required buttons are held, even between real blocks. With neither button required it follows threats
 Block again immediately [off] (Predictive): Re-blocks right away instead of waiting for the next predicted hit
-Hold attack [on] / Hold block [on] (Predictive): Only works while you hold left / right mouse
-Only when hurt [off] (Predictive): Only blocks after you've taken a hit","Ported from Adjust; Lag (outbound packet hold) left out on purpose, patched on Hypixel. Better than Auto Block, behind manual blockhitting. Max hold time 100 ms blocks late hits too but attacks while blocking. Skips shops, chests, mining and attacking blocks."
+Hold attack [on] / Hold block [on] (Predictive): Require left / right mouse for melee and pearl landings
+Only when hurt [off] (Predictive): Require recent damage for melee and pearl landings","Ported from Adjust; Lag (outbound packet hold) left out on purpose, patched on Hypixel. Better than Auto Block, behind manual blockhitting. Max hold time 100 ms blocks late hits too but attacks while blocking. Skips shops, chests, mining and attacking blocks."
 Combat,Auto Clicker,Left-clicks for you at a set CPS while you hold left mouse,Med,"Click statistics (CPS caps, too-consistent intervals, missing double clicks/variance). Delays are clamped to 33-180 ms (max ~30 CPS)","Target CPS [10, 1-20]: Average clicks per second
 Simulate exhaust [on]: Human-like random intervals (15% short double-click/long gaps, random spikes). Off = flat CPS +-10 ms, much easier to catch
 Not using item [off]: Pauses while eating/blocking/drawing a bow
@@ -164,16 +164,18 @@ Disable chat & menu [off]: Blocks opening chat and the pause menu
 Disable on teleport [off]: Turns off when the server teleports you
 Reset on input [off]: Back to normal speed when you click or switch slot
 Strafe only [off] / Only while scaffolding [off] / Only while bhopping [off]: Only active in those cases",
-Player,Anti Fireball,"Deflects nearby fireballs. Uses your current view for a clear hit, otherwise aims silently. Pauses competing clicks while tracking the fireball so you can keep holding right-click to bridge",Med,"Rotation checks (silent snap to the fireball and back), hitting an entity you weren't looking at. Smoothing makes the turn less sudden","Range [5 blocks, 3–8]: Controls target selection; hits still require normal entity reach
+Player,Anti Fireball,"Swings at the nearest tracked fireball and attacks every eligible tick in range. Ignores shots first seen within 3 blocks regardless of shooter",Med,"Sudden turns and automatic deflections can trigger server checks","Range [5 blocks, 3–8]: Attack distance to the expanded fireball box. Tracks targets up to 3 blocks farther
 FOV [360°]: Limits the angle for targeting fireballs
+Rotations [on]: Aims silently while tracking unless holding blocks, a bow or a fire charge. Attacks depend on range even without rotations
+Smoothing [0%]: Limits turning speed. Zero keeps immediate aiming
+Debug log [off]: Logs deflection decisions to the console
 Swing [on]: Shows the swing (off = no swing animation, the server still gets a swing)
-Move fix [SILENT]: Keeps movement relative to your camera while aiming; STRICT uses the server-facing direction
+Move fix [SILENT]: Keeps movement relative to your camera while aiming; STRICT uses the server-facing direction; NONE disables the correction
 Show target [NONE]: DEFAULT colors the target by approach direction; HUD uses the HUD color
-Smoothing [20%, 0–100]: Smooths the turn toward the fireball and back
-Aim through blocks [on]: Can track a fireball behind blocks; a clear hit ray is still required
-Only incoming [off]: Filters by whether the fireball's path crosses the incoming zone
+Only incoming [off]: Targets shots predicted to cross your moving zone. Hold left click to bypass this filter in either mode
 Customize incoming zone (Only incoming): Edits the size and position of the zone around you
-Return to sender [off]: Tries to deflect fireballs back toward the sender",Made by Tnop. Holding left click lifts Only incoming.
+Return to sender [off]: Reverses the incoming direction when that aim intersects the fireball
+Return FOV [360°]: Replaces FOV when Return to sender is on",Made by Tnop.
 Player,Anti Void,"Tries to save you in Bed Wars with a bridge egg, a pearl back to the map or a pearl and fireball. Aims the egg from your momentum",High,"Holding position mid-fall, silent turns and timed item use","Auto Save > Egg Save [on]: Throws a bridge egg near the map's min build
 Automatic egg freeze: Ends when support appears after the throw or after 1 second from activation (1.25 seconds when falling faster than 32 b/s). Includes inventory preparation
 Slow offset / Fast offset [3 / 5 blocks]: How far above min build to throw. Locks below Slow offset minus one
