@@ -83,18 +83,13 @@ Render arrow [on]: Shows the push direction
 Weapon only [off]
 Predict movement [off] (Void): Uses where the target is moving when looking for void
 Require sprinting [on]: Only displaces while you sprint",Arrow shows where the target will get pushed. Clicks on the first displaced tick are held back a tick so they land with the displaced yaw. Offset mode's locked side follows your aim. Scripts: modules.displaceOverride(yaw) / getDisplaceTarget().
-Combat,Hit Select,"Cancels badly timed clicks so you only hit when it counts (after the target's hurt window ends, or only on crits)",OK,Just fewer clicks reach the server; nothing abnormal is sent. Fake swing sends swings without attacks (normal for missed clicks),"Pause duration [500 ms]: How long clicks stay blocked once a block reason starts (0 = only the exact bad ticks)
-Mode [Burst]: Burst = skips hits while the target is still invulnerable from your last hit (predicted 10-tick window). Criticals = while airborne only lets hits through when they'd crit (falling)
-Wait for first hit [0 ms]: When a new target shows up, holds your clicks this long first (lets them hit first for the combo)
-Weapons only [off]
-Ignore teammates [on]
-Disable during knockback [off]: Lets every click through while you're taking knockback
-Only while damaged [off] (Criticals): Only filters for crits after you've been hit
-Use server attack time [off]: Only blocks after the server confirms your hit landed (target's hurt time went up) instead of predicting it
-Fake swing [off]: A cancelled click still shows the swing
-In combat [100%]: Chance a bad hit on a target gets cancelled
-Missed swings [0%]: Chance a click on air gets cancelled
-Item blacklist [off] + Blacklisted items: Disabled while holding these items",
+Combat,Hit Select,"Delays repeat attacks on living targets while sprinting and unharmed. The first click samples the target's hurt time. A drop in estimated damage lets a hit through.",OK,Delayed clicks skip the attack.,"Hurt time [4 ticks, 0–10]: Allow repeat attacks once the sampled countdown reaches this value
+Swing [on]: Show a local swing on delayed attacks without sending a swing packet
+Conditions > Weapons only [off]: Filter only while holding a weapon
+Conditions > Ignore teammates [on]: Let teammate clicks through
+Conditions > Players only [on]: Let attacks on mobs through
+Conditions > Item blacklist [off]: Skip filtering while holding a listed item
+Conditions > Auto hurt time [off]: Round PingHelper latency to the nearest 50 ms tick (maximum 10). Use manual Hurt time without a recent sample",
 Combat,Hitboxes,Makes other entities' hitboxes bigger so your crosshair hits them more easily,"Med (up to 1.2x), Dead (2x and up)",Server checks that your look ray hits their real hitbox (Grim Hitbox check with a small margin). Big multipliers flag or get ignored; ~1.1x stays near the margin,"Multiplier [1.2x, 1-5]: Multiplies the vanilla 0.1-block hitbox border, so 1.2x = +0.02 blocks, 2x = +0.1, 5x = +0.4
 Players only [on]: Only expands player hitboxes
 Show new hitbox [off]: Renders the enlarged box

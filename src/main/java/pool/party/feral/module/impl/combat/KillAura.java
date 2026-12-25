@@ -266,6 +266,7 @@ public class KillAura extends Module {
                         boolean airSwing = this.targetDistance > this.attackRange.getInput()
                                 && (packetAttack || mouseOver != null && mouseOver.type == Type.MISS);
                         if (onTarget || airSwing) {
+                            if (ModuleManager.hitSelect.shouldCancelHit(this.pendingClickTarget)) return;
                             if (onTarget
                                     && displace != null
                                     && displace.handleKillAuraAttack(this.pendingClickTarget)) {
@@ -312,6 +313,10 @@ public class KillAura extends Module {
         } else {
             this.setTarget(null);
         }
+    }
+
+    boolean dispatchingAttack() {
+        return this.dispatchedClickTarget != null;
     }
 
     @ForgeEvents.SubscribeEvent(priority = ForgeEvents.EventPriority.LOWEST)
